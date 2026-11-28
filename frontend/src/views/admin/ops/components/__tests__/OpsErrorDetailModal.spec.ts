@@ -117,4 +117,34 @@ describe('OpsErrorDetailModal', () => {
       'admin.ops.errorDetail.reportedHeaders.copied'
     )
   })
+
+  it('shows HTTP status, classification status and upstream error type for each attempt', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 3,
+      created_at: '2026-11-26T00:00:00Z',
+      status_code: 418,
+      upstream_status_code: 429,
+      upstream_errors: JSON.stringify([
+        { account_name: 'stream-account', upstream_http_status_code: 200, upstream_status_code: 429, upstream_error_type: 'rate_limit_error', kind: 'stream_error' },
+        { account_name: 'transport-account', upstream_status_code: 502, kind: 'request_error' },
+        { account_name: 'legacy-account', upstream_status_code: 503, kind: 'http_error' }
+      ])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 3, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+
+    const attempts = wrapper.findAll('[data-testid="upstream-attempt"]')
+    expect(attempts).toHaveLength(3)
+    expect(attempts[0].text()).toContain('admin.ops.errorDetail.upstreamEvent.httpStatus')
+    expect(attempts[0].text()).toContain('200')
+    expect(attempts[0].text()).toContain('admin.ops.errorDetail.upstreamEvent.classificationStatus')
+    expect(attempts[0].text()).toContain('429')
+    expect(attempts[0].text()).toContain('rate_limit_error')
+    expect(attempts[1].text()).toContain('admin.ops.errorDetail.upstreamEvent.noHTTPResponse')
+    expect(attempts[2].text()).toContain('admin.ops.errorDetail.upstreamEvent.unknownHTTPStatus')
+    wrapper.unmount()
+  })
 })

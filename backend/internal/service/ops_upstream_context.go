@@ -456,8 +456,13 @@ type OpsUpstreamErrorEvent struct {
 	DroppedEarlierAttempts int `json:"dropped_earlier_attempts,omitempty"`
 
 	// Outcome
-	UpstreamStatusCode int    `json:"upstream_status_code,omitempty"`
-	UpstreamRequestID  string `json:"upstream_request_id,omitempty"`
+	// UpstreamStatusCode is the semantic classification status used for Ops
+	// attribution. UpstreamHTTPStatusCode preserves the actual HTTP response
+	// status when a stream or client-facing rule maps it to another status.
+	UpstreamStatusCode     int    `json:"upstream_status_code,omitempty"`
+	UpstreamHTTPStatusCode int    `json:"upstream_http_status_code,omitempty"`
+	UpstreamErrorType      string `json:"upstream_error_type,omitempty"`
+	UpstreamRequestID      string `json:"upstream_request_id,omitempty"`
 
 	// UpstreamURL is the actual upstream URL that was called (host + path, query/fragment stripped).
 	// Helps debug 404/routing errors by showing which endpoint was targeted.
@@ -509,6 +514,10 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	ev.Platform = strings.TrimSpace(ev.Platform)
 	normalizeOpsUpstreamProxyAttribution(&ev)
 	ev.UpstreamRequestID = strings.TrimSpace(ev.UpstreamRequestID)
+	if ev.UpstreamHTTPStatusCode < 100 || ev.UpstreamHTTPStatusCode > 599 {
+		ev.UpstreamHTTPStatusCode = 0
+	}
+	ev.UpstreamErrorType = truncateString(strings.TrimSpace(ev.UpstreamErrorType), 128)
 	ev.UpstreamResponseBody = strings.TrimSpace(ev.UpstreamResponseBody)
 	// Match operational rules against the original upstream text. Redaction is
 	// a persistence/output boundary and must not change skip-monitoring policy.

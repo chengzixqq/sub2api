@@ -53,6 +53,29 @@ func attemptEventsJSON(t *testing.T, events ...OpsUpstreamErrorEvent) string {
 	return string(raw)
 }
 
+func TestBuildOpsRequestAttempts_PreservesHTTPStatusAndErrorType(t *testing.T) {
+	rows := []*OpsRequestAttemptErrorRow{{
+		ID: 1, StatusCode: 418,
+		UpstreamErrorsJSON: `[{"at_unix_ms":1000,"upstream_status_code":429,"upstream_http_status_code":200,"upstream_error_type":"rate_limit_error","kind":"stream_error"},{"at_unix_ms":2000,"upstream_status_code":502,"kind":"request_error"},{"at_unix_ms":3000,"upstream_status_code":503,"kind":"http_error"}]`,
+	}}
+	got := buildOpsRequestAttempts(rows, nil)
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	var response struct {
+		Attempts []map[string]any `json:"attempts"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &response))
+	require.Len(t, response.Attempts, 3)
+	require.Equal(t, float64(200), response.Attempts[0]["upstream_http_status_code"])
+	require.Equal(t, float64(429), response.Attempts[0]["upstream_status_code"])
+	require.Equal(t, "rate_limit_error", response.Attempts[0]["upstream_error_type"])
+	require.Contains(t, response.Attempts[1], "upstream_http_status_code")
+	require.Nil(t, response.Attempts[1]["upstream_http_status_code"])
+	require.Equal(t, "request_error", response.Attempts[1]["kind"])
+	require.Nil(t, response.Attempts[2]["upstream_http_status_code"])
+	require.Equal(t, 418, *got.ClientStatusCode)
+}
+
 func TestBuildOpsRequestAttempts_FailoverThenSuccess(t *testing.T) {
 	usageAt := time.Date(2026, 10, 18, 1, 41, 10, 0, time.UTC)
 	errRows := []*OpsRequestAttemptErrorRow{{

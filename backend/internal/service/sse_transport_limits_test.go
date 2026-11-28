@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -88,6 +90,87 @@ func TestBoundedSSESplitResetsAtEventBoundaryAndPreservesEOF(t *testing.T) {
 	require.Equal(t, []string{"data: abcd", "", "data: last"}, lines)
 }
 
+func TestBoundedSSESplitCRBoundariesAcrossReads(t *testing.T) {
+	event := "data: a\r\n"
+	for _, tc := range []struct {
+		name, suffix string
+		lines        int
+		maxBytes     int64
+		wantErr      bool
+	}{
+		{"consecutive CRLF", "\r\r\n", 1, int64(len(event)), false},
+		{"consecutive CR at EOF", "\r\r", 1, int64(len(event)), false},
+		{"CR followed by nonempty line", "\r\rX\n", 1, int64(len(event)), true},
+		{"byte limit exceeded", "data: b\n", 2, int64(len(event)), true},
+		{"line limit exceeded", "data: b\n", 1, int64(2 * len(event)), true},
+	} {
+		for _, readMode := range []string{"full", "half", "one byte"} {
+			t.Run(fmt.Sprintf("%s/%s", tc.name, readMode), func(t *testing.T) {
+				cfg := &config.Config{Gateway: config.GatewayConfig{SSEEventMaxBytes: tc.maxBytes, SSEEventMaxLines: tc.lines}}
+				var reader io.Reader = strings.NewReader(event + tc.suffix)
+				switch readMode {
+				case "half":
+					reader = iotest.HalfReader(reader)
+				case "one byte":
+					reader = iotest.OneByteReader(reader)
+				}
+				scanner := bufio.NewScanner(reader)
+				scanner.Split(newBoundedSSESplit(cfg, 1024, nil))
+				for scanner.Scan() {
+				}
+				if tc.wantErr {
+					require.ErrorIs(t, scanner.Err(), bufio.ErrTooLong)
+				} else {
+					require.NoError(t, scanner.Err())
+				}
+			})
+		}
+	}
+}
+
+func TestBoundedSSESplitPreservesCRBoundariesAcrossReads(t *testing.T) {
+	event := "data: a\r\n"
+	for _, tc := range []struct {
+		name, suffix string
+		want         []string
+	}{
+		{"consecutive CRLF", "\r\r\n", []string{event, "\r", "\r\n"}},
+		{"consecutive CR at EOF", "\r\r", []string{event, "\r", "\r"}},
+		{"CR followed by nonempty line", "\r\rX\n", []string{event, "\r", "\r", "X\n"}},
+	} {
+		for _, readMode := range []string{"full", "half", "one byte"} {
+			t.Run(fmt.Sprintf("%s/%s", tc.name, readMode), func(t *testing.T) {
+				cfg := &config.Config{Gateway: config.GatewayConfig{SSEEventMaxBytes: int64(len(event)), SSEEventMaxLines: 1}}
+				var reader io.Reader = strings.NewReader(event + tc.suffix)
+				switch readMode {
+				case "half":
+					reader = iotest.HalfReader(reader)
+				case "one byte":
+					reader = iotest.OneByteReader(reader)
+				}
+				scanner := bufio.NewScanner(reader)
+				scanner.Split(newBoundedSSESplit(cfg, 1024, scanSSELinesPreservingEndings))
+				var lines []string
+				for scanner.Scan() {
+					lines = append(lines, scanner.Text())
+				}
+				require.NoError(t, scanner.Err())
+				require.Equal(t, tc.want, lines)
+			})
+		}
+	}
+}
+
+func TestBoundedSSESplitCRLineRemainsBounded(t *testing.T) {
+	cfg := &config.Config{Gateway: config.GatewayConfig{SSEEventMaxBytes: 2}}
+	scanner := bufio.NewScanner(iotest.OneByteReader(strings.NewReader("x\n" + strings.Repeat("\r", 128))))
+	scanner.Buffer(make([]byte, 0, 16), 64)
+	scanner.Split(newBoundedSSESplit(cfg, 64, nil))
+	for scanner.Scan() {
+	}
+	require.ErrorIs(t, scanner.Err(), bufio.ErrTooLong)
+}
+
 func TestBoundedSSELineReaderPreservesLargeImageFrame(t *testing.T) {
 	payload := "data: {\"b64_json\":\"" + strings.Repeat("A", 128<<10) + "\"}\r\n"
 	cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 256 << 10, SSEQueueMaxBytes: 1024}}
@@ -126,9 +209,20 @@ func TestGatewayStreamingUndelimitedEventFailsWithoutSuccessfulTerminal(t *testi
 	require.ErrorIs(t, err, errSSETransportLimit)
 	require.NotNil(t, result)
 	require.Equal(t, 3, result.usage.InputTokens)
-	require.Contains(t, rec.Body.String(), `"type":"api_error"`)
-	require.Equal(t, "upstream_error", c.GetString(OpsAnthropicErrorTypeKey))
-	require.Equal(t, "response_too_large", c.GetString(OpsTerminalStreamReasonKey))
+	var failure *UpstreamFailoverError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, http.StatusBadGateway, failure.StatusCode)
+	require.False(t, failure.ShouldRetryNextAccount())
+	require.False(t, failure.RetryableOnSameAccount)
+	require.Contains(t, string(failure.ResponseBody), `"type":"response_too_large"`)
+	require.NotContains(t, rec.Body.String(), `"type":"error"`)
+	value, exists := c.Get(OpsUpstreamErrorsKey)
+	require.True(t, exists)
+	events, ok := value.([]*OpsUpstreamErrorEvent)
+	require.True(t, ok)
+	require.Len(t, events, 1)
+	require.Equal(t, "response_too_large", events[0].UpstreamErrorType)
+	require.Equal(t, http.StatusOK, events[0].UpstreamHTTPStatusCode)
 	require.NotContains(t, rec.Body.String(), "message_stop")
 }
 
@@ -261,7 +355,10 @@ func TestAnthropicCompatTransportFailureNeverFinalizesSuccess(t *testing.T) {
 					require.ErrorIs(t, err, context.Canceled)
 				}
 				require.Equal(t, 3, usage)
-				if !call.stream {
+				if strings.HasPrefix(call.name, "gateway_") {
+					require.False(t, c.Writer.Written(), "compatibility errors are mapped by the handler")
+					require.Empty(t, rec.Body.String())
+				} else if !call.stream {
 					require.Equal(t, http.StatusBadGateway, rec.Code)
 				}
 				require.NotContains(t, rec.Body.String(), "response.completed")

@@ -164,8 +164,10 @@ func TestHandleCCStreamingFromAnthropic_PingDoesNotSetFirstToken(t *testing.T) {
 		context, "gpt-5", "claude-sonnet-4.5", nil, time.Now(),
 	)
 	require.NoError(t, err)
+	require.NotNil(t, result)
 	require.Nil(t, result.FirstTokenMs)
 	require.True(t, strings.HasPrefix(writer.Body.String(), ": ping\n\n"))
+	require.Contains(t, writer.Body.String(), "data: [DONE]\n\n")
 }
 
 func TestHandleCCStreamingFromAnthropic_PingWriteFailureStopsDownstream(t *testing.T) {

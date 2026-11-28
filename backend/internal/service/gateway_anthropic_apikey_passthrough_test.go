@@ -189,7 +189,7 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamPreservesBodyAnd
 	require.Empty(t, rec.Header().Get("Set-Cookie"), "响应头应经过安全过滤")
 }
 
-func TestGatewayService_AnthropicAPIKeyPassthrough_StreamErrorRedactsUpstreamURL(t *testing.T) {
+func TestGatewayService_AnthropicAPIKeyPassthrough_StreamErrorDefersRenderingAndRedactsOps(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -223,15 +223,24 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_StreamErrorRedactsUpstreamURL
 
 	result, err := svc.Forward(context.Background(), c, newAnthropicAPIKeyAccountForTest(), parsed)
 	require.Error(t, err)
-	var streamErr *sseStreamErrorEventError
-	require.ErrorAs(t, err, &streamErr)
+	var failoverErr *UpstreamFailoverError
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
+	require.False(t, failoverErr.ShouldRetryNextAccount())
 	require.Nil(t, result)
-	require.True(t, IsResponseCommitted(c), "the upstream error event is the complete downstream failure")
+	require.False(t, IsResponseCommitted(c))
 	require.False(t, c.GetBool(GatewayUpstreamDeliveredKey), "an error-only event must not be billed as delivered content")
-	require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error"))
-	require.NotContains(t, rec.Body.String(), "private-upstream.example")
-	require.NotContains(t, rec.Body.String(), "key=secret")
-	require.Contains(t, rec.Body.String(), "https://***.***/v1/messages")
+	require.Empty(t, rec.Body.String())
+	value, exists := c.Get(OpsUpstreamErrorsKey)
+	require.True(t, exists)
+	events, ok := value.([]*OpsUpstreamErrorEvent)
+	require.True(t, ok)
+	require.Len(t, events, 1)
+	require.NotContains(t, events[0].Message, "private-upstream.example")
+	require.NotContains(t, events[0].Message, "key=secret")
+	require.Contains(t, events[0].Message, "https://***.***/v1/messages")
+	require.True(t, failoverErr.WriteMessagesDeterministicDefault(c, false))
+	require.Equal(t, "event: error\ndata: "+`{"type":"error","error":{"type":"invalid_request_error","message":"request failed at https://***.***/v1/messages"}}`+"\n\n", rec.Body.String())
 }
 
 func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensPreservesBody(t *testing.T) {
@@ -1693,7 +1702,7 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_StreamingTimeoutAfterClientDi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = pw.Write([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":9}}}` + "\n"))
+		_, _ = pw.Write([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":9}}}` + "\n\n"))
 		// 保持上游连接静默，触发数据间隔超时分支。
 		time.Sleep(1500 * time.Millisecond)
 		_ = pw.Close()
@@ -1731,7 +1740,10 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_StreamingContextCanceled(t *t
 		},
 	}
 
-	result, err := svc.handleStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, &Account{ID: 3}, time.Now(), "claude-3-7-sonnet-20250219")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Request = c.Request.WithContext(ctx)
+	result, err := svc.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, &Account{ID: 3}, time.Now(), "claude-3-7-sonnet-20250219")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "stream usage incomplete")
 	require.NotNil(t, result)

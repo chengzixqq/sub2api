@@ -1656,7 +1656,13 @@ func applyOpsStreamErrorSnapshot(entry *service.OpsInsertErrorLogInput, streamEr
 	lastStage := ""
 	for i := len(streamErr.UpstreamErrors) - 1; i >= 0; i-- {
 		if streamErr.UpstreamErrors[i] != nil {
-			lastStage = streamErr.UpstreamErrors[i].Stage
+			last := streamErr.UpstreamErrors[i]
+			lastStage = last.Stage
+			// Recorded HTTP evidence preserves the terminal classification even
+			// when the client-facing stream error uses a remapped status.
+			if last.UpstreamHTTPStatusCode > 0 {
+				applyOpsUpstreamErrorEvents(entry, streamErr.UpstreamErrors)
+			}
 			break
 		}
 	}
@@ -1795,8 +1801,9 @@ func applyOpsUpstreamFieldsFromContext(c *gin.Context, entry *service.OpsInsertE
 		}
 	}
 	// The aggregate classifier reads this detail even when it belongs to a
-	// previous attempt. Only supply the terminal reason for an empty detail.
-	if reason := c.GetString(service.OpsTerminalStreamReasonKey); reason != "" && entry.UpstreamErrorDetail == nil {
+	// previous attempt. Native terminal errors keep their reason on the request
+	// row even when the attempt also has a diagnostic body.
+	if reason := c.GetString(service.OpsTerminalStreamReasonKey); reason != "" && (entry.UpstreamErrorDetail == nil || c.GetBool(opsNativeStreamTerminalKey)) {
 		entry.UpstreamErrorDetail = &reason
 	}
 }

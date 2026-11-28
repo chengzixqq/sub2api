@@ -126,17 +126,32 @@ func newBoundedSSESplit(cfg *config.Config, maxLineSize int, next bufio.SplitFun
 		next = bufio.ScanLines
 	}
 	limits := newSSEEventLimits(cfg, maxLineSize)
+	pendingCRs := 0
 	return func(data []byte, atEOF bool) (int, []byte, error) {
 		advance, token, err := next(data, atEOF)
 		if err != nil {
 			return advance, token, err
 		}
 		if token != nil {
+			pendingCRs = 0
 			if err := limits.observe(token, advance); err != nil {
 				return 0, nil, err
 			}
 		} else if int64(len(data)) > limits.maxBytes-limits.bytes {
-			return 0, nil, limits.exceeded()
+			// A line containing only CR bytes is an empty event boundary once
+			// terminated. Inspect only newly received bytes while awaiting it.
+			if pendingCRs > len(data) {
+				pendingCRs = 0
+			}
+			for pendingCRs < len(data) && data[pendingCRs] == '\r' {
+				pendingCRs++
+			}
+			if pendingCRs != len(data) {
+				return 0, nil, limits.exceeded()
+			}
+		}
+		if advance > 0 {
+			pendingCRs = 0
 		}
 		return advance, token, nil
 	}

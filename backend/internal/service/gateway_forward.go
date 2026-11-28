@@ -16,7 +16,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 // 重试相关常量
@@ -504,7 +503,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				_ = resp.Body.Close()
 
 				if claudePolicy.ThinkingSignatureRetryEnabled && s.shouldRectifySignatureError(ctx, c, account, respBody, body, reqModel) {
-					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 						ProxyID:            opsUpstreamProxyID(account),
 						ProxyName:          opsUpstreamProxyName(account),
 						Platform:           account.Platform,
@@ -575,7 +574,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 							retryRespBody, retryReadErr := s.readUpstreamErrorBody(retryResp)
 							_ = retryResp.Body.Close()
 							if retryReadErr == nil && retryResp.StatusCode == 400 && s.isSignatureErrorPattern(ctx, account, retryRespBody) {
-								appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+								appendNativeMessagesHTTPError(c, account, retryResp, retryRespBody, OpsUpstreamErrorEvent{
 									ProxyID:            opsUpstreamProxyID(account),
 									ProxyName:          opsUpstreamProxyName(account),
 									Platform:           account.Platform,
@@ -662,7 +661,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				// 不是签名错误（或整流器已关闭），继续检查 budget 约束
 				errMsg := sanitizeUpstreamErrorMessageForContext(c, extractUpstreamErrorMessage(respBody))
 				if isThinkingBudgetConstraintError(errMsg) && s.settingService.IsBudgetRectifierEnabled(ctx) {
-					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 						ProxyID:            opsUpstreamProxyID(account),
 						ProxyName:          opsUpstreamProxyName(account),
 						Platform:           account.Platform,
@@ -738,7 +737,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 				respBody, _ := s.readUpstreamErrorBody(resp)
 				_ = resp.Body.Close()
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 					ProxyID:            opsUpstreamProxyID(account),
 					ProxyName:          opsUpstreamProxyName(account),
 					Platform:           account.Platform,
@@ -795,7 +794,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), logBody)
 
 			s.handleRetryExhaustedSideEffects(ctx, resp, account, reqModel)
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 				ProxyID:            opsUpstreamProxyID(account),
 				ProxyName:          opsUpstreamProxyName(account),
 				Platform:           account.Platform,
@@ -812,11 +811,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					return ""
 				}(),
 			})
-			return nil, (&UpstreamFailoverError{
-				StatusCode:             resp.StatusCode,
-				ResponseBody:           respBody,
-				RetryableOnSameAccount: account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
-			}).withOfficialHeaders(c, resp.Header)
+			return nil, messagesHTTPFailoverError(c, account, resp, respBody)
 		}
 		return s.handleRetryExhaustedError(ctx, resp, c, account, reqModel)
 	}
@@ -833,7 +828,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), logBody)
 
 		s.handleFailoverSideEffects(ctx, resp, account, reqModel)
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 			ProxyID:            opsUpstreamProxyID(account),
 			ProxyName:          opsUpstreamProxyName(account),
 			Platform:           account.Platform,
@@ -849,11 +844,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				return ""
 			}(),
 		})
-		return nil, (&UpstreamFailoverError{
-			StatusCode:             resp.StatusCode,
-			ResponseBody:           respBody,
-			RetryableOnSameAccount: account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
-		}).withOfficialHeaders(c, resp.Header)
+		return nil, messagesHTTPFailoverError(c, account, resp, respBody)
 	}
 	if resp.StatusCode >= 400 {
 		// 可选：对部分 400 触发 failover（默认关闭以保持语义）
@@ -878,7 +869,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					}
 					upstreamDetail = truncateString(string(respBody), maxBytes)
 				}
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendNativeMessagesHTTPError(c, account, resp, respBody, OpsUpstreamErrorEvent{
 					ProxyID:            opsUpstreamProxyID(account),
 					ProxyName:          opsUpstreamProxyName(account),
 					Platform:           account.Platform,
@@ -926,12 +917,15 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if reqStream {
-		writerSizeBeforeStream := c.Writer.Size()
+		outputStartSize := max(c.Writer.Size(), 0)
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
 		if err != nil {
 			var sseErr *sseStreamErrorEventError
 			if errors.As(err, &sseErr) {
-				failoverErr := s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() != writerSizeBeforeStream)
+				s.mergeNativeMessagesErrorUsage(sseErr.RawData, streamResult.usage)
+				failoverErr := s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() > outputStartSize)
+				stopNativeMessagesRetryOnUsage(failoverErr, streamResult.usage)
+				failoverErr.NativeMessagesEventName = sseErr.eventName
 				if partial := partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, failoverErr); partial != nil {
 					return partial, failoverErr
 				}
@@ -950,6 +944,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	} else {
 		usage, err = s.handleNonStreamingResponse(ctx, resp, c, account, originalModel, reqModel)
 		if err != nil {
+			if partial := partialStreamUsageResult(c, resp, &streamingResult{usage: usage}, originalModel, mappedModel, startTime, err); partial != nil {
+				partial.Stream = false
+				return partial, err
+			}
 			return nil, err
 		}
 	}
@@ -1132,57 +1130,11 @@ func (s *GatewayService) isStickyAccountUpstreamRestricted(ctx context.Context, 
 	return s.isUpstreamModelRestrictedByChannel(ctx, *groupID, account, requestedModel)
 }
 
-// sseStreamErrorEventFailover 把上游 HTTP 200 + SSE 流体内的 event:error 帧转为
-// UpstreamFailoverError：尚未向客户端写出内容且错误类型为 overloaded_error 时按 529
-// 处理并触发账号侧副作用，其余按 403；同时登记 stream_error 运维记录。
+// sseStreamErrorEventFailover classifies a complete upstream error frame without
+// writing it. Its signature is also used by the compatibility forwarders.
 func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, rawData, model string, outputStarted bool) *UpstreamFailoverError {
 	body := []byte(rawData)
-	semanticStatus := http.StatusForbidden
-	if !outputStarted && gjson.GetBytes(body, "error.type").String() == "overloaded_error" {
-		semanticStatus = 529
-		syntheticResp := &http.Response{
-			StatusCode: semanticStatus,
-			Header:     resp.Header.Clone(),
-			Body:       io.NopCloser(bytes.NewReader(body)),
-		}
-		s.handleFailoverSideEffects(ctx, syntheticResp, account, model)
-	}
-
-	upstreamMsg := sanitizeUpstreamErrorMessage(
-		strings.TrimSpace(extractUpstreamErrorMessage(body)),
-	)
-
-	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
-		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
-		if maxBytes <= 0 {
-			maxBytes = 2048
-		}
-		upstreamDetail = truncateString(rawData, maxBytes)
-	}
-
-	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-		ProxyID:            opsUpstreamProxyID(account),
-		ProxyName:          opsUpstreamProxyName(account),
-		Platform:           account.Platform,
-		AccountID:          account.ID,
-		AccountName:        account.Name,
-		UpstreamStatusCode: semanticStatus,
-		UpstreamRequestID:  resp.Header.Get("x-request-id"),
-		Kind:               "stream_error",
-		Message:            upstreamMsg,
-		Detail:             upstreamDetail,
-	})
-
-	logBody := s.upstreamErrorBodyForLog(c, body)
-	logger.LegacyPrintf("service.gateway",
-		"[Forward] SSE error event in stream: Account=%d(%s) RequestID=%s Body=%s",
-		account.ID, account.Name, resp.Header.Get("x-request-id"),
-		logBody,
-	)
-
-	return (&UpstreamFailoverError{
-		StatusCode:   semanticStatus,
-		ResponseBody: body,
-	}).withOfficialHeaders(c, resp.Header)
+	logger.LegacyPrintf("service.gateway", "[Forward] SSE error event in stream: Account=%d(%s) RequestID=%s Body=%s",
+		account.ID, account.Name, resp.Header.Get("x-request-id"), s.upstreamErrorBodyForLog(c, body))
+	return s.nativeMessagesSemanticFailure(ctx, c, account, resp, body, model, "stream_error", outputStarted)
 }

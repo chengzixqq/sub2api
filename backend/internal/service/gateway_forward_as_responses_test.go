@@ -447,83 +447,6 @@ func TestHandleResponsesStreamingResponse_NormalizesTerminalUsage(t *testing.T) 
 	}
 }
 
-func TestParseAnthropicSSEField(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		line      string
-		field     string
-		wantValue string
-		wantOK    bool
-	}{
-		{
-			name:      "standard format with space",
-			line:      "event: message_start",
-			field:     "event",
-			wantValue: "message_start",
-			wantOK:    true,
-		},
-		{
-			name:      "compact format without space",
-			line:      "event:message_start",
-			field:     "event",
-			wantValue: "message_start",
-			wantOK:    true,
-		},
-		{
-			name:      "data field with space",
-			line:      "data: {\"type\":\"message_start\"}",
-			field:     "data",
-			wantValue: "{\"type\":\"message_start\"}",
-			wantOK:    true,
-		},
-		{
-			name:      "data field without space",
-			line:      "data:{\"type\":\"message_start\"}",
-			field:     "data",
-			wantValue: "{\"type\":\"message_start\"}",
-			wantOK:    true,
-		},
-		{
-			name:      "field with multiple spaces after colon",
-			line:      "event:  message_delta",
-			field:     "event",
-			wantValue: "message_delta",
-			wantOK:    true,
-		},
-		{
-			name:      "wrong field name",
-			line:      "event: message_start",
-			field:     "data",
-			wantValue: "",
-			wantOK:    false,
-		},
-		{
-			name:      "empty line",
-			line:      "",
-			field:     "event",
-			wantValue: "",
-			wantOK:    false,
-		},
-		{
-			name:      "line without colon",
-			line:      "invalid line",
-			field:     "event",
-			wantValue: "",
-			wantOK:    false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotValue, gotOK := parseAnthropicSSEField(tt.line, tt.field)
-			require.Equal(t, tt.wantOK, gotOK, "parseAnthropicSSEField() ok")
-			require.Equal(t, tt.wantValue, gotValue, "parseAnthropicSSEField() value")
-		})
-	}
-}
-
 func TestHandleResponsesBufferedStreamingResponse_CompactSSEFormat(t *testing.T) {
 	t.Parallel()
 
@@ -732,5 +655,19 @@ func TestClaude55BridgeUsesMappedModelBeforeThinkingConversion(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestResponsesCompatEmptyStreamPreservesBaseline(t *testing.T) {
+	for _, input := range []string{"", "event: ping\ndata: {\"type\":\"ping\"}\n\n"} {
+		t.Run(input, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			result, err := (&GatewayService{}).handleResponsesStreamingResponse(&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(input))}, c, "model", "model", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Empty(t, w.Body.String())
+		})
 	}
 }

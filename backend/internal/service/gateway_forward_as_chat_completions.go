@@ -1,11 +1,9 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,6 +32,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	parsed *ParsedRequest,
 ) (*ForwardResult, error) {
 	startTime := time.Now()
+	writerSizeBeforeForward := c.Writer.Size()
 	if err := s.validateAdvisorPricingForForward(ctx, c, body); err != nil {
 		return nil, err
 	}
@@ -177,56 +176,35 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-		upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
-		upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
-
 		// Apply account policies even for statuses outside the default failover list.
 		shouldDisable := false
 		if s.rateLimitService != nil {
 			shouldDisable = s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, mappedModel)
 		}
-		if shouldDisable || s.shouldFailoverUpstreamError(resp.StatusCode) {
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-				ProxyID:            opsUpstreamProxyID(account),
-				ProxyName:          opsUpstreamProxyName(account),
-				Platform:           account.Platform,
-				AccountID:          account.ID,
-				AccountName:        account.Name,
-				UpstreamStatusCode: resp.StatusCode,
-				UpstreamRequestID:  resp.Header.Get("x-request-id"),
-				Kind:               "failover",
-				Message:            upstreamMsg,
-			})
-			return nil, &UpstreamFailoverError{
-				StatusCode:             resp.StatusCode,
-				ResponseBody:           respBody,
-				RetryableOnSameAccount: !shouldDisable && account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
-			}
+		outputStarted := c.Writer.Size() != writerSizeBeforeForward
+		failure := s.nativeMessagesFailure(c, account, resp, respBody, resp.StatusCode, "http_error", outputStarted)
+		if shouldDisable && !outputStarted {
+			failure.NextAccountAction = NextAccountRetry
 		}
-
-		writeGatewayCCError(c, mapUpstreamStatusCode(resp.StatusCode), "server_error", upstreamMsg)
-		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
+		failure.RetryableOnSameAccount = !shouldDisable && failure.ShouldRetryNextAccount() && account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode)
+		return nil, failure
 	}
 
 	// 13. Handle normal response
 	// Read Anthropic SSE → convert to Responses events → convert to CC format
 	var result *ForwardResult
 	var handleErr error
+	writerSizeBeforeStream := c.Writer.Size()
 	if clientStream {
-		writerSizeBeforeStream := c.Writer.Size()
 		result, handleErr = s.handleCCStreamingFromAnthropic(resp, c, originalModel, mappedModel, reasoningEffort, startTime)
-		var sseErr *sseStreamErrorEventError
-		switch {
-		case errors.As(handleErr, &sseErr):
-			return result, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, c.Writer.Size() != writerSizeBeforeStream)
-		case errors.Is(handleErr, errAnthropicNativeStreamIdle) && s.rateLimitService != nil:
-			s.rateLimitService.HandleStreamTimeout(ctx, account, originalModel)
-		}
 	} else {
 		result, handleErr = s.handleCCBufferedFromAnthropic(resp, c, originalModel, mappedModel, reasoningEffort, startTime)
 	}
 
-	return result, handleErr
+	if !clientStream && handleErr != nil && c.Writer.Size() != writerSizeBeforeStream {
+		return result, handleErr
+	}
+	return result, s.anthropicCompatForwardFailure(ctx, c, account, resp, originalModel, mappedModel, handleErr, c.Writer.Size() != writerSizeBeforeStream)
 }
 
 // extractCCReasoningEffortFromBody reads reasoning effort from a Chat Completions
@@ -264,34 +242,21 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 	observer := beginUpstreamResponseModelObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
-	scanner := bufio.NewScanner(resp.Body)
-	maxLineSize := defaultMaxLineSize
-	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
-		maxLineSize = s.cfg.Gateway.MaxLineSize
-	}
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
-	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, nil))
-
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
-	streamStatus := &anthropicCompatStream{body: resp.Body}
+	streamStatus := newAnthropicCompatStream(s.cfg, c, resp, "anthropic_compat_buffered", requestID)
+	defer streamStatus.stop()
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		// SSE 规范允许 `event:xxx`（冒号后无空格）：Kimi 等 Anthropic 兼容上游
-		// 返回紧凑格式，严格匹配 "event: " 会丢弃全部事件（#4653 同根因）。
-		if _, ok := extractOpenAISSEEventLine(line); !ok {
-			continue
-		}
-
-		if !scanner.Scan() {
+	for {
+		payload, ok := streamStatus.nextPayload()
+		if !ok {
 			break
 		}
-		payload, ok := extractOpenAISSEDataLine(scanner.Text())
-		if !ok {
-			continue
-		}
 
+		if s.observeAnthropicCompatError(streamStatus, payload, &usage) {
+			observer.ObserveAnthropic([]byte(payload))
+			break
+		}
 		observeClaudeIterationEvent(payload, &usage)
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
@@ -300,20 +265,17 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 
 		observer.ObserveAnthropic([]byte(payload))
 		streamStatus.observe(&event, payload)
-		if streamStatus.upstreamErrType != "" {
-			break
-		}
 
 		// message_start carries the initial response structure and cache usage
 		if event.Type == "message_start" && event.Message != nil {
 			finalResp = event.Message
-			mergeAnthropicUsage(&usage, event.Message.Usage)
+			mergeAnthropicUsage(&usage, event.Message.Usage, event.Type)
 		}
 
 		// message_delta carries final usage and stop_reason
 		if event.Type == "message_delta" {
 			if event.Usage != nil {
-				mergeAnthropicUsage(&usage, *event.Usage)
+				mergeAnthropicUsage(&usage, *event.Usage, event.Type)
 			}
 			if event.Delta != nil && event.Delta.StopReason != "" && finalResp != nil {
 				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
@@ -337,19 +299,9 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			logger.L().Warn("forward_as_cc buffered: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
-		}
-	}
-
-	streamStatus.readErr = scanner.Err()
 	if failure := streamStatus.failure(); failure != nil {
+		failure.usageObserved = usage.hasObservedTokens()
 		_ = resp.Body.Close()
-		writeGatewayCCError(c, http.StatusBadGateway, "server_error", failure.message)
 		return &ForwardResult{
 			UpstreamResponseModel:         observer.Model(),
 			UpstreamResponseModelConflict: observer.Conflict(),
@@ -357,11 +309,22 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 			RequestID:                     requestID, UpstreamHeaders: resp.Header, Usage: usage,
 			Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
 			Duration: time.Since(startTime),
-		}, failure.err
+		}, failure
 	}
 
+	if streamStatus.clientDisconnected {
+		return &ForwardResult{RequestID: requestID, UpstreamHeaders: resp.Header, Usage: usage, Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort, Duration: time.Since(startTime), ClientDisconnect: true}, nil
+	}
 	if finalResp == nil {
 		writeGatewayCCError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
+		if streamStatus.usageObserved {
+			return &ForwardResult{
+				UpstreamResponseModel: observer.Model(), UpstreamResponseModelConflict: observer.Conflict(),
+				UpstreamResponseServiceTier: observer.ServiceTier(), RequestID: requestID, UpstreamHeaders: resp.Header,
+				Usage: usage, Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
+				Duration: time.Since(startTime),
+			}, fmt.Errorf("upstream stream ended without response")
+		}
 		return nil, fmt.Errorf("upstream stream ended without response")
 	}
 
@@ -436,7 +399,6 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	var usage ClaudeUsage
 	var firstTokenMs *int
 	firstChunk := true
-	writerSizeBeforeStream := c.Writer.Size()
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_cc", requestID)
 	defer stream.stop()
@@ -497,11 +459,11 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 
 		// Extract usage from message_delta
 		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage)
+			mergeAnthropicUsage(&usage, *event.Usage, event.Type)
 		}
 		// Also capture usage from message_start (carries cache fields)
 		if event.Type == "message_start" && event.Message != nil {
-			mergeAnthropicUsage(&usage, event.Message.Usage)
+			mergeAnthropicUsage(&usage, event.Message.Usage, event.Type)
 		}
 		if stream.clientDisconnected {
 			return
@@ -527,24 +489,15 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	}
 
 	for {
-		line, ok := stream.nextLine()
+		payload, ok := stream.nextPayload()
 		if !ok {
 			break
 		}
-		// 与缓冲路径一致：接受 SSE 紧凑格式（冒号后无空格，#4653 同根因）。
-		if _, ok := extractOpenAISSEEventLine(line); !ok {
-			continue
-		}
 
-		dataLine, ok := stream.nextLine()
-		if !ok {
+		if s.observeAnthropicCompatError(stream, payload, &usage) {
+			observer.ObserveAnthropic([]byte(payload))
 			break
 		}
-		payload, ok := extractOpenAISSEDataLine(dataLine)
-		if !ok {
-			continue
-		}
-
 		observeClaudeIterationEvent(payload, &usage)
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
@@ -557,16 +510,11 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 
 		observer.ObserveAnthropic([]byte(payload))
 		stream.observe(&event, payload)
-		if stream.upstreamErrType != "" {
-			break
-		}
 		processAnthropicEvent(&event)
 	}
 
 	if failure := stream.failure(); failure != nil {
-		return finishAnthropicCompatStreamFailure(c, writerSizeBeforeStream, failure, resultWithUsage(), func() {
-			writeAnthropicCompatCCStreamFailure(c, failure)
-		})
+		return finishAnthropicCompatStreamFailure(failure, resultWithUsage())
 	}
 	if stream.clientDisconnected {
 		return resultWithUsage(), nil

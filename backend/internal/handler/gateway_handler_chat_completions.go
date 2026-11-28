@@ -230,6 +230,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	}
 	// 3. Account selection + failover loop
 	fs := NewFailoverState(h.maxAccountSwitches, false)
+	// Selection can exhaust one iteration after the last Forward. Keep its error and account together.
+	var finishFailover func(streamStarted bool)
 	if groupPlatform == service.PlatformGemini {
 		fs = NewFailoverState(h.maxAccountSwitchesGemini, false)
 	}
@@ -279,8 +281,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				failoverClientGone(c)
 				return
 			default:
-				if fs.LastFailoverErr != nil {
-					h.handleCCFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
+				if finishFailover != nil {
+					finishFailover(streamStarted)
 				} else {
 					h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "server_error", "All available accounts exhausted")
 				}
@@ -386,36 +388,44 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if err != nil {
 			guard.ObserveForwardOutcome(err, forwardDeliveredStreamContent(c))
 			guard.ObserveForwardResult(result)
-			var failoverErr *service.UpstreamFailoverError
-			if errors.As(err, &failoverErr) {
-				if c.Writer.Size() != writerSizeBeforeForward {
-					h.handleCCFailoverExhausted(c, failoverErr, true)
-					return
-				}
-				action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr)
-				switch action {
-				case FailoverContinue:
-					continue
-				case FailoverExhausted:
-					h.handleCCFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
-					return
-				case FailoverCanceled:
-					failoverClientGone(c)
-					return
-				}
-			}
 			upstreamErrorAlreadyCommunicated := gatewayForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
-			wroteFallback := false
-			if !upstreamErrorAlreadyCommunicated {
-				wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
+			var failoverErr *service.UpstreamFailoverError
+			reportFailure := func(wroteFallback, wroteUpstreamError bool) {
+				if failoverErr == nil || shouldLogCompatFailover(account, reqStream, failoverErr) {
+					reqLog.Error("gateway.cc.forward_failed",
+						zap.Int64("account_id", account.ID),
+						zap.Bool("fallback_error_response_written", wroteFallback),
+						zap.Bool("upstream_error_response_already_written", wroteUpstreamError),
+						zap.Error(err),
+					)
+				}
+				// The committed-no-content marker may be wrapped alongside the failover error.
+				h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, selectionSessionHash, account.ID, err)
 			}
-			reqLog.Error("gateway.cc.forward_failed",
-				zap.Int64("account_id", account.ID),
-				zap.Bool("fallback_error_response_written", wroteFallback),
-				zap.Bool("upstream_error_response_already_written", upstreamErrorAlreadyCommunicated),
-				zap.Error(err),
-			)
-			h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, selectionSessionHash, account.ID, err)
+			if errors.As(err, &failoverErr) {
+				finishFailover = func(started bool) {
+					before := max(c.Writer.Size(), 0)
+					h.handleCCFailoverExhausted(c, failoverErr, started)
+					// This renders the protocol error previously written by Forward.
+					reportFailure(false, upstreamErrorAlreadyCommunicated || c.Writer.Size() > before)
+				}
+				if c.Writer.Size() != writerSizeBeforeForward {
+					finishFailover(true)
+				} else {
+					switch fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr) {
+					case FailoverContinue:
+						continue
+					case FailoverCanceled:
+						failoverClientGone(c)
+						reportFailure(false, upstreamErrorAlreadyCommunicated)
+					case FailoverExhausted:
+						finishFailover(streamStarted)
+					}
+				}
+			} else {
+				wroteFallback := !upstreamErrorAlreadyCommunicated && h.ensureForwardErrorResponse(c, streamStarted)
+				reportFailure(wroteFallback, upstreamErrorAlreadyCommunicated)
+			}
 			return
 		}
 
@@ -486,6 +496,22 @@ func (h *GatewayHandler) chatCompletionsErrorResponse(c *gin.Context, status int
 
 // handleCCFailoverExhausted writes a failover-exhausted error in CC format.
 func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
+	if lastErr != nil && isClaudeCompatUpstream(c) {
+		if service.IsResponseCommitted(c) {
+			return
+		}
+		status, errType, message, matched := h.claudeCompatFailoverResponse(c, lastErr, "server_error", "All available accounts exhausted")
+		if !matched && lastErr.Reason == service.GatewayFailureReasonStreamReadError && c.GetBool(opsStreamKey) {
+			streamStarted = true
+		}
+		if streamStarted {
+			writeClaudeCompatCCStreamError(c, status, errType, message)
+		} else {
+			c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+			h.chatCompletionsErrorResponse(c, status, errType, message)
+		}
+		return
+	}
 	if streamStarted {
 		return
 	}

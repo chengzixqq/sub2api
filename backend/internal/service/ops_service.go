@@ -598,6 +598,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		out.AccountName = truncateString(strings.TrimSpace(out.AccountName), 128)
 		out.ProxyName = truncateString(strings.TrimSpace(out.ProxyName), 128)
 		out.UpstreamRequestID = truncateString(strings.TrimSpace(out.UpstreamRequestID), 128)
+		out.UpstreamErrorType = truncateString(strings.TrimSpace(out.UpstreamErrorType), 128)
 		out.UpstreamURL = truncateString(strings.TrimSpace(out.UpstreamURL), urlMaxLen)
 		if body := strings.TrimSpace(out.UpstreamResponseBody); keepBody && body != "" {
 			out.UpstreamResponseBody, _ = sanitizeErrorBodyForStorage(body, OpsErrorLogQueueBodyMaxBytes)
@@ -615,6 +616,15 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		if out.UpstreamStatusCode < 0 {
 			out.UpstreamStatusCode = 0
 		}
+		if out.UpstreamHTTPStatusCode < 100 || out.UpstreamHTTPStatusCode > 599 {
+			out.UpstreamHTTPStatusCode = 0
+		}
+		if i == len(events)-1 && out.Stage != string(GatewayFailureStageAccountAuth) && out.UpstreamHTTPStatusCode > 0 && out.UpstreamStatusCode > 0 {
+			// Preserve the terminal classification before queue serialization so
+			// client status mappings cannot change persisted upstream aggregates.
+			code := out.UpstreamStatusCode
+			entry.UpstreamStatusCode = &code
+		}
 		if out.AtUnixMs < 0 {
 			out.AtUnixMs = 0
 		}
@@ -628,7 +638,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		// Drop fully-empty events (can happen if only status code was known).
 		// Judged on the original detail so an older attempt whose detail is
 		// cleared by the body window below is still retained.
-		if out.UpstreamStatusCode == 0 && out.Message == "" && detail == "" {
+		if out.UpstreamStatusCode == 0 && out.UpstreamHTTPStatusCode == 0 && out.UpstreamErrorType == "" && out.Message == "" && detail == "" {
 			continue
 		}
 		if keepBody && detail != "" {

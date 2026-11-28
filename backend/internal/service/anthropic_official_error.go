@@ -69,6 +69,10 @@ func encodeAnthropicError(errType, code, message, id string) []byte {
 // WriteAnthropicError keeps the original Ops classification across both
 // transports. A queue ping may already have committed the status and headers.
 func WriteAnthropicError(c *gin.Context, status int, original, wireType, code, message, id string, stream bool) {
+	writeAnthropicErrorWithFrame(c, status, original, wireType, code, message, id, stream, "")
+}
+
+func writeAnthropicErrorWithFrame(c *gin.Context, status int, original, wireType, code, message, id string, stream bool, frame string) {
 	if id == "" {
 		id = ClaudeLocalErrorID(c)
 	}
@@ -94,7 +98,10 @@ func WriteAnthropicError(c *gin.Context, status int, original, wireType, code, m
 		if !c.Writer.Written() {
 			c.Header("Content-Type", "text/event-stream")
 		}
-		if _, err := c.Writer.WriteString(anthropicErrorFrame(wireType, code, message, id)); err != nil {
+		if frame == "" {
+			frame = anthropicErrorFrame(wireType, code, message, id)
+		}
+		if _, err := c.Writer.WriteString(frame); err != nil {
 			_ = c.Error(err)
 		}
 		c.Writer.Flush()

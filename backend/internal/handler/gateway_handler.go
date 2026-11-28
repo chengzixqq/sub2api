@@ -621,25 +621,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				if !upstreamErrorAlreadyCommunicated {
 					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 				}
-				forwardFailedFields := []zap.Field{
-					zap.Int64("account_id", account.ID),
-					zap.String("account_name", account.Name),
-					zap.String("account_platform", account.Platform),
-					zap.Bool("fallback_error_response_written", wroteFallback),
-					zap.Bool("upstream_error_response_already_written", upstreamErrorAlreadyCommunicated),
-					zap.String("error", service.SanitizeUpstreamErrorMessageForContext(c, err.Error())),
-				}
-				if account.Proxy != nil {
-					forwardFailedFields = append(forwardFailedFields,
-						zap.Int64("proxy_id", account.Proxy.ID),
-						zap.String("proxy_name", account.Proxy.Name),
-						zap.String("proxy_host", account.Proxy.Host),
-						zap.Int("proxy_port", account.Proxy.Port),
-					)
-				} else if account.ProxyID != nil {
-					forwardFailedFields = append(forwardFailedFields, zap.Int64p("proxy_id", account.ProxyID))
-				}
-				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
+				logMessagesForwardFailure(c, reqLog, account, err, wroteFallback, upstreamErrorAlreadyCommunicated)
 				return
 			}
 
@@ -740,6 +722,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	for {
 		fs := NewFailoverState(h.maxAccountSwitches, hasBoundSession)
+		// Selection can exhaust one iteration after the last Forward. Keep its error and account together.
+		var finishFailover func(platform string, streamStarted bool)
 		retryWithFallback := false
 
 		for {
@@ -797,8 +781,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					failoverClientGone(c)
 					return
 				default: // FailoverExhausted
-					if fs.LastFailoverErr != nil {
-						h.handleFailoverExhausted(c, fs.LastFailoverErr, platform, streamStarted)
+					if finishFailover != nil {
+						finishFailover(platform, streamStarted)
 					} else {
 						h.handleFailoverExhaustedSimple(c, 502, streamStarted)
 					}
@@ -1160,57 +1144,47 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					_ = h.antigravityGatewayService.WriteMappedClaudeError(c, account, promptTooLongErr.StatusCode, promptTooLongErr.RequestID, promptTooLongErr.Body, promptTooLongErr.ResponseHeaders)
 					return
 				}
-				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) {
-					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
-					if c.Writer.Size() != writerSizeBeforeForward {
-						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
-						return
-					}
-					action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr)
-					switch action {
-					case FailoverContinue:
-						// 本次尝试已确定性失败，立即释放该账号的会话注册
-						h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionKey)
-						delete(sessionSlotAccounts, account.ID)
-						continue
-					case FailoverExhausted:
-						h.handleFailoverExhausted(c, fs.LastFailoverErr, account.Platform, streamStarted)
-						return
-					case FailoverCanceled:
-						failoverClientGone(c)
-						return
-					}
-				}
 				upstreamErrorAlreadyCommunicated := gatewayForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
-				wroteFallback := false
-				if !upstreamErrorAlreadyCommunicated {
-					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
+				var failoverErr *service.UpstreamFailoverError
+				isFailover := errors.As(err, &failoverErr)
+				ordinaryForwardFailure := !isFailover || messagesFailoverWasForwardError(account, reqStream, failoverErr)
+				reportFailure := func(wroteFallback, wroteUpstreamError bool) {
+					if ordinaryForwardFailure {
+						logMessagesForwardFailure(c, reqLog, account, err, wroteFallback, wroteUpstreamError)
+					}
 				}
-				forwardFailedFields := []zap.Field{
-					zap.Int64("account_id", account.ID),
-					zap.String("account_name", account.Name),
-					zap.String("account_platform", account.Platform),
-					zap.Bool("fallback_error_response_written", wroteFallback),
-					zap.Bool("upstream_error_response_already_written", upstreamErrorAlreadyCommunicated),
-					zap.String("error", service.SanitizeUpstreamErrorMessageForContext(c, err.Error())),
+				if isFailover {
+					finishFailover = func(platform string, started bool) {
+						fromForward := messagesStreamErrorFromForward(c, account, failoverErr, writerSizeBeforeForward)
+						before := max(c.Writer.Size(), 0)
+						h.handleFailoverExhausted(c, failoverErr, platform, started)
+						written := c.Writer.Size() > before
+						upstreamWritten := upstreamErrorAlreadyCommunicated || (written && fromForward)
+						reportFailure(written && !upstreamWritten, upstreamWritten)
+					}
+					// A partial stream must terminate on the account that wrote it.
+					if c.Writer.Size() != writerSizeBeforeForward {
+						finishFailover(account.Platform, true)
+					} else {
+						switch fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr) {
+						case FailoverContinue:
+							h.gatewayService.ReleaseAccountSession(context.Background(), account, sessionKey)
+							delete(sessionSlotAccounts, account.ID)
+							continue
+						case FailoverCanceled:
+							failoverClientGone(c)
+							reportFailure(false, upstreamErrorAlreadyCommunicated)
+						case FailoverExhausted:
+							finishFailover(account.Platform, streamStarted)
+						}
+					}
+				} else {
+					wroteFallback := !upstreamErrorAlreadyCommunicated && h.ensureForwardErrorResponse(c, streamStarted)
+					reportFailure(wroteFallback, upstreamErrorAlreadyCommunicated)
 				}
-				if account.Proxy != nil {
-					forwardFailedFields = append(forwardFailedFields,
-						zap.Int64("proxy_id", account.Proxy.ID),
-						zap.String("proxy_name", account.Proxy.Name),
-						zap.String("proxy_host", account.Proxy.Host),
-						zap.Int("proxy_port", account.Proxy.Port),
-					)
-				} else if account.ProxyID != nil {
-					forwardFailedFields = append(forwardFailedFields, zap.Int64p("proxy_id", account.ProxyID))
-				}
-				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
-				// Forward 与错误一起返回的部分结果：流中断前上游已计量的 usage 照常入账，
-				// 避免上游已产生消耗的请求完全漏记（#5148）。failover 错误恒定 result=nil，
-				// 不会走到这里重复计费。
-				if result != nil {
-					// 上游已接受并计量本次会话（流中断），会话槽保持既有语义
+				// Ordinary forward errors retain a metered session. Existing failover
+				// paths release the slot even if earlier frames reported usage.
+				if ordinaryForwardFailure && result != nil {
 					upstreamServedSession = true
 				}
 				return
@@ -2152,13 +2126,61 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 		}
 	}
 
+	if platform == service.PlatformAnthropic && service.IsAnthropicMessagesRequest(c) && writeNativeStreamTerminalError(c, failoverErr) {
+		return
+	}
+
 	// 记录原始上游状态码，以便 ops 错误日志捕获真实的上游错误
 	upstreamMsg := service.SanitizeUpstreamErrorMessageForContext(c, service.ExtractUpstreamErrorMessage(responseBody))
 	service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
+	if platform == service.PlatformAnthropic && failoverErr.WriteMessagesDeterministicDefault(c, streamStarted) {
+		return
+	}
 
 	// 使用默认的错误映射
 	status, errType, errMsg := h.mapUpstreamError(statusCode)
 	h.handleStreamingAwareError(c, status, errType, errMsg, streamStarted)
+}
+
+const opsNativeStreamTerminalKey = "ops_native_stream_terminal"
+
+func hasNativeStreamTerminalError(c *gin.Context, failure *service.UpstreamFailoverError) bool {
+	if failure.ClientStatusCode == 0 {
+		return false
+	}
+	switch failure.Reason {
+	case service.GatewayFailureReasonStreamReadError:
+		return c.Writer.Written()
+	case "response_too_large", "invalid_upstream_sse", "stream_timeout":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeNativeStreamTerminalError(c *gin.Context, failure *service.UpstreamFailoverError) bool {
+	if !hasNativeStreamTerminalError(c, failure) {
+		return false
+	}
+	reason := string(failure.Reason)
+
+	const opsType = "upstream_error"
+	const opsMessage = "Upstream request failed"
+	service.SetOpsUpstreamError(c, http.StatusBadGateway, opsMessage, reason)
+	c.Set(opsNativeStreamTerminalKey, true)
+	c.Set(service.OpsTerminalStreamReasonKey, reason)
+	c.Set(service.OpsAnthropicErrorMessageKey, opsMessage)
+	service.PreserveOpsErrorResponse(c, service.AnthropicErrorWithRequestID(reason, failure.ClientMessage, ""), "event: error\ndata: ")
+
+	// The legacy terminal event could be the first frame of the stream.
+	if !c.Writer.Written() {
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
+	}
+	wireType := service.MessagesErrorType(c, failure.ClientStatusCode, opsType)
+	service.WriteAnthropicError(c, http.StatusBadGateway, opsType, wireType, "", failure.ClientMessage, service.FilledAnthropicRequestID(c), true)
+	return true
 }
 
 // handleFailoverExhaustedSimple 简化版本，用于没有响应体的情况
@@ -2241,6 +2263,72 @@ func (h *GatewayHandler) handleStreamingAwareErrorWithCode(c *gin.Context, statu
 
 	// Normal case: return JSON response with proper status code
 	h.errorResponseWithCode(c, status, errType, code, message)
+}
+
+// Only an explicit, case-sensitive "event: error" used the native semantic
+// failover path. Payload-only errors and passthrough stream errors were
+// ordinary forward failures.
+func messagesFailoverWasForwardError(account *service.Account, stream bool, failure *service.UpstreamFailoverError) bool {
+	if !stream || account.Platform != service.PlatformAnthropic || account.IsBedrock() {
+		return false
+	}
+	if failure.SemanticError {
+		return account.IsAnthropicAPIKeyPassthroughEnabled() || failure.NativeMessagesEventName != "error"
+	}
+	// Native transport failures carry the former terminal response when one existed.
+	return failure.ClientStatusCode != 0
+}
+
+// Preserve the source of the terminal response in forward_failed even when
+// the handler now renders it after retry and rule selection.
+func messagesStreamErrorFromForward(c *gin.Context, account *service.Account, failure *service.UpstreamFailoverError, beforeForward int) bool {
+	if !account.IsAnthropicAPIKeyPassthroughEnabled() {
+		return hasNativeStreamTerminalError(c, failure)
+	}
+	if failure.PassthroughStreamHadErrorEvent() {
+		return true
+	}
+	contentType := strings.ToLower(strings.TrimSpace(failure.ResponseHeaders.Get("Content-Type")))
+	if contentType == "" || strings.Contains(contentType, "text/event-stream") {
+		return false
+	}
+	// Passthrough used to relay plain bodies and flush their headers at EOF.
+	return failure.SemanticError || (failure.Reason == "missing_terminal" && (beforeForward < 0 || c.Writer.Size() > beforeForward))
+}
+
+// Buffered compatibility errors, deterministic HTTP rejections and transport
+// failures used to be returned as ordinary errors. Streaming semantic errors
+// and retryable HTTP responses already had their own failover diagnostics.
+func shouldLogCompatFailover(account *service.Account, stream bool, failure *service.UpstreamFailoverError) bool {
+	if account.Platform != service.PlatformAnthropic {
+		return false
+	}
+	if failure.SemanticError {
+		return !stream
+	}
+	return failure.Reason == service.GatewayFailureReasonStreamReadError || !failure.ShouldRetryNextAccount()
+}
+
+func logMessagesForwardFailure(c *gin.Context, reqLog *zap.Logger, account *service.Account, err error, wroteFallback, upstreamErrorAlreadyCommunicated bool) {
+	forwardFailedFields := []zap.Field{
+		zap.Int64("account_id", account.ID),
+		zap.String("account_name", account.Name),
+		zap.String("account_platform", account.Platform),
+		zap.Bool("fallback_error_response_written", wroteFallback),
+		zap.Bool("upstream_error_response_already_written", upstreamErrorAlreadyCommunicated),
+		zap.String("error", service.SanitizeUpstreamErrorMessageForContext(c, err.Error())),
+	}
+	if account.Proxy != nil {
+		forwardFailedFields = append(forwardFailedFields,
+			zap.Int64("proxy_id", account.Proxy.ID),
+			zap.String("proxy_name", account.Proxy.Name),
+			zap.String("proxy_host", account.Proxy.Host),
+			zap.Int("proxy_port", account.Proxy.Port),
+		)
+	} else if account.ProxyID != nil {
+		forwardFailedFields = append(forwardFailedFields, zap.Int64p("proxy_id", account.ProxyID))
+	}
+	reqLog.Error("gateway.forward_failed", forwardFailedFields...)
 }
 
 // ensureForwardErrorResponse 在 Forward 返回错误但尚未写响应时补写统一错误响应。

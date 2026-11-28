@@ -470,6 +470,7 @@ func TestAnthropicCacheCreationNullBodyParity(t *testing.T) {
 		wantCost float64
 	}{
 		{"missing aggregate", `{"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, false, 0.8},
+		{"null input", `{"input_tokens":null,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, false, 0.8},
 		{"null aggregate", `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, false, 0.8},
 		{"zero aggregate", `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, true, 0.8},
 		{"null TTL with positive aggregate", `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":null}}`, 100, true, 0.2},
@@ -684,6 +685,11 @@ func TestAnthropicCacheOnlyBufferedSSEUsage(t *testing.T) {
 					// Incomplete streams retain collected usage but must not report success.
 					if terminal == "eof" {
 						require.EqualError(t, err, "stream usage incomplete: missing terminal event")
+						if !strings.HasPrefix(adapter, "native ") {
+							require.False(t, ctx.Writer.Written())
+							require.Empty(t, recorder.Body.String())
+							return
+						}
 						require.Equal(t, http.StatusBadGateway, recorder.Code)
 						errorField := "code"
 						if strings.HasSuffix(adapter, "chat") {

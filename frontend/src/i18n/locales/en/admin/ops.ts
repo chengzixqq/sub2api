@@ -341,6 +341,11 @@ export default {
         upstreamEvent: {
           account: 'Account',
           status: 'Status',
+          httpStatus: 'Upstream HTTP status',
+          classificationStatus: 'Classification status',
+          errorType: 'Upstream error.type',
+          noHTTPResponse: 'No HTTP response',
+          unknownHTTPStatus: 'Unknown',
           requestId: 'Request ID'
         },
         responsePreview: {
@@ -352,7 +357,8 @@ export default {
         time: 'Time',
         phase: 'Phase',
         status: 'Status',
-        upstreamStatus: 'Upstream Status',
+        upstreamStatus: 'Upstream classification status',
+        upstreamAttempts: 'Upstream attempts',
         message: 'Message',
         rootCause: 'Root Cause',
         diagnosticPayloads: 'Diagnostic Payloads',

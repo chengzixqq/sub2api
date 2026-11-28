@@ -341,6 +341,11 @@ export default {
         upstreamEvent: {
           account: '账号',
           status: '状态码',
+          httpStatus: '上游 HTTP 状态码',
+          classificationStatus: '分类状态码',
+          errorType: '上游 error.type',
+          noHTTPResponse: '无 HTTP 响应',
+          unknownHTTPStatus: '未知',
           requestId: '请求ID'
         },
         responsePreview: {
@@ -352,7 +357,8 @@ export default {
         time: '时间',
         phase: '阶段',
         status: '状态码',
-        upstreamStatus: '上游状态码',
+        upstreamStatus: '上游分类状态码',
+        upstreamAttempts: '上游尝试',
         message: '消息',
         rootCause: '根因',
         diagnosticPayloads: '诊断载荷',

@@ -236,7 +236,8 @@ func TestHandleStreamingResponse_StreamReadErrorBeforeOutput_TriggersFailover(t 
 	result, err := svc.handleStreamingResponse(context.Background(), resp, c, &Account{ID: 1}, time.Now(), "model", "model", false)
 
 	require.Error(t, err)
-	require.Nil(t, result, "失败移交场景下不应返回 streamingResult")
+	require.NotNil(t, result)
+	require.Zero(t, result.usage.InputTokens)
 
 	var failoverErr *UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "未输出过字节时 stream read error 必须包成 UpstreamFailoverError，期望: %v", err)
@@ -257,8 +258,8 @@ func TestHandleStreamingResponse_StreamReadErrorBeforeOutput_TriggersFailover(t 
 }
 
 // 上游已经发送过事件（c.Writer 已写过字节）后再发生读错误：
-// SSE 协议无 resume，网关只能透传 stream_read_error 错误事件给客户端，不能 failover。
-func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *testing.T) {
+// 保留已收集的 usage，并将最终错误响应交给 handler。
+func TestHandleStreamingResponse_StreamReadErrorAfterOutput_DefersRendering(t *testing.T) {
 	svc := newMinimalGatewayService()
 
 	rec := httptest.NewRecorder()
@@ -281,18 +282,16 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 	require.Contains(t, err.Error(), "stream read error", "已开始流后应透传普通 stream read error")
 	require.NotNil(t, result, "透传场景下应返回已收集的 streamingResult")
 
-	// 不应被错误地包成 failover error
 	var failoverErr *UpstreamFailoverError
-	require.False(t, errors.As(err, &failoverErr), "已经向客户端写过字节时不能再 failover")
-
-	// 客户端收到官方 api_error 帧，Ops 单独保存流读错误原因码。
-	body := rec.Body.String()
-	require.Contains(t, body, "event: error\n", "必须按 Anthropic SSE 标准发送 error 事件帧")
-	require.Contains(t, body, `"type":"error"`, "data 必须含 type:error 顶层字段（Anthropic 标准）")
-	require.Contains(t, body, `"type":"api_error"`)
-	require.Equal(t, "upstream_error", c.GetString(OpsAnthropicErrorTypeKey))
-	require.Equal(t, "stream_read_error", c.GetString(OpsTerminalStreamReasonKey))
-	require.Contains(t, body, "upstream stream disconnected", "error.message 必须包含具体根因，Claude Code 等客户端才能显示有效错误文案")
+	require.ErrorAs(t, err, &failoverErr)
+	require.False(t, failoverErr.ShouldRetryNextAccount())
+	require.False(t, failoverErr.RetryableOnSameAccount)
+	require.Equal(t, 5, result.usage.InputTokens)
+	require.NotContains(t, rec.Body.String(), `"type":"error"`)
+	require.Contains(t, string(failoverErr.ResponseBody), "upstream stream disconnected")
+	value, exists := c.Get(OpsUpstreamErrorsKey)
+	require.True(t, exists)
+	require.Len(t, value.([]*OpsUpstreamErrorEvent), 1)
 }
 
 // 默认 (*net.OpError).Error() 会拼接 Source/Addr 字段，泄露内部 IP/端口与上游

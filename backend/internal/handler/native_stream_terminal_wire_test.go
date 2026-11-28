@@ -30,8 +30,9 @@ type nativeWireUpstream struct {
 	body io.ReadCloser
 }
 
-func (u *nativeWireUpstream) Do(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (u *nativeWireUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 	resp := preContentSSEResponse(u.body)
+	resp.Request = req
 	resp.Header.Set("Request-Id", "req_011C123456789ABCDEFGHJKL")
 	return resp, nil
 }
@@ -56,8 +57,9 @@ func (timeoutNetError) Error() string   { return "i/o timeout" }
 func (timeoutNetError) Timeout() bool   { return true }
 func (timeoutNetError) Temporary() bool { return true }
 
+const nativeWireMessageStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"
+
 func TestNativeStreamTerminalErrorWire(t *testing.T) {
-	const start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"
 	for _, tc := range []struct {
 		name, reason, msg, wireType, category string
 		err                                   error
@@ -75,6 +77,7 @@ func TestNativeStreamTerminalErrorWire(t *testing.T) {
 		{"timed_out", "stream_read_error", "upstream stream disconnected: connection timed out", "api_error", "transport_or_stream", syscall.ETIMEDOUT},
 		{"network", "stream_read_error", "upstream stream disconnected: read network error", "api_error", "transport_or_stream", &net.OpError{Op: "read", Err: errors.New("wire")}},
 		{"line_limit", "response_too_large", "upstream SSE line exceeded 65536 bytes", "api_error", "upstream_5xx", nil},
+		{"invalid_sequence", "invalid_upstream_sse", "upstream returned an invalid Anthropic SSE sequence", "api_error", "upstream_5xx", nil},
 		{"timeout", "stream_timeout", "upstream stream idle for 1s", "timeout_error", "timeout", nil},
 	} {
 		for _, fill := range []bool{false, true} {
@@ -84,31 +87,45 @@ func TestNativeStreamTerminalErrorWire(t *testing.T) {
 					r := gin.New()
 
 					r.Use(OpsErrorLoggerMiddleware(ops))
-					appended := false
 					r.POST("/v1/messages", func(c *gin.Context) {
 						cfg := &config.Config{}
+						cfg.Gateway.LogUpstreamErrorBody = true
 						var reader io.ReadCloser
 						switch tc.reason {
 						case "response_too_large":
 							cfg.Gateway.MaxLineSize = 65536
-							reader = io.NopCloser(strings.NewReader(start + strings.Repeat("x", 131072)))
+							reader = io.NopCloser(strings.NewReader(nativeWireMessageStart + strings.Repeat("x", 131072)))
+						case "invalid_upstream_sse":
+							reader = io.NopCloser(strings.NewReader("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
 						case "stream_timeout":
 							cfg.Gateway.StreamDataIntervalTimeout = 1
 							pr, pw := io.Pipe()
 							defer pw.Close()
 							reader = pr
 						default:
-							reader = io.NopCloser(io.MultiReader(strings.NewReader(start), iotest.ErrReader(tc.err)))
+							reader = io.NopCloser(io.MultiReader(strings.NewReader(nativeWireMessageStart), iotest.ErrReader(tc.err)))
 						}
 						overrides := map[string]any{}
 						if fill {
 							overrides["request_id_mode"] = "fill"
 						}
-						require.Error(t, forwardNativeWireStream(t, c, cfg, reader, overrides))
-						appended = (&GatewayHandler{}).ensureForwardErrorResponse(c, c.Writer.Written())
+						var fail *service.UpstreamFailoverError
+						require.ErrorAs(t, forwardNativeWireStream(t, c, cfg, reader, overrides), &fail)
+						require.False(t, service.IsResponseCommitted(c))
+						(&GatewayHandler{}).handleFailoverExhausted(c, fail, service.PlatformAnthropic, c.Writer.Written())
+						require.True(t, service.IsResponseCommitted(c))
 					})
 					rec := httptest.NewRecorder()
 					r.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/messages", nil))
+					require.Equal(t, http.StatusOK, rec.Code)
+					require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
+					wire := `{"type":"error","error":{"type":"` + tc.wireType + `","message":"` + tc.msg + `"}`
+					if fill {
+						require.Equal(t, "req_011C123456789ABCDEFGHJKL", rec.Header().Get("Request-Id"))
+						wire += `,"request_id":"req_011C123456789ABCDEFGHJKL"`
+					}
+					require.True(t, strings.HasSuffix(rec.Body.String(), "event: error\ndata: "+wire+"}\n\n"), rec.Body.String())
+					require.Equal(t, 1, strings.Count(rec.Body.String(), `"type":"error"`))
 					require.Len(t, opsErrorLogQueue, 1, rec.Body.String())
 					row := (<-opsErrorLogQueue).entry
 					aggregate, detailCategory := logMonitorRow(t, row)
@@ -117,36 +134,34 @@ func TestNativeStreamTerminalErrorWire(t *testing.T) {
 					require.Equal(t, "Upstream request failed", row.ErrorMessage)
 					require.NotNil(t, row.UpstreamErrorMessage)
 					require.Equal(t, "Upstream request failed", *row.UpstreamErrorMessage)
-					msg := row.ErrorMessage + " " + row.ErrorBody
-					var detail string
-					if row.UpstreamErrorMessage != nil {
-						msg += " " + *row.UpstreamErrorMessage
-					}
-					if row.UpstreamErrorDetail != nil {
-						detail = *row.UpstreamErrorDetail
-						msg += " " + detail
-					}
-					status := 0
-					if row.UpstreamStatusCode != nil {
-						status = *row.UpstreamStatusCode
-					}
-					cat := service.ClassifyChannelMonitorV2Error(service.ChannelMonitorV2ErrorInput{ErrorType: row.ErrorType, ErrorOwner: row.ErrorOwner, ErrorSource: row.ErrorSource, StatusCode: row.StatusCode, UpstreamStatusCode: status, Message: msg})
-					t.Logf("OPS %s type=%s status=%d phase=%s owner=%s severity=%s category=%s", t.Name(), row.ErrorType, row.StatusCode, row.ErrorPhase, row.ErrorOwner, row.Severity, cat)
-					t.Logf("terminal fallback=%t detail=%q body=%q", appended, detail, rec.Body.String())
-					require.Equal(t, []string{"upstream_error", "upstream", "provider", "P1", tc.category}, []string{row.ErrorType, row.ErrorPhase, row.ErrorOwner, row.Severity, cat})
-					require.Equal(t, 502, row.StatusCode)
-					require.Equal(t, tc.reason, detail)
-					require.False(t, appended)
-					wire := `{"type":"error","error":{"type":"` + tc.wireType + `","message":"` + tc.msg + `"}`
-					if fill {
-						wire += `,"request_id":"req_011C123456789ABCDEFGHJKL"`
-					}
-					require.True(t, strings.HasSuffix(rec.Body.String(), "event: error\ndata: "+wire+"}\n\n"), rec.Body.String())
-					require.Equal(t, 1, strings.Count(rec.Body.String(), `"type":"error"`))
+					require.Equal(t, []string{"upstream_error", "upstream", "provider", "P1"}, []string{row.ErrorType, row.ErrorPhase, row.ErrorOwner, row.Severity})
+					require.Equal(t, http.StatusBadGateway, row.StatusCode)
+					require.NotNil(t, row.UpstreamErrorDetail)
+					require.Equal(t, tc.reason, *row.UpstreamErrorDetail)
 				})
 			})
 		}
 	}
+}
+
+func TestNativeStreamTerminalErrorWireMatchedRule(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	reader := io.NopCloser(io.MultiReader(strings.NewReader(nativeWireMessageStart), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	var fail *service.UpstreamFailoverError
+	require.ErrorAs(t, forwardNativeWireStream(t, c, &config.Config{}, reader, map[string]any{"request_id_mode": "fill"}), &fail)
+	require.True(t, c.Writer.Written())
+	rule := newBodyLimitPassthroughRule(418, "custom stream failure")
+	rule.Platforms = []string{model.PlatformAnthropic}
+	rule.ErrorCodes = []int{http.StatusBadGateway}
+	rule.Keywords = []string{"unexpected EOF"}
+	rule.MatchMode = model.MatchModeAll
+	rules := service.NewErrorPassthroughService(&errorPassthroughRepoStub{rules: []*model.ErrorPassthroughRule{rule}}, nil)
+	(&GatewayHandler{errorPassthroughService: rules}).handleFailoverExhausted(c, fail, service.PlatformAnthropic, true)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "event: error\ndata: "+`{"type":"error","error":{"type":"upstream_error","message":"custom stream failure"},"request_id":"req_011C123456789ABCDEFGHJKL"}`+"\n\n")
+	require.Equal(t, 1, strings.Count(rec.Body.String(), `"type":"error"`))
 }
 
 func TestNativeFailoverRuleURLRedaction(t *testing.T) {

@@ -1,9 +1,37 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestSanitizeOpsUpstreamErrorsForQueueBoundsHTTPStatusAndErrorType(t *testing.T) {
+	events, err := ParseOpsUpstreamErrors(`[{"upstream_status_code":429,"upstream_http_status_code":200,"upstream_error_type":" rate_limit_error "},{"upstream_http_status_code":999,"upstream_status_code":502,"upstream_error_type":"` + strings.Repeat("x", 300) + `"},{"upstream_http_status_code":-1,"message":"transport failure"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &OpsInsertErrorLogInput{UpstreamErrors: events}
+	if err := SanitizeOpsUpstreamErrorsForQueue(entry); err != nil {
+		t.Fatal(err)
+	}
+	var persisted []map[string]any
+	if err := json.Unmarshal([]byte(*entry.UpstreamErrorsJSON), &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted[0]["upstream_http_status_code"] != float64(200) || persisted[0]["upstream_error_type"] != "rate_limit_error" {
+		t.Fatalf("HTTP status/type missing or untrimmed: %+v", persisted[0])
+	}
+	if _, exists := persisted[1]["upstream_http_status_code"]; exists {
+		t.Fatalf("invalid HTTP status survived sanitation: %+v", persisted[1])
+	}
+	if got := persisted[1]["upstream_error_type"]; got != strings.Repeat("x", 128) {
+		t.Fatalf("error type was not bounded: %v", got)
+	}
+	if _, exists := persisted[2]["upstream_http_status_code"]; exists {
+		t.Fatalf("negative HTTP status survived sanitation: %+v", persisted[2])
+	}
+}
 
 func TestSanitizeOpsUpstreamErrorsForQueueBoundsAndRedacts(t *testing.T) {
 	entry := &OpsInsertErrorLogInput{}

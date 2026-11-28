@@ -253,9 +253,19 @@ func TestRequestIDFill_SSEError(t *testing.T) {
 	policy.RequestIDMode = ClaudeRequestIDFill
 	resp := cacheControlLimitResponse(200, ping+"event: error\ndata: "+officialTestError+"\n\n")
 	resp.Header.Set("Content-Type", "text/event-stream")
-	rec := forwardOfficialResponse(t, "/v1/messages", fallbackNativeAccountForTest(true), policy, nil, resp)
+	c, rec := nativeMessagesErrorContext()
+	s := fallbackNativeGatewayForTestWithPolicy(t, &fallbackSequenceUpstream{responses: []*http.Response{resp}}, nil, policy)
+	parsed, err := ParseGatewayRequest(NewRequestBodyRef([]byte(`{"model":"claude-sonnet-4-5","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)), PlatformAnthropic)
+	require.NoError(t, err)
+	_, err = s.Forward(c.Request.Context(), c, fallbackNativeAccountForTest(true), parsed)
+	var failure *UpstreamFailoverError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, 400, failure.StatusCode)
+	require.Equal(t, ping, rec.Body.String())
+	require.False(t, failure.ShouldRetryNextAccount())
 	id := rec.Result().Header.Get("Request-Id")
 	require.Regexp(t, officialIDPattern, id)
+	require.True(t, failure.WriteMessagesDeterministicDefault(c, true))
 	require.Equal(t, ping+"event: error\ndata: "+strings.TrimSuffix(officialTestError, "}")+`,"request_id":"`+id+`"}`+"\n\n", rec.Body.String())
 }
 
@@ -383,17 +393,26 @@ func TestOfficialAntigravityErrorFrame(t *testing.T) {
 	}
 }
 
-func TestOfficialNativeErrorFrame(t *testing.T) {
+func TestOfficialNativeStreamFailureDefersErrorFrame(t *testing.T) {
+	const ping = "event: ping\ndata: {\"type\":\"ping\"}\n\n"
 	policy := DefaultClaudeCustomizationSettings()
 	policy.RequestIDMode = ClaudeRequestIDFill
-	resp := cacheControlLimitResponse(200, "event: ping\ndata: {\"type\":\"ping\"}\n\n"+strings.Repeat("x", 70000)+"\n")
+	resp := cacheControlLimitResponse(200, ping+strings.Repeat("x", 70000)+"\n")
 	resp.Header.Set("Content-Type", "text/event-stream")
 	resp.Header.Set("Request-Id", "req_native")
-	rec := forwardOfficialResponse(t, "/v1/messages", fallbackNativeAccountForTest(false), policy, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 65536}}, resp)
+	c, rec := nativeMessagesErrorContext()
+	s := fallbackNativeGatewayForTestWithPolicy(t, &fallbackSequenceUpstream{responses: []*http.Response{resp}}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 65536}}, policy)
+	parsed, err := ParseGatewayRequest(NewRequestBodyRef([]byte(`{"model":"claude-sonnet-4-5","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)), PlatformAnthropic)
+	require.NoError(t, err)
+	_, err = s.Forward(c.Request.Context(), c, fallbackNativeAccountForTest(false), parsed)
+	var failure *UpstreamFailoverError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, 502, failure.StatusCode)
+	require.False(t, failure.ShouldRetryNextAccount())
+	require.False(t, failure.RetryableOnSameAccount)
+	require.Equal(t, ping, rec.Body.String())
 	require.Equal(t, "req_native", rec.Result().Header.Get("Request-Id"))
-	_, payload, found := strings.Cut(rec.Body.String(), "event: error\ndata: ")
-	require.True(t, found)
-	require.Equal(t, "req_native", gjson.Get(payload, "request_id").String())
+	nativeMessagesOpsEvent(t, c, 502, "response_too_large", false)
 }
 
 func TestOfficialAntigravityUpstreamErrors(t *testing.T) {

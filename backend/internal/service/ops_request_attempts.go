@@ -91,25 +91,27 @@ type OpsRequestAttemptsRepository interface {
 // is estimated as created_at − duration_ms (no earlier than the end of the
 // failed try before it) and whose upstream status is 200.
 type OpsRequestAttempt struct {
-	Index              int        `json:"index"`
-	Source             string     `json:"source"`
-	Outcome            string     `json:"outcome"`
-	Platform           string     `json:"platform"`
-	AccountID          *int64     `json:"account_id"`
-	AccountName        string     `json:"account_name"`
-	ProxyID            *int64     `json:"proxy_id"`
-	ProxyName          string     `json:"proxy_name"`
-	UpstreamStatusCode *int       `json:"upstream_status_code"`
-	UpstreamRequestID  string     `json:"upstream_request_id"`
-	Kind               string     `json:"kind"`
-	Stage              string     `json:"stage"`
-	Message            string     `json:"message"`
-	StartedAt          *time.Time `json:"started_at"`
-	EndedAt            *time.Time `json:"ended_at"`
-	DurationMs         *int64     `json:"duration_ms"`
-	FirstTokenMs       *int64     `json:"first_token_ms"`
-	ErrorLogID         *int64     `json:"error_log_id"`
-	UsageID            *int64     `json:"usage_id"`
+	Index                  int        `json:"index"`
+	Source                 string     `json:"source"`
+	Outcome                string     `json:"outcome"`
+	Platform               string     `json:"platform"`
+	AccountID              *int64     `json:"account_id"`
+	AccountName            string     `json:"account_name"`
+	ProxyID                *int64     `json:"proxy_id"`
+	ProxyName              string     `json:"proxy_name"`
+	UpstreamStatusCode     *int       `json:"upstream_status_code"`
+	UpstreamHTTPStatusCode *int       `json:"upstream_http_status_code"`
+	UpstreamErrorType      string     `json:"upstream_error_type"`
+	UpstreamRequestID      string     `json:"upstream_request_id"`
+	Kind                   string     `json:"kind"`
+	Stage                  string     `json:"stage"`
+	Message                string     `json:"message"`
+	StartedAt              *time.Time `json:"started_at"`
+	EndedAt                *time.Time `json:"ended_at"`
+	DurationMs             *int64     `json:"duration_ms"`
+	FirstTokenMs           *int64     `json:"first_token_ms"`
+	ErrorLogID             *int64     `json:"error_log_id"`
+	UsageID                *int64     `json:"usage_id"`
 }
 
 // OpsRequestAttempts is the merged retry chain of GET ops/requests/:request_id/attempts.
@@ -513,6 +515,7 @@ func opsRequestAttemptFromEvent(ev *OpsUpstreamErrorEvent, errorLogID int64) *Op
 		AccountName:       ev.AccountName,
 		ProxyName:         ev.ProxyName,
 		UpstreamRequestID: ev.UpstreamRequestID,
+		UpstreamErrorType: ev.UpstreamErrorType,
 		Kind:              ev.Kind,
 		Stage:             ev.Stage,
 		Message:           ev.Message,
@@ -529,6 +532,10 @@ func opsRequestAttemptFromEvent(ev *OpsUpstreamErrorEvent, errorLogID int64) *Op
 	if ev.UpstreamStatusCode > 0 {
 		code := ev.UpstreamStatusCode
 		attempt.UpstreamStatusCode = &code
+	}
+	if ev.UpstreamHTTPStatusCode >= 100 && ev.UpstreamHTTPStatusCode <= 599 {
+		code := ev.UpstreamHTTPStatusCode
+		attempt.UpstreamHTTPStatusCode = &code
 	}
 	if ev.AtUnixMs > 0 {
 		ended := time.UnixMilli(ev.AtUnixMs).UTC()

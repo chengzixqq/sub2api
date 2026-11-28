@@ -102,6 +102,16 @@
           </div>
         </div>
 
+        <div v-if="terminalUpstreamAttempt" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.upstreamEvent.httpStatus') }}</div>
+          <div class="mt-1 font-mono text-sm font-medium text-gray-900 dark:text-white">{{ upstreamHTTPStatusLabel(terminalUpstreamAttempt) }}</div>
+        </div>
+
+        <div v-if="terminalUpstreamAttempt?.upstream_error_type" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.upstreamEvent.errorType') }}</div>
+          <div class="mt-1 break-all font-mono text-sm font-medium text-gray-900 dark:text-white">{{ terminalUpstreamAttempt.upstream_error_type }}</div>
+        </div>
+
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
           <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.requestType') }}</div>
           <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
@@ -180,6 +190,34 @@
           <div v-for="section in diagnosticPayloadSections" :key="section.key">
             <div class="mb-2 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{{ diagnosticPayloadLabel(section.key) }}</div>
             <pre class="max-h-[520px] overflow-auto rounded-xl border border-gray-200 bg-white p-4 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-100"><code>{{ prettyJSON(section.value) }}</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="upstreamAttempts.length" class="rounded-xl bg-gray-50 p-6 dark:bg-dark-900">
+        <h3 class="text-sm font-black uppercase tracking-wider text-gray-900 dark:text-white">{{ t('admin.ops.errorDetail.upstreamAttempts') }}</h3>
+        <div class="mt-4 space-y-3">
+          <div
+            v-for="(attempt, index) in upstreamAttempts"
+            :key="index"
+            data-testid="upstream-attempt"
+            class="rounded-xl border border-gray-200 bg-white p-4 text-xs dark:border-dark-700 dark:bg-dark-800"
+          >
+            <div class="mb-3 font-medium text-gray-900 dark:text-white">{{ attempt.account_name || (attempt.account_id ? `#${attempt.account_id}` : t('admin.ops.errorDetail.upstreamEvent.account')) }}</div>
+            <dl class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.errorDetail.upstreamEvent.httpStatus') }}</dt>
+                <dd class="mt-1 font-mono text-gray-900 dark:text-white">{{ upstreamHTTPStatusLabel(attempt) }}</dd>
+              </div>
+              <div>
+                <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.errorDetail.upstreamEvent.classificationStatus') }}</dt>
+                <dd class="mt-1 font-mono text-gray-900 dark:text-white">{{ attempt.upstream_status_code || '—' }}</dd>
+              </div>
+              <div>
+                <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.errorDetail.upstreamEvent.errorType') }}</dt>
+                <dd class="mt-1 break-all font-mono text-gray-900 dark:text-white">{{ attempt.upstream_error_type || '—' }}</dd>
+              </div>
+            </dl>
           </div>
         </div>
       </div>
@@ -273,7 +311,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores'
-import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
+import { opsAPI, type OpsErrorDetail, type OpsUpstreamErrorEvent } from '@/api/admin/ops'
 import { formatDateTime } from '@/utils/format'
 import { useClipboard } from '@/composables/useClipboard'
 import { extractReportedHeaderGroups, resolveUpstreamPayload } from '../utils/errorDetailResponse'
@@ -302,6 +340,26 @@ const detail = ref<OpsErrorDetail | null>(null)
 const showUpstreamList = computed(() => props.errorType === 'request')
 
 const requestId = computed(() => detail.value?.request_id || detail.value?.client_request_id || '')
+
+const upstreamAttempts = computed<OpsUpstreamErrorEvent[]>(() => {
+  try {
+    const events: unknown = JSON.parse(detail.value?.upstream_errors || '[]')
+    if (!Array.isArray(events)) return []
+    return events.filter((event): event is OpsUpstreamErrorEvent => !!event && typeof event === 'object' && !Array.isArray(event))
+  } catch {
+    return []
+  }
+})
+
+const terminalUpstreamAttempt = computed(() => upstreamAttempts.value[upstreamAttempts.value.length - 1])
+
+function upstreamHTTPStatusLabel(attempt: OpsUpstreamErrorEvent): string {
+  const status = attempt.upstream_http_status_code
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) return String(status)
+  return t(attempt.kind === 'request_error'
+    ? 'admin.ops.errorDetail.upstreamEvent.noHTTPResponse'
+    : 'admin.ops.errorDetail.upstreamEvent.unknownHTTPStatus')
+}
 
 type DiagnosticPayloadKey = 'client' | 'upstream_message' | 'upstream_detail' | 'upstream_events'
 

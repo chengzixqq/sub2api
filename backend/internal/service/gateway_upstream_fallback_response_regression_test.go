@@ -259,6 +259,13 @@ func TestNativeAnthropicAPIKeyPaths_SignatureRetryPreservesUpstreamFallbackContr
 			require.Equal(t, "claude-opus-5", gjson.GetBytes(upstream.bodies[1], "fallbacks.0").String())
 			require.JSONEq(t, upstreamJSON, rec.Body.String())
 			require.Equal(t, "claude-opus-5", result.UpstreamResponseModel)
+			if !passthrough {
+				events := c.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
+				require.Len(t, events, 1)
+				require.Equal(t, "signature_error", events[0].Kind)
+				require.Equal(t, http.StatusBadRequest, events[0].UpstreamHTTPStatusCode)
+				require.Equal(t, "invalid_request_error", events[0].UpstreamErrorType)
+			}
 		})
 	}
 }

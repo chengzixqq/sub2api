@@ -145,6 +145,34 @@ func TestOpsServiceRecordErrorPersistsExplicitAccountAuthStatusZero(t *testing.T
 	require.Contains(t, *captured.UpstreamErrorsJSON, `"stage":"account_auth"`)
 }
 
+func TestOpsServiceRecordErrorPersistsTerminalClassificationAfterClientRemap(t *testing.T) {
+	for name, queued := range map[string]bool{"direct": false, "queued": true} {
+		t.Run(name, func(t *testing.T) {
+			var captured *OpsInsertErrorLogInput
+			repo := &opsRepoMock{InsertErrorLogFn: func(_ context.Context, input *OpsInsertErrorLogInput) (int64, error) {
+				captured = input
+				return 1, nil
+			}}
+			svc := NewOpsService(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			entry := &OpsInsertErrorLogInput{
+				StatusCode: 418, ErrorPhase: "upstream", ErrorOwner: "provider", UpstreamStatusCode: intPtr(418),
+				UpstreamErrors: []*OpsUpstreamErrorEvent{
+					{UpstreamStatusCode: 503, UpstreamHTTPStatusCode: 200, UpstreamErrorType: "overloaded_error"},
+					{UpstreamStatusCode: 429, UpstreamHTTPStatusCode: 200, UpstreamErrorType: "rate_limit_error"},
+				},
+			}
+			if queued {
+				require.NoError(t, SanitizeOpsUpstreamErrorsForQueue(entry))
+			}
+			require.NoError(t, svc.RecordError(context.Background(), entry))
+			require.Equal(t, 418, captured.StatusCode)
+			require.Equal(t, 429, *captured.UpstreamStatusCode)
+			require.Contains(t, *captured.UpstreamErrorsJSON, `"upstream_http_status_code":200`)
+			require.Contains(t, *captured.UpstreamErrorsJSON, `"upstream_error_type":"rate_limit_error"`)
+		})
+	}
+}
+
 func strPtr(v string) *string {
 	return &v
 }

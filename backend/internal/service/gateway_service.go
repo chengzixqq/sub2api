@@ -680,6 +680,10 @@ type ClaudeUsage struct {
 	cacheCreationInputTokensFromDetails bool
 	promptTotalTokens                   int
 	promptTotalPresent                  bool
+	// Independently observed uncached input is retained for error settlement.
+	promptExplicitInputTokens int
+	// Some providers report total prompt input in message_start.
+	promptInputMayBeTotal bool
 }
 
 // ForwardResult 转发结果
@@ -789,6 +793,8 @@ const (
 // source-compatible and preserves their legacy retry-next-account behavior.
 type UpstreamFailoverError struct {
 	StatusCode               int
+	SemanticError            bool          // HTTP 成功响应中的语义错误，区别于真实 HTTP 错误及账号级 failover
+	NativeMessagesEventName  string        // 原生 Messages 流错误帧的 event 字段；仅有 data 或裸 JSON 时为空
 	ResponseBody             []byte        // 上游响应体，用于错误透传规则匹配
 	ResponseHeaders          http.Header   // 上游响应头，用于透传 cf-ray/cf-mitigated/content-type 等诊断信息
 	ForceCacheBilling        bool          // Antigravity 粘性会话切换时设为 true
@@ -798,6 +804,7 @@ type UpstreamFailoverError struct {
 	SameAccountRetryMax      int           // 可选的错误级同账号重试上限，低于 handler 默认预算时优先采用
 	RequestScopedTransient   bool          // 故障因素与账号无关（如上游按客户端身份/模型容量降载）：可同账号重试，但不得据此对账号做临时封禁
 	SafeToFailoverAfterWrite bool          // 仅写出 SSE 注释等非语义字节时，仍可在同一客户端流中切换账号
+	StreamErrorAfterOutput   bool          // 兼容流在输出后收到的上游 error 事件
 	BoundUpstreamPassthrough bool          // 绑定显式缓存的请求在上游网关账号上收到的 429 / 5xx：反映持有缓存的上游账号状态，原样回写不走错误映射
 	Stage                    GatewayFailureStage
 	Scope                    GatewayFailureScope
@@ -807,6 +814,9 @@ type UpstreamFailoverError struct {
 	ClientMessage            string
 	StreamFailedFrame        *OpenAIStreamFailedFrame // 触发本次 failover 的流内 failed/error 帧；耗尽时用于错误透传规则匹配
 
+	passthroughErrorFrame     []string // Original SSE lines, retained until rule matching and retries finish.
+	nativeMessagesHTTPError   bool     // Set by native Messages forwarding for an actual upstream HTTP error.
+	clientErrorAsSSE          bool
 	officialRequestIDMode     string
 	officialHeaderPassthrough string
 }
@@ -836,13 +846,15 @@ func (e *UpstreamFailoverError) ShouldReportAccountScheduleFailure() bool {
 	return !e.IsCredentialFailure() || e.Scope == GatewayFailureScopeAccount
 }
 
-// sseStreamErrorEventError 表示上游 SSE 流体内出现 event:error 帧。
-// RawData 是该事件 data: 行的原始 JSON 字符串
+// sseStreamErrorEventError 表示流内的显式错误事件或由负载识别的错误。
+// RawData 是上游错误负载的原始 JSON 字符串
 // （Anthropic 标准结构 {"type":"error","error":{"type":"...","message":"..."}}）。
 // Error() 保持原字符串以兼容现有日志/检索；调用方应通过 errors.As
 // 提取 RawData 并构造 UpstreamFailoverError.ResponseBody。
 type sseStreamErrorEventError struct {
-	RawData string
+	RawData          string
+	eventName        string
+	passthroughFrame []string
 }
 
 func (e *sseStreamErrorEventError) Error() string { return "have error in stream" }

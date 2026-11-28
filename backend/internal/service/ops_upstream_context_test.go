@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -9,6 +10,24 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpsUpstreamErrorEventPreservesHTTPStatusAndErrorType(t *testing.T) {
+	events, err := ParseOpsUpstreamErrors(`[{"upstream_status_code":429,"upstream_http_status_code":200,"upstream_error_type":"rate_limit_error","kind":"stream_error"}]`)
+	require.NoError(t, err)
+	raw := marshalOpsUpstreamErrors(events)
+	require.NotNil(t, raw)
+	var persisted []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(*raw), &persisted))
+	require.Equal(t, float64(200), persisted[0]["upstream_http_status_code"])
+	require.Equal(t, float64(429), persisted[0]["upstream_status_code"])
+	require.Equal(t, "rate_limit_error", persisted[0]["upstream_error_type"])
+
+	legacy, err := ParseOpsUpstreamErrors(`[{"upstream_status_code":502,"kind":"http_error"}]`)
+	require.NoError(t, err)
+	legacyRaw := marshalOpsUpstreamErrors(legacy)
+	require.NotContains(t, *legacyRaw, "upstream_http_status_code")
+	require.NotContains(t, *legacyRaw, "upstream_error_type")
+}
 
 func TestSafeUpstreamURL(t *testing.T) {
 	tests := []struct {

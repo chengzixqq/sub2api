@@ -179,9 +179,8 @@ func TestAnthropicCompatStreaming_IdleUpstreamEndsWithinInterval(t *testing.T) {
 					require.ErrorIs(t, got.err, errAnthropicNativeStreamIdle)
 					body := writer.Body.String()
 					require.NotContains(t, body, compatStreamTerminalMarkers[name], "a stream cut by idle timeout must not be reported as completed")
-					require.Contains(t, body, compatStreamFailureMarkers[name])
-					require.Contains(t, body, "stream_timeout")
-					require.True(t, IsResponseCommitted(c))
+					require.NotContains(t, body, compatStreamFailureMarkers[name])
+					require.False(t, IsResponseCommitted(c))
 				}
 				require.NotNil(t, got.result)
 				require.Equal(t, disconnect, got.result.ClientDisconnect)
@@ -264,8 +263,7 @@ func TestAnthropicCompatStreaming_ReadErrorBeforeTerminalEventFails(t *testing.T
 					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 					require.NotErrorIs(t, err, errAnthropicNativeStreamIdle)
 					require.NotContains(t, rec.Body.String(), compatStreamTerminalMarkers[name])
-					require.Contains(t, rec.Body.String(), compatStreamFailureMarkers[name])
-					require.Contains(t, rec.Body.String(), "stream_read_error")
+					require.NotContains(t, rec.Body.String(), compatStreamFailureMarkers[name])
 				} else {
 					require.NoError(t, err)
 					require.Contains(t, rec.Body.String(), compatStreamTerminalMarkers[name])
@@ -327,29 +325,29 @@ func TestAnthropicCompatStreaming_EOFWithoutTerminalEventFails(t *testing.T) {
 				require.ErrorContains(t, err, tc.wantErrText)
 				require.NotNil(t, result)
 				require.Equal(t, 20, result.Usage.InputTokens)
-				require.True(t, IsResponseCommitted(c))
+				require.False(t, IsResponseCommitted(c))
 				body := rec.Body.String()
 				require.NotContains(t, body, compatStreamTerminalMarkers[name])
 				require.NotContains(t, body, `"finish_reason":"`)
-				require.Equal(t, 1, strings.Count(body, compatStreamFailureMarkers[name]))
+				require.NotContains(t, body, compatStreamFailureMarkers[name])
 				if name != "responses" {
-					require.Contains(t, body, tc.wantType)
 					return
 				}
-				events := compatResponsesSSEEvents(t, body)
+				require.True(t, WriteAnthropicCompatResponsesStreamError(c, 502, "public_failure", "Public stream failure"))
+				events := compatResponsesSSEEvents(t, rec.Body.String())
 				require.GreaterOrEqual(t, len(events), 2)
 				failed := events[len(events)-1]
 				require.Equal(t, "response.failed", failed.Get("type").String())
 				require.Equal(t, "msg_disc", failed.Get("response.id").String())
 				require.Equal(t, "failed", failed.Get("response.status").String())
-				require.Equal(t, tc.wantType, failed.Get("response.error.code").String())
+				require.Equal(t, "public_failure", failed.Get("response.error.code").String())
 				require.Equal(t, events[len(events)-2].Get("sequence_number").Int()+1, failed.Get("sequence_number").Int())
 			})
 		}
 	}
 }
 
-func TestAnthropicCompatStreaming_EOFBeforeMessageStartKeepsExistingEnding(t *testing.T) {
+func TestAnthropicCompatStreaming_EOFBeforeMessageStartPreservesBaseline(t *testing.T) {
 	for name, handle := range compatStreamHandlers() {
 		t.Run(name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
@@ -361,6 +359,11 @@ func TestAnthropicCompatStreaming_EOFBeforeMessageStartKeepsExistingEnding(t *te
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			require.NotContains(t, rec.Body.String(), compatStreamFailureMarkers[name])
+			if name == "chat_completions" {
+				require.Contains(t, rec.Body.String(), "data: [DONE]")
+			} else {
+				require.Empty(t, rec.Body.String())
+			}
 		})
 	}
 }
@@ -425,8 +428,8 @@ func TestAnthropicCompatStreaming_UpstreamErrorEventEndsStreamWithoutWaiting(t *
 					require.ErrorAs(t, got.err, &sseErr)
 					require.NotNil(t, got.result, "failure settlement retains observed upstream usage")
 					require.Equal(t, 20, got.result.Usage.InputTokens)
-					require.Equal(t, 1, strings.Count(writer.Body.String(), compatStreamFailureMarkers[name]))
-					require.Contains(t, writer.Body.String(), "Overloaded")
+					require.NotContains(t, writer.Body.String(), compatStreamFailureMarkers[name])
+					require.NotContains(t, writer.Body.String(), "Overloaded")
 				}
 				_, werr := io.WriteString(pw, "event: ping\n")
 				require.Error(t, werr, "upstream body must be closed after an upstream error event")
@@ -463,7 +466,7 @@ func TestAnthropicCompatStreaming_UpstreamErrorEventStopsReadingBufferedEvents(t
 			body := rec.Body.String()
 			require.NotContains(t, body, "LEAKED")
 			require.NotContains(t, body, compatStreamTerminalMarkers[name])
-			require.Equal(t, 1, strings.Count(body, compatStreamFailureMarkers[name]))
+			require.NotContains(t, body, compatStreamFailureMarkers[name])
 		})
 	}
 }
@@ -479,7 +482,7 @@ func TestAnthropicCompatStreaming_UpstreamErrorEventMessageIsSanitized(t *testin
 			_, err := handle(&GatewayService{}, &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(stream))}, c)
 
 			require.Error(t, err)
-			require.Contains(t, rec.Body.String(), "key=***")
+			require.NotContains(t, rec.Body.String(), "key=")
 			require.NotContains(t, rec.Body.String(), "SECRET")
 		})
 	}
@@ -513,7 +516,9 @@ func TestForwardAsCompatStreaming_UpstreamErrorEventFailsOver(t *testing.T) {
 			wantStatus int
 		}{
 			{name: "before_output", stream: beforeOutput, wantStatus: 529},
-			{name: "after_output", stream: anthropicStreamWithInBandError("Overloaded", ""), wantStatus: http.StatusForbidden},
+			{name: "after_ping", stream: "event: ping\ndata: {\"type\":\"ping\"}\n\n" + beforeOutput, wantStatus: 529},
+			{name: "after_flush", stream: "event: other\ndata: {\"type\":\"other\"}\n\n" + beforeOutput, wantStatus: 529},
+			{name: "after_output", stream: anthropicStreamWithInBandError("Overloaded", ""), wantStatus: 529},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				gin.SetMode(gin.TestMode)
@@ -545,7 +550,12 @@ func TestForwardAsCompatStreaming_UpstreamErrorEventFailsOver(t *testing.T) {
 				var failoverErr *UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
 				require.Equal(t, tc.wantStatus, failoverErr.StatusCode)
-				if tc.name == "before_output" {
+				sawOutput := tc.name == "after_output" || (endpoint == "chat_completions" && (tc.name == "after_ping" || tc.name == "after_flush"))
+				require.Equal(t, sawOutput, failoverErr.StreamErrorAfterOutput)
+				if endpoint == "chat_completions" && tc.name == "after_ping" {
+					require.False(t, c.GetBool(GatewayUpstreamDeliveredKey), "the heartbeat keeps its baseline delivery marker")
+				}
+				if tc.name != "after_output" {
 					require.Nil(t, result)
 				} else {
 					require.NotNil(t, result)
@@ -569,8 +579,7 @@ func TestAnthropicCompatStreaming_LineTooLongFails(t *testing.T) {
 
 			require.ErrorIs(t, err, bufio.ErrTooLong)
 			require.NotNil(t, result)
-			require.Contains(t, rec.Body.String(), compatStreamFailureMarkers[name])
-			require.Contains(t, rec.Body.String(), "response_too_large")
+			require.NotContains(t, rec.Body.String(), compatStreamFailureMarkers[name])
 		})
 	}
 }
@@ -604,7 +613,14 @@ func TestHandleResponsesStreamingResponse_FailureSequenceFollowsRestoredEvents(t
 	)
 
 	require.ErrorContains(t, err, "missing terminal event")
+	require.NotContains(t, rec.Body.String(), "response.failed")
+	require.True(t, WriteAnthropicCompatResponsesStreamError(c, 503, "public_code", "Public failure"))
+	require.True(t, WriteAnthropicCompatResponsesStreamError(c, 503, "second", "Second failure"))
 	events := compatResponsesSSEEvents(t, rec.Body.String())
+	require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
+	require.Equal(t, "public_code", events[len(events)-1].Get("response.error.code").String())
+	require.Equal(t, "Public failure", events[len(events)-1].Get("response.error.message").String())
+	require.Equal(t, "msg_tool", events[len(events)-1].Get("response.id").String())
 	require.NotEmpty(t, events)
 	require.Equal(t, "response.failed", events[len(events)-1].Get("type").String())
 	for i, event := range events {
@@ -770,7 +786,10 @@ func TestForwardAsCompatStreaming_IdleTimeoutTriggersStreamTimeoutHandling(t *te
 				}
 
 				if tc.wantErr {
-					require.ErrorIs(t, err, errAnthropicNativeStreamIdle)
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, http.StatusGatewayTimeout, failure.StatusCode)
+					require.False(t, failure.ShouldRetryNextAccount())
 				} else {
 					require.NoError(t, err)
 				}
@@ -836,4 +855,552 @@ func TestHandleResponsesStreamingResponse_ClientDisconnectDrainsUpstreamUsage(t 
 	require.Equal(t, 11, result.Usage.CacheReadInputTokens)
 	require.Equal(t, 4, result.Usage.CacheCreationInputTokens)
 	require.NotNil(t, result.FirstTokenMs)
+}
+
+func TestForwardAsCompatHTTPAndInBandFailuresUseSameRuleInput(t *testing.T) {
+	const raw = `{"type":"error","error":{"type":"rate_limit_error","message":"provider-private diagnostic"}}`
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, stream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name        string
+				body        string
+				status      int
+				contentType string
+				wantStatus  int
+			}{
+				{"http429", raw, 429, "application/json", 429},
+				{"http400", raw, 400, "application/json", 400},
+				{"json200", "{\n  \"type\":\"error\",\n\n  \"error\":{\"type\":\"rate_limit_error\",\"message\":\"provider-private diagnostic\"}\n}", 200, "application/json", 429},
+				{"bare_json200", raw, 200, "", 429},
+				{"sse200", "data: " + raw, 200, "text/event-stream", 429},
+				{"multiline200", "event: error\ndata: {\"type\":\"error\",\n: comment\ndata: \"error\":{\"type\":\"rate_limit_error\",\"message\":\"provider-private diagnostic\"}}\n", 200, "text/event-stream", 429},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", endpoint, stream, tc.name), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, stream)
+					path := "/v1/chat/completions"
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, stream)
+						path = "/v1/responses"
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+					upstream := &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}
+					upstream.Header.Set("Content-Type", tc.contentType)
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var err error
+					if endpoint == "responses" {
+						_, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, tc.wantStatus, failure.StatusCode)
+					eventsValue, exists := c.Get(OpsUpstreamErrorsKey)
+					require.True(t, exists)
+					events := eventsValue.([]*OpsUpstreamErrorEvent)
+					require.Len(t, events, 1)
+					require.Equal(t, tc.status, events[0].UpstreamHTTPStatusCode)
+					require.Equal(t, tc.wantStatus, events[0].UpstreamStatusCode)
+					require.Equal(t, "rate_limit_error", events[0].UpstreamErrorType)
+					require.Equal(t, tc.status != 400, failure.ShouldRetryNextAccount())
+					require.JSONEq(t, raw, string(failure.ResponseBody))
+					require.False(t, c.Writer.Written())
+					require.Empty(t, rec.Body.String())
+				})
+			}
+		}
+	}
+}
+
+func TestForwardAsCompatTransportFailuresAreTypedAndKeepRetryBoundary(t *testing.T) {
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, partial := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/stream=%t/partial=%t", endpoint, clientStream, partial), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					prefix := ""
+					if partial {
+						prefix = anthropicStreamTruncatedBeforeMessageDelta()
+					}
+					upstream := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(&errAfterReader{data: strings.NewReader(prefix), err: io.ErrUnexpectedEOF})}
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var result *ForwardResult
+					var err error
+					if endpoint == "responses" {
+						result, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, 502, failure.StatusCode)
+					require.Equal(t, "stream_read_error", gjson.GetBytes(failure.ResponseBody, "error.type").String())
+					eventsValue, exists := c.Get(OpsUpstreamErrorsKey)
+					require.True(t, exists)
+					events := eventsValue.([]*OpsUpstreamErrorEvent)
+					require.Len(t, events, 1)
+					require.Equal(t, 200, events[0].UpstreamHTTPStatusCode)
+					require.Equal(t, 502, events[0].UpstreamStatusCode)
+					require.Equal(t, "stream_read_error", events[0].UpstreamErrorType)
+					require.False(t, failure.ShouldRetryNextAccount())
+					require.False(t, failure.RetryableOnSameAccount)
+					require.NotContains(t, rec.Body.String(), "stream_read_error")
+					require.NotContains(t, rec.Body.String(), compatStreamFailureMarkers[endpoint])
+					require.NotContains(t, rec.Body.String(), compatStreamTerminalMarkers[endpoint])
+					if partial {
+						require.NotNil(t, result)
+						require.Equal(t, 20, result.Usage.InputTokens)
+					}
+				})
+			}
+		}
+	}
+}
+
+func compatBufferedHandlers() map[string]compatStreamHandler {
+	return map[string]compatStreamHandler{
+		"chat_completions": func(svc *GatewayService, resp *http.Response, c *gin.Context) (*ForwardResult, error) {
+			return svc.handleCCBufferedFromAnthropic(resp, c, "claude-sonnet-4-6", "claude-sonnet-4-6", nil, time.Now())
+		},
+		"responses": func(svc *GatewayService, resp *http.Response, c *gin.Context) (*ForwardResult, error) {
+			return svc.handleResponsesBufferedStreamingResponse(resp, c, "claude-sonnet-4-6", "claude-sonnet-4-6", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+		},
+	}
+}
+
+func TestAnthropicCompatBuffered_IdleAndClientCancellationDrain(t *testing.T) {
+	for name, handle := range compatBufferedHandlers() {
+		t.Run(name+"/idle", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			upstream, _ := stallingAnthropicUpstream(t, anthropicStreamTruncatedBeforeMessageDelta())
+			outcome := runCompatStreamWithDeadline(t, handle, newCompatStreamIdleTestService(1), upstream, c)
+			require.ErrorIs(t, outcome.err, errAnthropicNativeStreamIdle)
+			require.NotNil(t, outcome.result)
+			require.Equal(t, 20, outcome.result.Usage.InputTokens)
+			require.False(t, c.Writer.Written())
+			require.Empty(t, rec.Body.String())
+		})
+		t.Run(name+"/cancel", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+			upstream := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(anthropicStreamWithMidStreamText()))}
+			result, err := handle(&GatewayService{}, upstream, c)
+			require.NoError(t, err)
+			require.True(t, result.ClientDisconnect)
+			require.Equal(t, 20, result.Usage.InputTokens)
+			require.Equal(t, 42, result.Usage.OutputTokens)
+			require.False(t, c.Writer.Written())
+			require.Empty(t, rec.Body.String())
+		})
+	}
+}
+
+func TestAnthropicCompatReaders_DataOnlyMultilinePreservesNormalUsage(t *testing.T) {
+	stream := strings.Join([]string{
+		`data: {"type":"message_start",`,
+		`data: "message":{"id":"msg_multiline","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-6","usage":{"input_tokens":13}}}`,
+		``,
+		`{"note":"keepalive"}`,
+		``,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		``,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello from data-only SSE"}}`,
+		``,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}`,
+	}, "\n")
+	for mode, handlers := range map[string]map[string]compatStreamHandler{"stream": compatStreamHandlers(), "buffered": compatBufferedHandlers()} {
+		for name, handle := range handlers {
+			for _, contentType := range []string{"", "text/event-stream", "application/json"} {
+				for _, stray := range []string{`{"note":"keepalive"}`, `{`} {
+					t.Run(mode+"/"+name+"/"+contentType+"/"+stray, func(t *testing.T) {
+						rec := httptest.NewRecorder()
+						c, _ := gin.CreateTestContext(rec)
+						header := make(http.Header)
+						header.Set("Content-Type", contentType)
+						body := strings.Replace(stream, `{"note":"keepalive"}`, stray, 1)
+						result, err := handle(&GatewayService{}, &http.Response{Header: header, Body: io.NopCloser(strings.NewReader(body))}, c)
+						require.NoError(t, err)
+						require.Equal(t, 13, result.Usage.InputTokens)
+						require.Equal(t, 4, result.Usage.OutputTokens)
+						require.Contains(t, rec.Body.String(), "Hello from data-only SSE")
+						if mode == "stream" {
+							require.Contains(t, rec.Body.String(), compatStreamTerminalMarkers[name])
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestForwardAsCompatMidstreamBareJSONError(t *testing.T) {
+	const raw = `{"type":"error","error":{"type":"rate_limit_error","message":"provider limit"}}`
+	prefix := "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":13}}}\n\n"
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, stream := range []bool{false, true} {
+			for _, errorBody := range []string{raw, "{\n  \"type\":\"error\",\n\n  \"error\":{\"type\":\"rate_limit_error\",\"message\":\"provider limit\"}\n}"} {
+				t.Run(fmt.Sprintf("%s/stream=%t/length=%d", endpoint, stream, len(errorBody)), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, stream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, stream)
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					upstream := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(prefix + errorBody + "\n" + "data: {\"type\":\"message_stop\"}\n\n"))}
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var result *ForwardResult
+					var err error
+					if endpoint == "responses" {
+						result, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, http.StatusTooManyRequests, failure.StatusCode)
+					require.JSONEq(t, raw, string(failure.ResponseBody))
+					require.NotNil(t, result)
+					require.Equal(t, 13, result.Usage.InputTokens)
+				})
+			}
+		}
+	}
+}
+
+func TestForwardAsCompatErrorUsagePreservedAndStopsRetry(t *testing.T) {
+	const errorWithUsage = `{"type":"error","error":{"type":"rate_limit_error","message":"provider limit"},"usage":{"input_tokens":12,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}}`
+	const start = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":4}}}\n\n"
+	const errorWithPartialUsage = `{"error":{"type":"rate_limit_error","message":"provider limit"},"usage":{"output_tokens":3,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}}`
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, tc := range []struct{ name, contentType, body string }{
+				{"json", "application/json", errorWithUsage},
+				{"sse", "application/json", "event: error\ndata: " + errorWithUsage + "\n\n"},
+				{"partial_sse", "text/event-stream", start + "data: " + errorWithPartialUsage + "\n\n"},
+				{"partial_json", "text/event-stream", start + errorWithPartialUsage + "\n"},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", endpoint, clientStream, tc.name), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					header := make(http.Header)
+					header.Set("Content-Type", tc.contentType)
+					upstream := &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(tc.body))}
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var result *ForwardResult
+					var err error
+					if endpoint == "responses" {
+						result, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, http.StatusTooManyRequests, failure.StatusCode)
+					require.False(t, failure.ShouldRetryNextAccount())
+					require.False(t, failure.RetryableOnSameAccount)
+					require.NotNil(t, result)
+					require.Equal(t, 12, result.Usage.InputTokens)
+					require.Equal(t, 3, result.Usage.OutputTokens)
+					require.Equal(t, 4, result.Usage.CacheReadInputTokens)
+					require.Equal(t, 5, result.Usage.CacheCreationInputTokens)
+					require.Equal(t, 2, result.Usage.CacheCreation5mTokens)
+					require.Equal(t, 3, result.Usage.CacheCreation1hTokens)
+				})
+			}
+		}
+	}
+}
+
+func TestForwardAsCompatErrorUsageKeepsObservedMaximum(t *testing.T) {
+	const prefix = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":80,\"cache_creation_input_tokens\":70,\"cache_creation\":{\"ephemeral_5m_input_tokens\":40,\"ephemeral_1h_input_tokens\":30}}}}\n\n" +
+		"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":90}}\n\n"
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name, usage string
+				want        [6]int
+			}{
+				{"lower", `{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":2}}`, [6]int{100, 90, 80, 70, 40, 30}},
+				{"higher", `{"input_tokens":101,"output_tokens":91,"cache_read_input_tokens":81,"cache_creation_input_tokens":72,"cache_creation":{"ephemeral_5m_input_tokens":41,"ephemeral_1h_input_tokens":31}}`, [6]int{101, 91, 81, 72, 41, 31}},
+				{"zero", `{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}`, [6]int{100, 90, 80, 70, 40, 30}},
+				{"invalid_array", `[]`, [6]int{100, 90, 80, 70, 40, 30}},
+				{"mixed_invalid", `{"input_tokens":"invalid","output_tokens":"91","cache_read_input_tokens":81.0,"cache_creation_input_tokens":72,"cache_creation":{"ephemeral_5m_input_tokens":"41","ephemeral_1h_input_tokens":31.0}}`, [6]int{100, 91, 81, 72, 41, 31}},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", endpoint, clientStream, tc.name), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					errorBody := `{"type":"error","error":{"type":"rate_limit_error","message":"provider limit"},"usage":` + tc.usage + `}`
+					upstream := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(prefix + "data: " + errorBody + "\n\n"))}
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var result *ForwardResult
+					var err error
+					if endpoint == "responses" {
+						result, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, http.StatusTooManyRequests, failure.StatusCode)
+					require.False(t, failure.ShouldRetryNextAccount())
+					require.NotNil(t, result)
+					require.Equal(t, tc.want, [6]int{result.Usage.InputTokens, result.Usage.OutputTokens, result.Usage.CacheReadInputTokens, result.Usage.CacheCreationInputTokens, result.Usage.CacheCreation5mTokens, result.Usage.CacheCreation1hTokens})
+				})
+			}
+		}
+	}
+}
+
+func TestAnthropicCompatPayloadBoundaries(t *testing.T) {
+	const start = `{"type":"message_start","message":{"usage":{"input_tokens":13}}}`
+	const stop = `{"type":"message_stop"}`
+	const raw = `{"note":"braces } [ and escaped quote \" remain in string"}`
+	const limit = `{"type":"error","error":{"type":"rate_limit_error","message":"provider limit"}}`
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"single json", raw, []string{raw}},
+		{"initial json followed by sse", raw + "\ndata: " + start + "\n\ndata: " + stop + "\n\n", []string{raw, start, stop}},
+		{"initial incomplete json followed by sse", "{\n\ndata: " + start + "\n\ndata: " + stop + "\n\n", []string{start, stop}},
+		{"unterminated frame followed by json", "data: " + start + "\n" + limit + "\n", []string{start, limit}},
+		{"midstream json with escapes", "data: " + start + "\n\n" + raw + "\ndata: " + stop + "\n\n", []string{start, stop}},
+		{"many json lines", "data: " + start + "\n\n{\n" + strings.Repeat("\n", 32000) + `"note":"value"` + "\n}\ndata: " + stop + "\n\n", []string{start, stop}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			resp := &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}
+			stream := newAnthropicCompatStream(nil, c, resp, "test", "")
+			defer stream.stop()
+			var got []string
+			for {
+				payload, ok := stream.nextPayload()
+				if !ok {
+					break
+				}
+				got = append(got, strings.TrimSpace(payload))
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestForwardAsCompatBareJSONEventByteLimit(t *testing.T) {
+	const maxLineSize = 1024
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name         string
+				eventLimit   int64
+				blankLines   int
+				wantStatus   int
+				wantError    string
+				wantFailover bool
+			}{
+				{"within explicit event limit", 2048, 1200, 429, "rate_limit_error", true},
+				{"exceeds explicit event limit", 2048, 2100, 502, "response_too_large", false},
+				{"default event limit", 0, 1200, 502, "response_too_large", false},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", endpoint, clientStream, tc.name), func(t *testing.T) {
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					errorBody := "{\n" + strings.Repeat("\n", tc.blankLines) + `"type":"error","error":{"type":"rate_limit_error","message":"provider limit"}` + "\n}"
+					upstream := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(errorBody))}
+					cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: maxLineSize, SSEEventMaxBytes: tc.eventLimit}}
+					svc := &GatewayService{cfg: cfg, httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var err error
+					if endpoint == "responses" {
+						_, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, tc.wantStatus, failure.StatusCode)
+					require.Equal(t, tc.wantError, gjson.GetBytes(failure.ResponseBody, "error.type").String())
+					require.Equal(t, tc.wantFailover, failure.ShouldRetryNextAccount())
+					require.False(t, c.Writer.Written())
+				})
+			}
+		}
+	}
+}
+
+func TestAnthropicCompatBareJSONKeepsLineLimit(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	body := "{\n\"padding\":\"" + strings.Repeat("x", 65536) + "\"\n}"
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+	cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 65536, SSEEventMaxBytes: 1 << 20}}
+	stream := newAnthropicCompatStream(cfg, c, resp, "test", "")
+	defer stream.stop()
+
+	for {
+		if _, ok := stream.nextPayload(); !ok {
+			break
+		}
+	}
+	require.ErrorIs(t, stream.readErr, bufio.ErrTooLong)
+}
+
+func TestAnthropicCompatBareJSONWireLimits(t *testing.T) {
+	const payload = "{\n\"type\":\"error\",\n\"error\":{\"type\":\"rate_limit_error\"}\n}"
+	crlfPayload := strings.ReplaceAll(payload, "\n", "\r\n")
+	crlfWithBlanks := "{\r\n" + strings.Repeat("\r\n", 40) + "\"type\":\"error\"\r\n}"
+	for _, tc := range []struct {
+		name      string
+		body      string
+		byteLimit int64
+		lineLimit int
+		wantError bool
+	}{
+		{"unterminated exact bytes", payload, int64(len(payload)), 0, false},
+		{"LF exact bytes", payload + "\n", int64(len(payload) + 1), 0, false},
+		{"CRLF exact bytes", crlfPayload, int64(len(crlfPayload)), 0, false},
+		{"CRLF over bytes across blanks", crlfWithBlanks, int64(len(crlfWithBlanks) - 1), 0, true},
+		{"nonempty lines exact limit across blanks", "{\n\n\"type\":\"error\"\n\n}", 1024, 3, false},
+		{"nonempty lines over limit across blanks", "{\n\n\"type\":\"error\",\n\n\"error\":{}\n}", 1024, 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			resp := &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}
+			cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 1024, SSEEventMaxBytes: tc.byteLimit, SSEEventMaxLines: tc.lineLimit}}
+			stream := newAnthropicCompatStream(cfg, c, resp, "test", "")
+			defer stream.stop()
+			got, ok := stream.nextPayload()
+			if tc.wantError {
+				require.False(t, ok)
+				require.ErrorIs(t, stream.readErr, bufio.ErrTooLong)
+				return
+			}
+			require.True(t, ok)
+			require.JSONEq(t, tc.body, got)
+		})
+	}
+}
+
+func TestAnthropicCompatSSELineEndingsPreserveScanLinesBehavior(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	body := "data: first\rdata: second\r\n\r\ndata: final"
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+	stream := newAnthropicCompatStream(nil, c, resp, "test", "")
+	defer stream.stop()
+	first, ok := stream.nextPayload()
+	require.True(t, ok)
+	require.Equal(t, "first\rdata: second", first)
+	last, ok := stream.nextPayload()
+	require.True(t, ok)
+	require.Equal(t, "final", last)
+}
+
+func TestForwardAsCompatBareJSONCRLFByteLimit(t *testing.T) {
+	errorBody := "{\r\n" + strings.Repeat("\r\n", 600) + `"type":"error","error":{"type":"rate_limit_error","message":"provider limit"}` + "\r\n}"
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name         string
+				limit        int64
+				wantStatus   int
+				wantFailover bool
+			}{
+				{"exact", int64(len(errorBody)), 429, true},
+				{"over", int64(len(errorBody) - 1), 502, false},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", endpoint, clientStream, tc.name), func(t *testing.T) {
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					c, _ := gin.CreateTestContext(httptest.NewRecorder())
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					resp := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(errorBody))}
+					cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: 1024, SSEEventMaxBytes: tc.limit}}
+					svc := &GatewayService{cfg: cfg, httpUpstream: &anthropicHTTPUpstreamRecorder{resp: resp}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var err error
+					if endpoint == "responses" {
+						_, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, tc.wantStatus, failure.StatusCode)
+					require.Equal(t, tc.wantFailover, failure.ShouldRetryNextAccount())
+				})
+			}
+		}
+	}
+}
+
+func TestForwardAsCompatBareErrorAfterUnterminatedFrame(t *testing.T) {
+	const start = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":13}}}\n"
+	for _, endpoint := range []string{"chat_completions", "responses"} {
+		for _, clientStream := range []bool{false, true} {
+			for _, typeField := range []string{`"type":"error",`, `"type":null,`, `"type":"",`, ""} {
+				t.Run(fmt.Sprintf("%s/stream=%t/type=%s", endpoint, clientStream, typeField), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := fmt.Sprintf(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":%t}`, clientStream)
+					if endpoint == "responses" {
+						body = fmt.Sprintf(`{"model":"claude-sonnet-4-6","input":"hi","stream":%t}`, clientStream)
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+					errorBody := "{\n" + typeField + "\n\"error\":{\"type\":\"rate_limit_error\",\"message\":\"provider limit\"}\n}"
+					upstream := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(start + errorBody + "\n"))}
+					svc := &GatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &anthropicHTTPUpstreamRecorder{resp: upstream}}
+					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+					var result *ForwardResult
+					var err error
+					if endpoint == "responses" {
+						result, err = svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(body), nil)
+					} else {
+						result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					}
+					var failure *UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, http.StatusTooManyRequests, failure.StatusCode)
+					require.NotNil(t, result)
+					require.Equal(t, 13, result.Usage.InputTokens)
+				})
+			}
+		}
+	}
 }
