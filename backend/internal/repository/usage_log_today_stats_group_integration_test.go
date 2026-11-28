@@ -96,29 +96,36 @@ func (s *UsageLogRepoSuite) TestGetAccountUpstreamErrorCountsBatchByGroup() {
 		s.Require().NoError(err)
 	}
 
-	createdAt := timezone.Today().Add(time.Hour)
+	startTime := timezone.Today()
+	createdAt := startTime.Add(time.Hour)
 	for i := 0; i < 2; i++ {
 		insert(accountA.ID, groupA.ID, "provider", false, createdAt)
 	}
 	for i := 0; i < 5; i++ {
 		insert(accountB.ID, groupA.ID, "provider", false, createdAt)
+		insert(accountA.ID, groupB.ID, "provider", false, createdAt)
 	}
 	// Rows from another group must not leak into group A.
-	insert(accountA.ID, groupB.ID, "provider", false, createdAt)
 	insert(accountB.ID, groupB.ID, "provider", false, createdAt)
 	// Existing predicate semantics still apply within the group.
 	insert(accountA.ID, groupA.ID, "client", false, createdAt)
 	insert(accountB.ID, groupA.ID, "provider", true, createdAt)
 
-	counts, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, []int64{accountA.ID, accountB.ID, 999999}, groupA.ID, timezone.Today())
+	ids := []int64{accountA.ID, accountB.ID, 999999}
+	counts, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, ids, groupA.ID, startTime)
 	s.Require().NoError(err)
 	s.Require().Equal(int64(2), counts[accountA.ID])
 	s.Require().Equal(int64(5), counts[accountB.ID])
 	s.Require().Equal(int64(7), counts[accountA.ID]+counts[accountB.ID])
 	s.Require().Equal(int64(0), counts[999999])
 
-	otherGroup, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, []int64{accountA.ID, accountB.ID}, groupB.ID, timezone.Today())
+	otherGroup, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, ids, groupB.ID, startTime)
 	s.Require().NoError(err)
-	s.Require().Equal(int64(1), otherGroup[accountA.ID])
+	s.Require().Equal(int64(5), otherGroup[accountA.ID])
 	s.Require().Equal(int64(1), otherGroup[accountB.ID])
+
+	all, err := s.repo.GetAccountUpstreamErrorCountsBatch(s.ctx, ids, startTime)
+	s.Require().NoError(err)
+	s.Require().Equal(int64(7), all[accountA.ID])
+	s.Require().Equal(int64(6), all[accountB.ID])
 }
