@@ -49,7 +49,7 @@ func TestUsageQuery_Profile(t *testing.T) {
 	require.NoError(t, err)
 	usageService := service.NewUsageService(repo, nil, client, nil)
 	admin := adminhandler.NewUsageHandler(usageService, nil, nil, nil)
-	userHandler := publichandler.NewUsageHandler(usageService, nil, nil, nil)
+	userHandler := publichandler.NewUsageHandler(usageService, nil, nil, nil, nil)
 	invoke := func(handler gin.HandlerFunc, query, role string) (float64, map[string]any) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)

@@ -13,7 +13,7 @@ vi.mock('@/api/admin', () => ({
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
-  useI18n: () => ({ t: (key: string) => key })
+  useI18n: () => ({ t: (key: string, params?: { time?: string }) => params?.time ?? key })
 }))
 
 const mountView = () => shallowMount(ProxiesView, {
@@ -25,7 +25,7 @@ const mountView = () => shallowMount(ProxiesView, {
       },
       DataTable: {
         props: ['data'],
-        template: '<div data-test="rows">{{ data.map(row => row.name).join(",") }}</div>'
+        template: '<div><div data-test="rows">{{ data.map(row => row.name).join(",") }}</div><div data-test="dates" v-for="row in data" :key="row.id"><slot name="cell-created_at" :row="row" /></div></div>'
       },
       Pagination: {
         props: ['page'],
@@ -101,4 +101,13 @@ describe('proxy list filter pagination', () => {
     expect(listProxies.mock.lastCall?.[0]).toBe(2)
     expect(wrapper.get('[data-test="page"]').text()).toBe('2')
   })
+})
+
+it('displays the server probe timestamp in Unix seconds', async () => {
+  listProxies.mockResolvedValue({
+    items: [{ id: 1, name: 'probe', latency_checked_at: 1795564800 }], total: 1, pages: 1
+  })
+  wrapper = mountView()
+  await flushPromises()
+  expect(wrapper.get('[data-test="dates"]').text()).toContain('2026')
 })

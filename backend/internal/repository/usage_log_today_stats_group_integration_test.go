@@ -5,6 +5,7 @@ package repository
 import (
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
 )
@@ -74,4 +75,50 @@ func (s *UsageLogRepoSuite) TestGetAccountWindowStatsBatchByGroup() {
 	empty, err := s.repo.GetAccountWindowStatsBatchByGroup(s.ctx, nil, groupA.ID, startTime)
 	s.Require().NoError(err)
 	s.Require().Empty(empty)
+}
+
+// TestGetAccountUpstreamErrorCountsBatchByGroup keeps upstream errors on the
+// same account and group scope as grouped usage stats.
+func (s *UsageLogRepoSuite) TestGetAccountUpstreamErrorCountsBatchByGroup() {
+	suffix := uuid.NewString()
+	accountA := mustCreateAccount(s.T(), s.client, &service.Account{Name: "today-errors-a-" + suffix})
+	accountB := mustCreateAccount(s.T(), s.client, &service.Account{Name: "today-errors-b-" + suffix})
+	groupA := mustCreateGroup(s.T(), s.client, &service.Group{Name: "today-errors-group-a-" + suffix})
+	groupB := mustCreateGroup(s.T(), s.client, &service.Group{Name: "today-errors-group-b-" + suffix})
+
+	insert := func(accountID, groupID int64, owner string, businessLimited bool, createdAt time.Time) {
+		_, err := s.tx.ExecContext(s.ctx, `
+			INSERT INTO ops_error_logs (
+				account_id, group_id, error_phase, error_type, severity, status_code, error_owner, is_business_limited, created_at
+			) VALUES ($1, $2, 'upstream', 'upstream_error', 'P2', 502, $3, $4, $5)`,
+			accountID, groupID, owner, businessLimited, createdAt,
+		)
+		s.Require().NoError(err)
+	}
+
+	createdAt := timezone.Today().Add(time.Hour)
+	for i := 0; i < 2; i++ {
+		insert(accountA.ID, groupA.ID, "provider", false, createdAt)
+	}
+	for i := 0; i < 5; i++ {
+		insert(accountB.ID, groupA.ID, "provider", false, createdAt)
+	}
+	// Rows from another group must not leak into group A.
+	insert(accountA.ID, groupB.ID, "provider", false, createdAt)
+	insert(accountB.ID, groupB.ID, "provider", false, createdAt)
+	// Existing predicate semantics still apply within the group.
+	insert(accountA.ID, groupA.ID, "client", false, createdAt)
+	insert(accountB.ID, groupA.ID, "provider", true, createdAt)
+
+	counts, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, []int64{accountA.ID, accountB.ID, 999999}, groupA.ID, timezone.Today())
+	s.Require().NoError(err)
+	s.Require().Equal(int64(2), counts[accountA.ID])
+	s.Require().Equal(int64(5), counts[accountB.ID])
+	s.Require().Equal(int64(7), counts[accountA.ID]+counts[accountB.ID])
+	s.Require().Equal(int64(0), counts[999999])
+
+	otherGroup, err := s.repo.GetAccountUpstreamErrorCountsBatchByGroup(s.ctx, []int64{accountA.ID, accountB.ID}, groupB.ID, timezone.Today())
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1), otherGroup[accountA.ID])
+	s.Require().Equal(int64(1), otherGroup[accountB.ID])
 }

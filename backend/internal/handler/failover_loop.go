@@ -257,7 +257,7 @@ func (s *FailoverState) HandleFailoverError(
 	)
 
 	// Antigravity 平台换号线性递增延时
-	if platform == service.PlatformAntigravity {
+	if platform == service.PlatformAntigravity && failoverErr.Reason != service.GatewayFailureReasonQuotaExhausted {
 		delay := time.Duration(s.SwitchCount-1) * time.Second
 		if !sleepWithContext(ctx, delay) {
 			return FailoverCanceled
@@ -292,6 +292,7 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context, selectionE
 
 	if s.LastFailoverErr != nil &&
 		s.LastFailoverErr.StatusCode == http.StatusServiceUnavailable &&
+		s.LastFailoverErr.Reason != service.GatewayFailureReasonQuotaExhausted &&
 		s.SwitchCount <= s.MaxSwitches {
 
 		// 排除列表全由利润门否决贡献时，清空后会被原样恢复：退避重试拿不到

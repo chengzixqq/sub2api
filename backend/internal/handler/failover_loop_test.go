@@ -1040,3 +1040,40 @@ func TestFailoverClientGone(t *testing.T) {
 		require.False(t, failoverClientGone(nil))
 	})
 }
+
+func TestAntigravityQuotaExhaustionKeepsAccountsExcludedAndReportsProviderStatus(t *testing.T) {
+	failure := &service.UpstreamFailoverError{
+		StatusCode: http.StatusServiceUnavailable, UpstreamStatusCode: http.StatusTooManyRequests,
+		Reason:       service.GatewayFailureReasonQuotaExhausted,
+		ResponseBody: []byte(`{"error":{"message":"quota exhausted"}}`),
+	}
+	state := NewFailoverState(3, false)
+	for _, id := range []int64{10, 20} {
+		require.Equal(t, FailoverContinue, state.HandleFailoverError(t.Context(), nil, id, service.PlatformAntigravity, 0, failure))
+	}
+	require.Equal(t, FailoverExhausted, state.HandleSelectionExhausted(t.Context(), service.ErrNoAvailableAccounts))
+	require.Len(t, state.FailedAccountIDs, 2)
+	require.Same(t, failure, state.LastFailoverErr)
+
+	h := &GatewayHandler{}
+	for _, tc := range []struct {
+		path   string
+		status int
+		write  func(*gin.Context)
+	}{
+		{"/v1/messages", 502, func(c *gin.Context) { h.handleFailoverExhausted(c, failure, service.PlatformAntigravity, false) }},
+		{"/v1beta/models/gemini:generateContent", 502, func(c *gin.Context) { h.handleGeminiFailoverExhausted(c, failure) }},
+		{"/v1/responses", 503, func(c *gin.Context) { h.handleResponsesFailoverExhausted(c, failure, false) }},
+		{"/v1/chat/completions", 503, func(c *gin.Context) { h.handleCCFailoverExhausted(c, failure, false) }},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+			tc.write(c)
+			require.Equal(t, tc.status, w.Code)
+			require.Equal(t, http.StatusTooManyRequests, c.GetInt(service.OpsUpstreamStatusCodeKey))
+			require.NotContains(t, w.Body.String(), "quota exhausted")
+		})
+	}
+}

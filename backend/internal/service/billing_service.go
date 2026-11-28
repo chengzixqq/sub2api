@@ -916,6 +916,18 @@ func (s *BillingService) initFallbackPricing() {
 		CacheReadPricePerToken: 0.30e-6, // $0.30 per MTok (cache hit)
 		SupportsCacheBreakdown: false,
 	}
+	// Match the bundled K3.1 cards when the external and bundled catalog files are unavailable.
+	for model, rates := range map[string]struct{ input, output float64 }{
+		"k3.1-pro":           {2e-6, 10e-6},
+		"k3.1-pro-highspeed": {4e-6, 20e-6},
+	} {
+		s.fallbackPrices[model] = &ModelPricing{
+			InputPricePerToken: rates.input, OutputPricePerToken: rates.output,
+			CacheReadPricePerToken: 0.2e-6, CacheCreationPricePerToken: rates.input,
+			CacheCreation5mPrice: rates.input, CacheCreation1hPrice: 2 * rates.input,
+			SupportsCacheBreakdown: true,
+		}
+	}
 	s.fallbackPrices["kimi-k2.6"] = &ModelPricing{
 		InputPricePerToken:     0.95e-6, // $0.95 per MTok (cache miss)
 		OutputPricePerToken:    4e-6,    // $4.00 per MTok
@@ -1332,6 +1344,9 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	// K3 规则置于 K2 前：API Platform 仅官方 kimi-k3（及 / 路径后缀）；
 	// Code bare aliases 仅精确 k3 / k3-256k 或 /k3|/k3-256k 后缀，避免 kimi-k30 等未知型号误命中。
 	// 注意：kimi-k3[1m] 是 Claude Code 上下文选择语法，不是 Kimi API 模型 ID，不进入 fallback。
+	if modelLower == "k3.1-pro" || modelLower == "k3.1-pro-highspeed" {
+		return s.fallbackPrices[modelLower]
+	}
 	if strings.Contains(modelLower, "kimi-for-coding") {
 		return s.fallbackPrices["kimi-for-coding"]
 	}

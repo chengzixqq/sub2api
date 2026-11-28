@@ -79,7 +79,7 @@ func summaryTestRouter(t *testing.T, repo *dashboardSummaryRepo, keys *dashboard
 	userUsageCache = usagequery.NewCache(30 * time.Second)
 	t.Cleanup(func() { userUsageCache = previous })
 	gin.SetMode(gin.TestMode)
-	h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), service.NewAPIKeyService(keys, nil, nil, nil, nil, nil, nil), nil, nil)
+	h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), service.NewAPIKeyService(keys, nil, nil, nil, nil, nil, nil), nil, nil, nil)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)

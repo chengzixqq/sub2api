@@ -487,6 +487,9 @@ func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code
 
 // handleResponsesFailoverExhausted writes a failover-exhausted error in Responses format.
 func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
+	if lastErr != nil && lastErr.UpstreamStatusCode != 0 {
+		service.SetOpsUpstreamError(c, lastErr.UpstreamStatusCode, service.ExtractUpstreamErrorMessage(lastErr.ResponseBody), "")
+	}
 	if lastErr != nil && isClaudeCompatUpstream(c) {
 		if service.IsResponseCommitted(c) {
 			return

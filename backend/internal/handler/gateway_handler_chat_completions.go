@@ -496,6 +496,9 @@ func (h *GatewayHandler) chatCompletionsErrorResponse(c *gin.Context, status int
 
 // handleCCFailoverExhausted writes a failover-exhausted error in CC format.
 func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
+	if lastErr != nil && lastErr.UpstreamStatusCode != 0 {
+		service.SetOpsUpstreamError(c, lastErr.UpstreamStatusCode, service.ExtractUpstreamErrorMessage(lastErr.ResponseBody), "")
+	}
 	if lastErr != nil && isClaudeCompatUpstream(c) {
 		if service.IsResponseCommitted(c) {
 			return

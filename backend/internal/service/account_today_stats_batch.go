@@ -64,6 +64,7 @@ func (s *AccountUsageService) GetTodayStatsBatchDetailed(ctx context.Context, ac
 			for _, accountID := range uniqueIDs {
 				result[accountID] = windowStatsFromAccountStats(statsByAccount[accountID])
 			}
+			s.attachTodayUpstreamErrors(ctx, result, uniqueIDs, startTime)
 			return result, failed, false, nil
 		}
 		slog.Warn("account_today_stats_batch_query_failed",
@@ -80,6 +81,7 @@ func (s *AccountUsageService) GetTodayStatsBatchDetailed(ctx context.Context, ac
 		result[accountID] = &WindowStats{}
 		failed = append(failed, accountID)
 	}
+	s.attachTodayUpstreamErrors(ctx, result, uniqueIDs, startTime)
 	if len(failed) == 0 {
 		return result, failed, true, nil
 	}
@@ -124,7 +126,8 @@ func (s *AccountUsageService) GetTodayStatsBatchByGroup(ctx context.Context, acc
 		return nil, uniqueIDs, false, ErrAccountStatsUnavailable
 	}
 
-	statsByAccount, err := groupReader.GetAccountWindowStatsBatchByGroup(ctx, uniqueIDs, groupID, timezone.Today())
+	startTime := timezone.Today()
+	statsByAccount, err := groupReader.GetAccountWindowStatsBatchByGroup(ctx, uniqueIDs, groupID, startTime)
 	if err != nil {
 		slog.Warn("account_today_stats_group_query_failed",
 			"accounts", len(uniqueIDs),
@@ -137,6 +140,7 @@ func (s *AccountUsageService) GetTodayStatsBatchByGroup(ctx context.Context, acc
 	for _, accountID := range uniqueIDs {
 		result[accountID] = windowStatsFromAccountStats(statsByAccount[accountID])
 	}
+	s.attachTodayUpstreamErrorsByGroup(ctx, result, uniqueIDs, groupID, startTime)
 	return result, []int64{}, false, nil
 }
 

@@ -815,10 +815,9 @@ func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult 
 // SSE fast-path predicates. Package-level byte slices keep the per-event
 // checks allocation-free.
 var (
-	sseUsageFieldBytes       = []byte(`"usage"`)
-	sseMessageFieldBytes     = []byte(`"message"`)
-	sseModelFieldBytes       = []byte(`"model"`)
-	sseMessageStopValueBytes = []byte(`"message_stop"`)
+	sseUsageFieldBytes   = []byte(`"usage"`)
+	sseMessageFieldBytes = []byte(`"message"`)
+	sseModelFieldBytes   = []byte(`"model"`)
 )
 
 // sseEventNeedsJSONParse reports whether an Anthropic SSE data line must be
@@ -840,6 +839,10 @@ func sseEventNeedsJSONParse(eventName string, data []byte, useNoopDeltaKeepalive
 		return true
 	}
 	return bytes.Contains(data, sseUsageFieldBytes)
+}
+
+func anthropicStreamIsPing(eventName, data string) bool {
+	return strings.EqualFold(eventName, "ping") || gjson.Get(data, "type").String() == "ping"
 }
 
 func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel string, mimicClaudeCode bool) (*streamingResult, error) {
@@ -887,6 +890,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	firstOutput := true
 	streamInterval := time.Duration(0)
 	if s.cfg != nil && s.cfg.Gateway.StreamDataIntervalTimeout > 0 {
 		streamInterval = time.Duration(s.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
@@ -993,6 +997,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	needModelReplace := originalModel != mappedModel
 	clientModel := compositeClientModel(ctx, "")
 	clientDisconnected := false // 客户端断开标志，断开后继续读取上游以获取完整usage
+	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 	sawTerminalEvent := false
 	useNoopDeltaKeepalive := c != nil && c.Request != nil && shouldUseClaudeCodeNoopDeltaKeepalive(c.GetHeader("User-Agent"))
 	noopDeltaKeepaliveBlockIndex := -1
@@ -1006,33 +1011,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	}
 	pendingEventLines := make([]string, 0, 4)
 
-	processSSEEvent := func(lines []string) ([]string, string, *sseUsagePatch, error) {
-		if len(lines) == 0 {
-			return nil, "", nil, nil
-		}
-
-		eventName, dataLine := nativeMessagesSSEFields(lines)
-		if nativeMessagesSSEErrorFrame(eventName, dataLine) {
-			return nil, dataLine, nil, &sseStreamErrorEventError{RawData: dataLine, eventName: eventName}
-		}
-		if anthropicStreamEventIsTerminal(eventName, dataLine) {
-			sawTerminalEvent = true
-		}
-
-		if dataLine == "" {
-			return []string{strings.Join(lines, "\n") + "\n\n"}, "", nil, nil
-		}
-
-		if dataLine == "[DONE]" {
-			sawTerminalEvent = true
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + strings.ReplaceAll(dataLine, "\n", "\ndata: ") + "\n\n"
-			return []string{block}, dataLine, nil, nil
-		}
-
+	processSSEData := func(eventName, dataLine string) (string, string, *sseUsagePatch) {
 		dataLineBytes := []byte(dataLine)
 		if !sseEventNeedsJSONParse(eventName, dataLineBytes, useNoopDeltaKeepalive, needModelReplace) {
 			// Fast path: the event is forwarded verbatim. Skip the map decode and
@@ -1043,33 +1022,18 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			if bytes.Contains(dataLineBytes, sseModelFieldBytes) {
 				observer.ObserveAnthropic(dataLineBytes)
 			}
-			if strings.EqualFold(eventName, "message_stop") || bytes.Contains(dataLineBytes, sseMessageStopValueBytes) {
-				if anthropicStreamEventIsTerminal(eventName, dataLine) {
-					sawTerminalEvent = true
-				}
-			}
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + strings.ReplaceAll(dataLine, "\n", "\ndata: ") + "\n\n"
-			return []string{block}, dataLine, nil, nil
+			return eventName, dataLine, nil
 		}
 
 		var event map[string]any
 		if err := json.Unmarshal(dataLineBytes, &event); err != nil {
 			// JSON 解析失败，直接透传原始数据
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + strings.ReplaceAll(dataLine, "\n", "\ndata: ") + "\n\n"
-			return []string{block}, dataLine, nil, nil
+			return eventName, dataLine, nil
 		}
 
 		observeClaudeIterationEvent(dataLine, usage)
 		eventType, _ := event["type"].(string)
-		observer.ObserveAnthropic([]byte(dataLine))
+		observer.ObserveAnthropic(dataLineBytes)
 		if eventName == "" {
 			eventName = eventType
 		}
@@ -1171,77 +1135,103 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		if eventChanged && !hasCompaction {
 			usagePatch = s.extractSSEUsagePatch(event)
 		}
-		if anthropicStreamEventIsTerminal(eventName, dataLine) {
-			sawTerminalEvent = true
-		}
-		if !eventChanged {
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
+		if eventChanged {
+			if newData, err := json.Marshal(event); err == nil {
+				dataLine = string(newData)
 			}
-			block += "data: " + strings.ReplaceAll(dataLine, "\n", "\ndata: ") + "\n\n"
-			return []string{block}, dataLine, usagePatch, nil
 		}
+		return eventName, dataLine, usagePatch
+	}
 
-		newData, err := json.Marshal(event)
-		if err != nil {
-			// 序列化失败，直接透传原始数据
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + strings.ReplaceAll(dataLine, "\n", "\ndata: ") + "\n\n"
-			return []string{block}, dataLine, usagePatch, nil
+	writeBlock := func(block string) {
+		if clientDisconnected {
+			return
 		}
-
-		block := ""
+		prepareHeaders()
+		if _, err := io.WriteString(w, reverseToolNamesIfPresentString(c, block)); err != nil {
+			clientDisconnected = true
+			logger.LegacyPrintf("service.gateway", "Client disconnected during streaming, continuing to drain upstream for billing")
+			return
+		}
+		flusher.Flush()
+		lastDataAt = time.Now()
+		resetKeepaliveTimer()
+	}
+	writeData := func(eventName, data string) {
+		prefix := ""
 		if eventName != "" {
-			block = "event: " + eventName + "\n"
+			prefix = "event: " + eventName + "\n"
 		}
-		block += "data: " + string(newData) + "\n\n"
-		return []string{block}, string(newData), usagePatch, nil
+		writeBlock(prefix + "data: " + strings.ReplaceAll(data, "\n", "\ndata: ") + "\n\n")
+	}
+	flushCarry := func() {
+		if toolNameRestorer == nil || clientDisconnected || nativeMessagesClientCanceled(ctx, c) {
+			return
+		}
+		// A previous attempt or a queue ping may already have written to the client.
+		if !sawTerminalEvent && c.Writer.Size() <= outputStartSize {
+			return
+		}
+		for _, data := range toolNameRestorer.flush() {
+			writeData("content_block_delta", string(data))
+			c.Set(GatewayUpstreamDeliveredKey, true)
+		}
 	}
 
 	flushPendingEvent := func() error {
-		if len(pendingEventLines) == 0 {
-			return nil
-		}
-		outputBlocks, data, usagePatch, err := processSSEEvent(pendingEventLines)
-		clear(pendingEventLines)
-		pendingEventLines = pendingEventLines[:0]
-		if err != nil {
+		defer func() {
+			clear(pendingEventLines)
+			pendingEventLines = pendingEventLines[:0]
+		}()
+		eventName, data := nativeMessagesSSEFields(pendingEventLines)
+		if nativeMessagesSSEErrorFrame(eventName, data) {
 			if clientDisconnected || nativeMessagesClientCanceled(ctx, c) {
 				s.mergeNativeMessagesErrorUsage(data, usage)
 				return nil
 			}
-			return err
+			flushCarry()
+			return &sseStreamErrorEventError{RawData: data, eventName: eventName}
+		}
+		if anthropicStreamEventIsTerminal(eventName, data) {
+			sawTerminalEvent = true
+			flushCarry()
+		}
+		if data == "" {
+			writeBlock(strings.Join(pendingEventLines, "\n") + "\n\n")
+			return nil
+		}
+		if data == "[DONE]" {
+			writeData(eventName, data)
+			return nil
+		}
+		var patch *sseUsagePatch
+		eventName, data, patch = processSSEData(eventName, data)
+		if patch != nil {
+			mergeSSEUsagePatch(usage, patch)
 		}
 
-		for _, block := range outputBlocks {
-			if !clientDisconnected {
-				restored := reverseToolNamesIfPresentString(c, block)
-				prepareHeaders()
-				if _, werr := io.WriteString(w, restored); werr != nil {
-					clientDisconnected = true
-					logger.LegacyPrintf("service.gateway", "Client disconnected during streaming, continuing to drain upstream for billing")
-					// 不 break：客户端断开后仍需继续合并本事件及后续事件的 usage，
-					// 否则会漏计当前事件携带的 usage 导致少计费。后续写入由
-					// clientDisconnected 守卫跳过。
-				} else {
-					flusher.Flush()
-					lastDataAt = time.Now()
-					resetKeepaliveTimer()
-				}
+		var restored [2][]byte
+		raw := streamEventBytes(data)
+		n := 1
+		restored[0] = raw
+		if toolNameRestorer != nil {
+			n = toolNameRestorer.restoreInto(raw, &restored)
+		}
+		for i, part := range restored[:n] {
+			name := eventName
+			if i == 0 && n == 2 {
+				name = "content_block_delta"
 			}
-			if data != "" {
-				if firstTokenMs == nil && data != "[DONE]" {
-					ms := int(time.Since(startTime).Milliseconds())
-					firstTokenMs = &ms
-					c.Set(GatewayUpstreamDeliveredKey, true)
-				}
-				if usagePatch != nil {
-					mergeSSEUsagePatch(usage, usagePatch)
-				}
+			writeData(name, openAIWSPayloadStringView(part))
+		}
+		if firstOutput && !anthropicStreamIsPing(eventName, data) {
+			if firstTokenMs == nil {
+				ms := int(time.Since(startTime).Milliseconds())
+				firstTokenMs = &ms
+			}
+			if n > 0 {
+				firstOutput = false
+				c.Set(GatewayUpstreamDeliveredKey, true)
 			}
 		}
 		return nil
@@ -1259,6 +1249,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, err
 					}
 				}
+				flushCarry()
 				result := &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}
 				if sawTerminalEvent {
 					return result, nil
@@ -1276,6 +1267,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			line := ev.line
 			if !ev.jsonBody {
 				if err := guard.observeLine(line, maxFrameBytes); err != nil {
+					flushCarry()
 					result := &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}
 					if clientDisconnected || nativeMessagesClientCanceled(ctx, c) {
 						result.clientDisconnect = true
@@ -1307,6 +1299,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			if !idleReader.Expired() {
 				continue
 			}
+			flushCarry()
 			if clientDisconnected || nativeMessagesClientCanceled(ctx, c) {
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, fmt.Errorf("stream usage incomplete after timeout: %w", ErrUpstreamIdleTimeout)
 			}
@@ -1397,10 +1390,6 @@ func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePat
 		patch := extractAnthropicPromptPatch(usageObj)
 		patch.eventType = eventType
 		patch.hasInputTokens = true
-		if v, ok := parseSSEUsageInt(usageObj["output_tokens"]); ok {
-			patch.outputTokens = max(v, 0)
-			patch.hasOutputTokens = true
-		}
 		if v, ok := parseSSEUsageInt(usageObj["input_tokens"]); ok {
 			patch.inputTokens = v
 		}
@@ -1413,6 +1402,12 @@ func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePat
 			patch.hasCacheReadInput = true
 		}
 		applyAnthropicCacheReadAliases(patch, usageObj)
+		// message_start 可能已带非零 output_tokens；流在 message_delta 前中断时它是
+		// 唯一已观测到的输出用量。message_delta 的 output_tokens 是累计值，后续覆盖即可。
+		if v, ok := parseSSEUsageInt(usageObj["output_tokens"]); ok && v > 0 {
+			patch.outputTokens = v
+			patch.hasOutputTokens = true
+		}
 		if cc, ok := usageObj["cache_creation"].(map[string]any); ok {
 			if v, exists := parseSSEUsageInt(cc["ephemeral_5m_input_tokens"]); exists {
 				patch.cacheCreation5mTokens = v

@@ -48,7 +48,7 @@ func TestUsageHandler_DashboardRuntimeRPMBypassesSummaryCache(t *testing.T) {
 	svc := service.NewUsageService(repo, nil, nil, nil)
 	runtime := &usageLiveRPMStub{users: map[int64]int{42: 1000, 43: 9999}}
 	svc.SetScopedRollingRPMCache(runtime)
-	h := NewUsageHandler(svc, nil, nil, nil)
+	h := NewUsageHandler(svc, nil, nil, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})

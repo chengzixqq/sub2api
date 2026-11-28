@@ -197,6 +197,10 @@ func (s *GatewayService) ForwardAsResponses(
 		return nil, failure
 	}
 
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && s.rateLimitService != nil && account.IsAnthropicOAuthOrSetupToken() {
+		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
+	}
+
 	// 13. Handle normal response (convert Anthropic → Responses)
 	var result *ForwardResult
 	var handleErr error
@@ -338,6 +342,10 @@ func mergeAnthropicUsage(dst *ClaudeUsage, src apicompat.AnthropicUsage, eventTy
 	if src.OutputTokens > 0 {
 		dst.OutputTokens = src.OutputTokens
 	}
+	if src.OutputTokensDetails != nil {
+		dst.thinkingTokens = src.OutputTokensDetails.ThinkingTokens
+		dst.thinkingTokensPresent = true
+	}
 }
 
 func normalizeAnthropicPromptTotal(usage *ClaudeUsage, promptTokens int, promptCacheMissTokens *int) {
@@ -412,6 +420,9 @@ func normalizeAnthropicEventUsageForResponses(event *apicompat.AnthropicStreamEv
 		dst.CacheCreationInputTokens = usage.CacheCreationInputTokens
 		dst.CacheCreationInputTokensPresent = true
 		dst.CacheCreation = nil
+		if usage.thinkingTokensPresent {
+			dst.OutputTokensDetails = &apicompat.AnthropicOutputTokensDetails{ThinkingTokens: usage.thinkingTokens}
+		}
 	}
 	normalize(event.Usage)
 	if event.Message != nil {
@@ -585,6 +596,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	startTime time.Time,
 	clientToolMapping apicompat.ResponsesClientToolMapping,
 ) (*ForwardResult, error) {
+	writerSizeBeforeStream := c.Writer.Size()
 	observer := beginUpstreamResponseModelObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
@@ -602,6 +614,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	state.PreserveThinkingSignatures = isClaude55SignedThinkingModel(mappedModel)
 	clientToolRestorer := apicompat.NewResponsesClientToolStreamRestorer(clientToolMapping)
 	c.Set(anthropicCompatResponsesErrorWriterKey, &anthropicCompatResponsesErrorWriter{state: state, restorer: clientToolRestorer})
+	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 	var usage ClaudeUsage
 	var firstTokenMs *int
 	firstChunk := true
@@ -629,21 +642,14 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 
 	// processEvent handles a single parsed Anthropic SSE event.
 	processEvent := func(event *apicompat.AnthropicStreamEvent) {
+		if event.Type == "ping" {
+			return
+		}
 		if firstChunk {
 			firstChunk = false
-			ms := int(time.Since(startTime).Milliseconds())
-			firstTokenMs = &ms
 			c.Set(GatewayUpstreamDeliveredKey, true)
 		}
 
-		// Extract usage from message_delta
-		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage, event.Type)
-		}
-		// Also capture usage from message_start
-		if event.Type == "message_start" && event.Message != nil {
-			mergeAnthropicUsage(&usage, event.Message.Usage, event.Type)
-		}
 		if stream.clientDisconnected {
 			return
 		}
@@ -687,27 +693,6 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 	}
 
-	finalizeStream := func() (*ForwardResult, error) {
-		if failure := stream.failure(); failure != nil {
-			return finishAnthropicCompatStreamFailure(failure, resultWithUsage())
-		}
-		if stream.clientDisconnected {
-			return resultWithUsage(), nil
-		}
-		if finalEvents := apicompat.FinalizeAnthropicResponsesStream(state); len(finalEvents) > 0 {
-			for _, evt := range finalEvents {
-				sse, err := apicompat.ResponsesEventToSSE(evt)
-				if err != nil {
-					continue
-				}
-				out := reverseToolNamesIfPresentString(c, sse)
-				fmt.Fprint(c.Writer, out) //nolint:errcheck
-			}
-			c.Writer.Flush()
-		}
-		return resultWithUsage(), nil
-	}
-
 	// Read Anthropic SSE events
 	for {
 		payload, ok := stream.nextPayload()
@@ -728,13 +713,67 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			)
 			continue
 		}
-
-		observer.ObserveAnthropic([]byte(payload))
+		observer.ObserveAnthropic(streamEventBytes(payload))
 		stream.observe(&event, payload)
-		processEvent(&event)
+		if firstTokenMs == nil && event.Type != "ping" {
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
+		if event.Type == "message_start" && event.Message != nil {
+			mergeAnthropicUsage(&usage, event.Message.Usage, event.Type)
+		}
+		if event.Type == "message_delta" && event.Usage != nil {
+			mergeAnthropicUsage(&usage, *event.Usage, event.Type)
+		}
+		processRestoredAnthropicEvent(c, toolNameRestorer, payload, &event, processEvent)
 	}
 
-	return finalizeStream()
+	failure := stream.failure()
+	flushCarry := !stream.clientDisconnected && (failure == nil || c.Writer.Size() != writerSizeBeforeStream)
+	flushToolNameCarry(c, flushCarry, toolNameRestorer, processEvent)
+	if stream.clientDisconnected {
+		return resultWithUsage(), nil
+	}
+	if failure != nil {
+		return finishAnthropicCompatStreamFailure(failure, resultWithUsage())
+	}
+	if finalEvents := apicompat.FinalizeAnthropicResponsesStream(state); len(finalEvents) > 0 {
+		for _, evt := range finalEvents {
+			sse, err := apicompat.ResponsesEventToSSE(evt)
+			if err != nil {
+				continue
+			}
+			out := reverseToolNamesIfPresentString(c, sse)
+			fmt.Fprint(c.Writer, out) //nolint:errcheck
+		}
+		c.Writer.Flush()
+	}
+	return resultWithUsage(), nil
+}
+
+// processRestoredAnthropicEvent feeds the converter after observation of the original frame.
+// A stream can end without a content_block_stop. Emit its held text before the terminal event.
+func processRestoredAnthropicEvent(c *gin.Context, restorer *toolNameStreamRestorer, payload string, event *apicompat.AnthropicStreamEvent, process func(*apicompat.AnthropicStreamEvent)) {
+	if restorer == nil {
+		process(event)
+		return
+	}
+	if event.Type == "message_stop" {
+		flushToolNameCarry(c, true, restorer, process)
+	}
+	raw := streamEventBytes(payload)
+	var restored [2][]byte
+	n := restorer.restoreInto(raw, &restored)
+	for _, data := range restored[:n] {
+		if bytes.Equal(data, raw) {
+			process(event)
+			continue
+		}
+		var part apicompat.AnthropicStreamEvent
+		if err := json.Unmarshal(data, &part); err == nil {
+			process(&part)
+		}
+	}
 }
 
 // appendRawJSON appends a JSON fragment string to existing raw JSON.

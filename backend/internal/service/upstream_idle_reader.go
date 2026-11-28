@@ -72,12 +72,6 @@ func (r *upstreamIdleReader) resume() {
 	r.pauseMu.Unlock()
 }
 
-func (r *upstreamIdleReader) idleFor() time.Duration {
-	r.pauseMu.Lock()
-	defer r.pauseMu.Unlock()
-	return r.idleForLocked()
-}
-
 func (r *upstreamIdleReader) idleForLocked() time.Duration {
 	lastRead := time.Duration(r.lastRead.Load())
 	if !r.pausedAt.IsZero() {

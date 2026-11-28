@@ -19,7 +19,7 @@ func isClaudeCompatUpstream(c *gin.Context) bool {
 // claudeCompatFailoverResponse applies Messages rules to classified rate limits.
 func (h *GatewayHandler) claudeCompatFailoverResponse(c *gin.Context, failure *service.UpstreamFailoverError, defaultType, defaultMessage string) (status int, errType, message string, matched bool) {
 	upstreamMessage := service.SanitizeUpstreamErrorMessageForContext(c, service.ExtractUpstreamErrorMessage(failure.ResponseBody))
-	service.SetOpsUpstreamError(c, failure.StatusCode, upstreamMessage, "")
+	service.SetOpsUpstreamError(c, failure.ObservedStatusCode(), upstreamMessage, "")
 	status, errType, message = failure.StatusCode, defaultType, defaultMessage
 	if !failure.SemanticError && failure.Reason == "" && !failure.ShouldRetryNextAccount() && status != http.StatusTooManyRequests {
 		// The compatibility forwarders historically returned these HTTP errors directly.

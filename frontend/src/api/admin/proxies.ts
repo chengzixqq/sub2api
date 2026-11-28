@@ -127,12 +127,7 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
   return update(id, { status })
 }
 
-/**
- * Test proxy connectivity
- * @param id - Proxy ID
- * @returns Test result with IP info
- */
-export async function testProxy(id: number): Promise<{
+export interface ProxyTestResult {
   success: boolean
   message: string
   latency_ms?: number
@@ -141,17 +136,16 @@ export async function testProxy(id: number): Promise<{
   region?: string
   country?: string
   country_code?: string
-}> {
-  const { data } = await apiClient.post<{
-    success: boolean
-    message: string
-    latency_ms?: number
-    ip_address?: string
-    city?: string
-    region?: string
-    country?: string
-    country_code?: string
-  }>(`/admin/proxies/${id}/test`)
+  checked_at?: number
+}
+
+/**
+ * Test proxy connectivity
+ * @param id - Proxy ID
+ * @returns Test result with IP info
+ */
+export async function testProxy(id: number): Promise<ProxyTestResult> {
+  const { data } = await apiClient.post<ProxyTestResult>(`/admin/proxies/${id}/test`)
   return data
 }
 

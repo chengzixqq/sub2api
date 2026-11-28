@@ -243,19 +243,18 @@ func TestOfficialCatalogGeminiGroupFormat(t *testing.T) {
 }
 
 func TestOfficialCatalogCompatibility(t *testing.T) {
-	// These snapshots cover the default catalogue responses. For an empty OpenAI group,
-	// v0.2.25 omits audio from the Codex manifest (see TestCodexCatalogAudioInput).
+	// The snapshots include the v0.2.26 Codex instructions and the resulting manifest ETags.
 	const (
-		goldenMapped             = "66610ac1d9e1b3420bad500469f054deb557ef1d101a78c7b631b54fe9bda095"
-		goldenComposite          = "66610ac1d9e1b3420bad500469f054deb557ef1d101a78c7b631b54fe9bda095"
-		goldenAllowlist          = "2005760ab896a3db86fb77ca881f8f83724938e37aaef5e32068a8a323cba1de"
-		goldenCompositeAllowlist = "2005760ab896a3db86fb77ca881f8f83724938e37aaef5e32068a8a323cba1de"
-		goldenDefault            = "af2e3070df78822eb0dd8d3ee2593706588cbb8f5062da2a2d275a82afdebfe7"
-		goldenTypeSafe           = "8e47882284ade9928e65eede246dd39e046751bfbade71c2845c89a3df0c6cd3"
-		goldenOpenAIMapped       = "c54b0aba86980f0e3405a7a09a1783936110943f2d51f52dffe5307ff6c81794"
-		goldenOpenAIDefault      = "6b41721f704c79436511b4491271031c1bed7bfc932eafe8f9fb91d728037d14"
-		goldenGrok               = "41f059c20fd5a4705f53e419026b2ad6ba87dfe30e8d1e46e312d73743c47f91"
-		goldenGeminiDefault      = "66351917a5e512e0d11c59ba55ac7a00331331ef47da296ae7f986336544e69e"
+		goldenMapped             = "b828c5f1b0876e68498d7370464b4aeab8d6237a87af11117310ed8ae5310196"
+		goldenComposite          = "b828c5f1b0876e68498d7370464b4aeab8d6237a87af11117310ed8ae5310196"
+		goldenAllowlist          = "23cd942cfb4e633cb8859b7760146df642ccf14ab06905e6617de273418e084f"
+		goldenCompositeAllowlist = "23cd942cfb4e633cb8859b7760146df642ccf14ab06905e6617de273418e084f"
+		goldenDefault            = "4abdd14e3abb9b8a86c8d611a057bc7776988cd73f39353361b791e6e754d49f"
+		goldenTypeSafe           = "07c7d19393060c3a91442d09a5aaa73874e0bd0a7be8145203abe2f76ac9ba16"
+		goldenOpenAIMapped       = "8991f55ad9fca05ac91b5a2d1693eeabbfdd78d19f4b0f8f352738d014f8c2ef"
+		goldenOpenAIDefault      = "30201c88ed5d651138c9794ce5003f520de1d6c56906e0fb3d06e2991bf64266"
+		goldenGrok               = "453a77e761f52da209d9d40669be299d02e365524a8a11613b52b6181fbb9450"
+		goldenGeminiDefault      = "0cff3ab5fe5b8e3d343ad2a8d82d4b276cc52eb216c46b6a5504574331490bed"
 	)
 	for _, tc := range []struct {
 		name, platform, model          string

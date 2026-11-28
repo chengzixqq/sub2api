@@ -17,15 +17,19 @@ import (
 // 用来证明分组路径绝不退回未按分组过滤的数据。
 type todayStatsGroupRepoStub struct {
 	UsageLogRepository
-	groupErr    error
-	groupStats  map[int64]*usagestats.AccountStats
-	mu          sync.Mutex
-	groupCalls  int
-	gotIDs      []int64
-	gotGroupID  int64
-	gotStart    time.Time
-	batchCalls  int
-	singleCalls int
+	groupErr     error
+	groupStats   map[int64]*usagestats.AccountStats
+	errorCounts  map[int64]int64
+	errorErr     error
+	mu           sync.Mutex
+	groupCalls   int
+	errorCalls   int
+	errorGroupID int64
+	gotIDs       []int64
+	gotGroupID   int64
+	gotStart     time.Time
+	batchCalls   int
+	singleCalls  int
 }
 
 func (r *todayStatsGroupRepoStub) GetAccountWindowStatsBatchByGroup(_ context.Context, accountIDs []int64, groupID int64, startTime time.Time) (map[int64]*usagestats.AccountStats, error) {
@@ -39,6 +43,18 @@ func (r *todayStatsGroupRepoStub) GetAccountWindowStatsBatchByGroup(_ context.Co
 		return nil, r.groupErr
 	}
 	return r.groupStats, nil
+}
+
+func (r *todayStatsGroupRepoStub) GetAccountUpstreamErrorCountsBatchByGroup(_ context.Context, accountIDs []int64, groupID int64, _ time.Time) (map[int64]int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.errorCalls++
+	r.errorGroupID = groupID
+	counts := make(map[int64]int64, len(accountIDs))
+	for _, accountID := range accountIDs {
+		counts[accountID] = r.errorCounts[accountID]
+	}
+	return counts, r.errorErr
 }
 
 func (r *todayStatsGroupRepoStub) GetAccountWindowStatsBatch(context.Context, []int64, time.Time) (map[int64]*usagestats.AccountStats, error) {
@@ -153,4 +169,56 @@ func TestGetTodayStatsBatchByGroup_EmptyInputSkipsQuery(t *testing.T) {
 		require.Empty(t, stats)
 	}
 	require.Zero(t, repo.groupCalls)
+}
+
+func TestGetTodayStatsBatchByGroup_AttachesScopedUpstreamErrors(t *testing.T) {
+	repo := &todayStatsGroupRepoStub{
+		groupStats: map[int64]*usagestats.AccountStats{
+			1: {Requests: 3},
+			2: {Requests: 4},
+		},
+		errorCounts: map[int64]int64{1: 2, 2: 5},
+	}
+	svc := NewAccountUsageService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc.opsMonitoring = opsMonitoringStatusStub(true)
+
+	stats, failed, degraded, err := svc.GetTodayStatsBatchByGroup(context.Background(), []int64{1, 2}, 17)
+
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.False(t, degraded)
+	require.Equal(t, 1, repo.errorCalls)
+	require.Equal(t, int64(17), repo.errorGroupID)
+	require.NotNil(t, stats[1].UpstreamErrors)
+	require.Equal(t, int64(2), *stats[1].UpstreamErrors)
+	require.NotNil(t, stats[2].UpstreamErrors)
+	require.Equal(t, int64(5), *stats[2].UpstreamErrors)
+}
+
+func TestGetTodayStatsBatchByGroup_OmitsErrorsWhenMonitoringDisabled(t *testing.T) {
+	repo := &todayStatsGroupRepoStub{groupStats: map[int64]*usagestats.AccountStats{1: {Requests: 3}}}
+	svc := NewAccountUsageService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc.opsMonitoring = opsMonitoringStatusStub(false)
+
+	stats, _, _, err := svc.GetTodayStatsBatchByGroup(context.Background(), []int64{1}, 17)
+
+	require.NoError(t, err)
+	require.Equal(t, int64(3), stats[1].Requests)
+	require.Nil(t, stats[1].UpstreamErrors)
+	require.Zero(t, repo.errorCalls)
+}
+
+func TestGetTodayStatsBatchByGroup_OmitsErrorsWhenScopedQueryFails(t *testing.T) {
+	repo := &todayStatsGroupRepoStub{
+		groupStats: map[int64]*usagestats.AccountStats{1: {Requests: 3}},
+		errorErr:   errors.New("error query failed"),
+	}
+	svc := NewAccountUsageService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc.opsMonitoring = opsMonitoringStatusStub(true)
+
+	stats, _, _, err := svc.GetTodayStatsBatchByGroup(context.Background(), []int64{1}, 17)
+
+	require.NoError(t, err)
+	require.Equal(t, int64(3), stats[1].Requests)
+	require.Nil(t, stats[1].UpstreamErrors)
 }

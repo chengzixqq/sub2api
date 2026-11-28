@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -81,7 +82,7 @@ func (s *userUsageRepoCapture) GetGroupStatsWithFilters(ctx context.Context, sta
 func newUserUsageRequestTypeTestRouter(repo *userUsageRepoCapture) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	usageSvc := service.NewUsageService(repo, nil, nil, nil)
-	handler := NewUsageHandler(usageSvc, nil, nil, nil)
+	handler := NewUsageHandler(usageSvc, nil, nil, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 42})
@@ -92,6 +93,77 @@ func newUserUsageRequestTypeTestRouter(repo *userUsageRepoCapture) *gin.Engine {
 	router.GET("/usage/dashboard/models", handler.DashboardModels)
 	router.GET("/usage/dashboard/snapshot-v2", handler.DashboardSnapshotV2)
 	return router
+}
+
+type responseModelChannelRepo struct {
+	service.ChannelRepository
+}
+
+func (responseModelChannelRepo) ListAll(context.Context) ([]service.Channel, error) {
+	return []service.Channel{
+		{ID: 1, FeaturesConfig: map[string]any{"expose_response_model": true}},
+		{ID: 2},
+	}, nil
+}
+
+type responseModelUsageRepo struct {
+	userUsageRepoCapture
+	detail service.UsageLog
+}
+
+func (r *responseModelUsageRepo) GetByID(context.Context, int64) (*service.UsageLog, error) {
+	return &r.detail, nil
+}
+
+func TestUserUsageResponseModelVisibility(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	openID, closedID := int64(1), int64(2)
+	final, intermediate := "final-model", "private-intermediate"
+	record := service.UsageLog{ID: 1, UserID: 42, RequestedModel: "public-model", Model: intermediate,
+		UpstreamResponseModel: &final, ModelMappingChain: &intermediate, ChannelID: &openID}
+	closed := record
+	closed.ID, closed.ChannelID = 2, &closedID
+	repo := &responseModelUsageRepo{userUsageRepoCapture: userUsageRepoCapture{listRows: []service.UsageLog{record, closed}}, detail: record}
+	channels := service.NewChannelService(responseModelChannelRepo{}, nil, nil, nil, nil)
+	h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil, channels)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 42})
+		c.Next()
+	})
+	router.GET("/usage", h.List)
+	router.GET("/usage/:id", h.GetByID)
+	get := func(path string, status int) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, status, w.Code)
+		require.NotContains(t, w.Body.String(), intermediate)
+		return w
+	}
+
+	list := get("/usage?count_mode=deferred", http.StatusOK)
+	var page struct {
+		Data struct {
+			Items      []map[string]any
+			TotalExact *bool `json:"total_exact"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))
+	require.Equal(t, int64(42), repo.listFilters.UserID)
+	require.True(t, repo.listFilters.DeferredTotal)
+	require.NotNil(t, page.Data.TotalExact)
+	require.False(t, *page.Data.TotalExact)
+	require.Len(t, page.Data.Items, 2)
+	require.Equal(t, "public-model", page.Data.Items[0]["model"])
+	require.Equal(t, final, page.Data.Items[0]["response_model"])
+	require.NotContains(t, page.Data.Items[1], "response_model")
+
+	require.Contains(t, get("/usage/1", http.StatusOK).Body.String(), `"response_model":"final-model"`)
+	repo.detail = closed
+	require.NotContains(t, get("/usage/2", http.StatusOK).Body.String(), "response_model")
+	repo.detail = record
+	repo.detail.UserID = 43
+	require.NotContains(t, get("/usage/1", http.StatusForbidden).Body.String(), final)
 }
 
 func TestUserUsageStats_RedactsEndpointCostWithoutMutatingCachedSnapshot(t *testing.T) {

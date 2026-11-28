@@ -680,7 +680,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		if anthropicStreamEventIsTerminal(eventName, data) {
 			sawTerminalEvent = true
 		}
-		if firstTokenMs == nil && data != "" && data != "[DONE]" {
+		if firstTokenMs == nil && data != "" && data != "[DONE]" && !anthropicStreamIsPing(eventName, data) {
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 			c.Set(GatewayUpstreamDeliveredKey, true)
@@ -857,8 +857,9 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 		msgUsage := parsed.Get("message.usage")
 		if msgUsage.Exists() {
 			usage.InputTokens = int(msgUsage.Get("input_tokens").Int())
-			if output := msgUsage.Get("output_tokens"); output.Exists() {
-				usage.OutputTokens = max(int(output.Int()), 0)
+			// 与通用解析一致：保留 message_start 已上报的输出用量，message_delta 的累计值随后覆盖。
+			if v := msgUsage.Get("output_tokens").Int(); v > 0 {
+				usage.OutputTokens = int(v)
 			}
 
 			mergeRawAnthropicCacheCreationUsage(msgUsage, usage)
