@@ -268,7 +268,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 				zap.Int64("user_id", apiKey.User.ID),
 				zap.Int64("api_key_id", apiKey.ID),
 				zap.Int64("account_id", account.ID),
-			).Error("gateway.web_search.record_usage_failed", zap.Error(err))
+			).Log(usageBillingLogLevel(err), "gateway.web_search.record_usage_failed", zap.Error(err))
 		}
 	})
 

@@ -55,6 +55,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		providePluginHostInfo,
 
 		// Cleanup function provider
+		provideBillingSpoolDirectory,
 		provideCleanup,
 
 		// Application struct
@@ -94,6 +95,7 @@ func provideCleanup(
 	opsIngressReject *service.OpsIngressRejectAggregator,
 	alignmentHits *service.AlignmentHitRecorder,
 	apiKeyService *service.APIKeyService,
+	billingRetry *service.UsageBillingRetryWorker,
 	authCacheInvalidationWorker *service.AuthCacheInvalidationWorker,
 	schedulerSnapshot *service.SchedulerSnapshotService,
 	tokenRefresh *service.TokenRefreshService,
@@ -444,6 +446,7 @@ func provideCleanup(
 		}
 
 		infraSteps := []cleanupStep{
+			{"UsageBillingRetryWorker", func() error { billingRetry.Stop(); return nil }},
 			{"Redis", func() error {
 				if rdb == nil {
 					return nil

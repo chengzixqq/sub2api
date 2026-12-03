@@ -679,6 +679,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, billingParams, s.billingDeps(), s.usageBillingRepo)
 
 	if billingErr != nil {
+		if w := ActiveUsageBillingRetry(); w != nil && billingParams.billingCommand != nil {
+			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr)
+		}
 		if requireUsageLogPersistence {
 			return billingErr
 		}

@@ -804,33 +804,47 @@ func lockDashboardRetentionHours(ctx context.Context, tx *sql.Tx, retainedFrom, 
 }
 
 func (r *dashboardAggregationRepository) CleanupUsageBillingDedup(ctx context.Context, cutoff time.Time) error {
-	for {
-		res, err := r.sql.ExecContext(ctx, `
-			WITH victims AS (
-				SELECT ctid, request_id, api_key_id, request_fingerprint, created_at
-				FROM usage_billing_dedup
-				WHERE created_at < $1
-				LIMIT $2
-			), archived AS (
-				INSERT INTO usage_billing_dedup_archive (request_id, api_key_id, request_fingerprint, created_at)
-				SELECT request_id, api_key_id, request_fingerprint, created_at
-				FROM victims
-				ON CONFLICT (request_id, api_key_id) DO NOTHING
-			)
-			DELETE FROM usage_billing_dedup
-			WHERE ctid IN (SELECT ctid FROM victims)
-		`, cutoff.UTC(), usageBillingDedupCleanupBatchSize)
-		if err != nil {
-			return err
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected < usageBillingDedupCleanupBatchSize {
-			return nil
+	const archiveKeys = `
+		WITH victims AS (
+			SELECT ctid, request_id, api_key_id, request_fingerprint, created_at
+			FROM usage_billing_dedup
+			WHERE created_at < $1
+			LIMIT $2
+		), archived AS (
+			INSERT INTO usage_billing_dedup_archive (request_id, api_key_id, request_fingerprint, created_at)
+			SELECT request_id, api_key_id, request_fingerprint, created_at
+			FROM victims
+			ON CONFLICT (request_id, api_key_id) DO NOTHING
+		)
+		DELETE FROM usage_billing_dedup
+		WHERE ctid IN (SELECT ctid FROM victims)
+	`
+	// An archived key without a usage row cannot be finalized again. An
+	// active key can still repair a missing log, so keep its receipt.
+	const purgeReceipts = `
+		DELETE FROM usage_billing_retry_platform_receipts WHERE (request_id, api_key_id) IN (
+			SELECT r.request_id, r.api_key_id FROM usage_billing_retry_platform_receipts r
+			WHERE r.created_at < $1
+			AND NOT EXISTS (SELECT 1 FROM usage_logs l WHERE l.request_id=r.request_id AND l.api_key_id=r.api_key_id)
+			AND NOT EXISTS (SELECT 1 FROM usage_billing_dedup d WHERE d.request_id=r.request_id AND d.api_key_id=r.api_key_id)
+			LIMIT $2
+		)`
+	for _, query := range []string{archiveKeys, purgeReceipts} {
+		for {
+			res, err := r.sql.ExecContext(ctx, query, cutoff.UTC(), usageBillingDedupCleanupBatchSize)
+			if err != nil {
+				return err
+			}
+			affected, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if affected < usageBillingDedupCleanupBatchSize {
+				break
+			}
 		}
 	}
+	return nil
 }
 
 func (r *dashboardAggregationRepository) EnsureUsageLogsPartitions(ctx context.Context, now time.Time) error {

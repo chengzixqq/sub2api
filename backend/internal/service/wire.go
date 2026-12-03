@@ -1066,6 +1066,7 @@ var ProviderSet = wire.NewSet(
 	NewChannelMonitorRequestTemplateService,
 	ProvideUserPlatformQuotaUsageFlusher,
 	NewUsageBillingLaneCombiner,
+	ProvideUsageBillingRetryWorker,
 	ProvideUsageBillingRepository,
 )
 

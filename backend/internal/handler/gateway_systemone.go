@@ -292,7 +292,7 @@ func (h *GatewayHandler) recordSystemOneUsage(c *gin.Context, apiKey *service.AP
 				zap.Int64("user_id", userID),
 				zap.Int64("api_key_id", apiKey.ID),
 				zap.Int64("account_id", account.ID),
-			).Error("systemone.record_usage_failed", zap.Error(err))
+			).Log(usageBillingLogLevel(err), "systemone.record_usage_failed", zap.Error(err))
 		}
 	})
 }

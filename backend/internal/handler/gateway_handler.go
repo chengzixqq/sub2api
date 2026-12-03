@@ -671,7 +671,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Any("group_id", apiKey.GroupID),
 						zap.String("model", reqModel),
 						zap.Int64("account_id", account.ID),
-					).Error("gateway.record_usage_failed", zap.Error(err))
+					).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 				}
 			} else {
 				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
@@ -683,7 +683,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 							zap.Any("group_id", apiKey.GroupID),
 							zap.String("model", reqModel),
 							zap.Int64("account_id", account.ID),
-						).Error("gateway.record_usage_failed", zap.Error(err))
+						).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 					}
 				})
 			}
@@ -1069,7 +1069,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 							zap.Any("group_id", currentAPIKey.GroupID),
 							zap.String("model", reqModel),
 							zap.Int64("account_id", account.ID),
-						).Error("gateway.record_usage_failed", zap.Error(err))
+						).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 					}
 				} else {
 					h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
@@ -1081,7 +1081,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 								zap.Any("group_id", currentAPIKey.GroupID),
 								zap.String("model", reqModel),
 								zap.Int64("account_id", account.ID),
-							).Error("gateway.record_usage_failed", zap.Error(err))
+							).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 						}
 					})
 				}

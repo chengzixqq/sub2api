@@ -565,7 +565,7 @@ func (h *GatewayHandler) claudeFailureSink(
 				BillingProvenance:  &provenance,
 				ChannelUsageFields: channelUsageFields,
 			}); err != nil {
-				logger.FromContext(ctx).Error("gateway.failure_usage_record_failed", zap.Error(err))
+				logger.FromContext(ctx).Log(usageBillingLogLevel(err), "gateway.failure_usage_record_failed", zap.Error(err))
 			}
 		})
 	}

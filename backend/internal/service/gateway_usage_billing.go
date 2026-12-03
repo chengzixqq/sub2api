@@ -93,6 +93,7 @@ type usageLogBestEffortWriter interface {
 
 // postUsageBillingParams 统一扣费所需的参数
 type postUsageBillingParams struct {
+	billingCommand             *UsageBillingCommand
 	Cost                       *CostBreakdown
 	User                       *User
 	APIKey                     *APIKey
@@ -426,6 +427,7 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	}
 
 	cmd := buildUsageBillingCommand(requestID, usageLog, p)
+	p.billingCommand = cmd
 	// buildUsageBillingCommand.Normalize derives the fingerprint before it
 	// quantizes command fields. Do not move this normalization above that call.
 	normalizePostUsageBillingAmounts(usageLog, p)
@@ -1136,6 +1138,9 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, billingParams, s.billingDeps(), s.usageBillingRepo)
 
 	if billingErr != nil {
+		if w := ActiveUsageBillingRetry(); w != nil && billingParams.billingCommand != nil {
+			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr)
+		}
 		if input.RequireUsageLogPersistence {
 			// Do not poison the request-id unique key with a zero-cost row. A
 			// later retry may apply the charge successfully and write the row.

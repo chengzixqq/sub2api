@@ -64,6 +64,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // opsIngressRejectAggregator
 		service.ProvideAlignmentHitRecorder(nil),
 		nil, // apiKeyService
+		&service.UsageBillingRetryWorker{},
 		nil, // authCacheInvalidationWorker
 		schedulerSnapshotSvc,
 		tokenRefreshSvc,

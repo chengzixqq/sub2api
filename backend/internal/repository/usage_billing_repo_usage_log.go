@@ -100,7 +100,7 @@ func ensureUsageLogForExistingBilling(ctx context.Context, tx *sql.Tx, cmd *serv
 		return false, err
 	}
 	if archived {
-		return false, errors.New("usage billing dedup exists but usage log is unavailable")
+		return false, service.ErrUsageBillingArchived
 	}
 
 	if err := execUsageLogInsertNoResult(ctx, tx, prepareUsageLogInsert(usageLog)); err != nil {

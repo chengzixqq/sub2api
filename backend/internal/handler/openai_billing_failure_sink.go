@@ -164,7 +164,7 @@ func (h *OpenAIGatewayHandler) openAIFailureSink(
 				BillingProvenance:  &provenance,
 				ChannelUsageFields: channelUsageFields,
 			}); err != nil {
-				logger.FromContext(ctx).Error("openai.failure_usage_record_failed",
+				logger.FromContext(ctx).Log(usageBillingLogLevel(err), "openai.failure_usage_record_failed",
 					zap.String("component", component),
 					zap.Error(err),
 				)

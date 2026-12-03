@@ -736,7 +736,7 @@ func (h *GatewayHandler) submitGeminiCachedContentUsage(
 				zap.Int64("api_key_id", apiKey.ID),
 				zap.Int64("account_id", account.ID),
 				zap.String("request_id", result.RequestID),
-			).Error("gemini.cached_content.record_usage_failed", zap.Error(err))
+			).Log(usageBillingLogLevel(err), "gemini.cached_content.record_usage_failed", zap.Error(err))
 		}
 	})
 }

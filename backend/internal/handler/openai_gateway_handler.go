@@ -982,7 +982,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 							zap.Any("group_id", apiKey.GroupID),
 							zap.String("model", reqModel),
 							zap.Int64("account_id", account.ID),
-						).Error("openai.record_usage_failed", zap.Error(recordErr))
+						).Log(usageBillingLogLevel(recordErr), "openai.record_usage_failed", zap.Error(recordErr))
 					}
 				} else {
 					h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
@@ -994,7 +994,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 								zap.Any("group_id", apiKey.GroupID),
 								zap.String("model", reqModel),
 								zap.Int64("account_id", account.ID),
-							).Error("openai.record_usage_failed", zap.Error(recordErr))
+							).Log(usageBillingLogLevel(recordErr), "openai.record_usage_failed", zap.Error(recordErr))
 						}
 					})
 				}
@@ -1688,7 +1688,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 							zap.Any("group_id", apiKey.GroupID),
 							zap.String("model", reqModel),
 							zap.Int64("account_id", account.ID),
-						).Error("openai_messages.record_usage_failed", zap.Error(recordErr))
+						).Log(usageBillingLogLevel(recordErr), "openai_messages.record_usage_failed", zap.Error(recordErr))
 					}
 				} else {
 					h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
@@ -1700,7 +1700,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 								zap.Any("group_id", apiKey.GroupID),
 								zap.String("model", reqModel),
 								zap.Int64("account_id", account.ID),
-							).Error("openai_messages.record_usage_failed", zap.Error(recordErr))
+							).Log(usageBillingLogLevel(recordErr), "openai_messages.record_usage_failed", zap.Error(recordErr))
 						}
 					})
 				}
@@ -3698,7 +3698,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 							PricingAt:          turnRecordPricingAt,
 							BillingProvenance:  &provenance,
 						}); recordErr != nil {
-							reqLog.Error("openai.websocket_failure_usage_record_failed",
+							reqLog.Log(usageBillingLogLevel(recordErr), "openai.websocket_failure_usage_record_failed",
 								zap.Int("turn", turn),
 								zap.Int64("account_id", account.ID),
 								zap.Int("search_count", totalSearchCount),
@@ -3809,7 +3809,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						PricingAt:          turnRecordPricingAt,
 						CyberBlocked:       cyberBlocked,
 					}); err != nil {
-						reqLog.Error("openai.websocket_record_usage_failed",
+						reqLog.Log(usageBillingLogLevel(err), "openai.websocket_record_usage_failed",
 							zap.Int64("account_id", account.ID),
 							zap.String("request_id", result.RequestID),
 							zap.Error(err),

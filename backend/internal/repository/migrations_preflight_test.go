@@ -261,6 +261,8 @@ const channelPricingUltrafastMultiplierChecksum = "458752b3523254ee60ab4a821261a
 func TestCheckMigrationPreflight_UpstreamGeminiImage246OnUpgradedDatabases(t *testing.T) {
 	embedded, err := loadEmbeddedMigrationChecksums(migrations.FS)
 	require.NoError(t, err)
+	forkSuffix, err := fs.Glob(migrations.FS, "fork_*.sql")
+	require.NoError(t, err)
 	const upstream246 = "246_enable_gemini_image_generation_groups.sql"
 	const custom246 = "246_dashboard_hourly_invalidation.sql"
 
@@ -288,7 +290,7 @@ func TestCheckMigrationPreflight_UpstreamGeminiImage246OnUpgradedDatabases(t *te
 		require.NoError(t, err)
 		require.True(t, report.Valid())
 		require.Empty(t, report.Missing)
-		require.Equal(t, []string{upstream246, "251_group_force_openai_ultrafast.sql", groupUsageRollupUpstreamMigration, channelPricingUltrafastMultiplierMigration, "258_group_usage_rollup_optimistic.sql", "259_usage_log_billing_details.sql", "260_account_dispatch_policy.sql", "261_revoke_stale_member_dispatch_grants.sql", groupUsageRollupCompatibilityMigration, groupUsageRollupSingleBumpMigration}, report.Pending)
+		require.Equal(t, append([]string{upstream246, "251_group_force_openai_ultrafast.sql", groupUsageRollupUpstreamMigration, channelPricingUltrafastMultiplierMigration, "258_group_usage_rollup_optimistic.sql", "259_usage_log_billing_details.sql", "260_account_dispatch_policy.sql", "261_revoke_stale_member_dispatch_grants.sql", groupUsageRollupCompatibilityMigration, groupUsageRollupSingleBumpMigration}, forkSuffix...), report.Pending)
 		require.Equal(t, []string{upstream246, "251_group_force_openai_ultrafast.sql", groupUsageRollupUpstreamMigration, channelPricingUltrafastMultiplierMigration}, report.OutOfOrderPending)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -305,7 +307,7 @@ func TestCheckMigrationPreflight_UpstreamGeminiImage246OnUpgradedDatabases(t *te
 		require.True(t, report.Valid())
 		require.Empty(t, report.Missing)
 		require.Empty(t, report.OutOfOrderPending)
-		require.Equal(t, []string{
+		require.Equal(t, append([]string{
 			upstream246,
 			"247_restore_ops_alert_silences.sql",
 			"247_scoped_admin_api_keys.sql",
@@ -332,7 +334,7 @@ func TestCheckMigrationPreflight_UpstreamGeminiImage246OnUpgradedDatabases(t *te
 			"261_revoke_stale_member_dispatch_grants.sql",
 			groupUsageRollupCompatibilityMigration,
 			groupUsageRollupSingleBumpMigration,
-		}, report.Pending)
+		}, forkSuffix...), report.Pending)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
@@ -550,4 +552,23 @@ func migrationChecksumFilenames(results []MigrationChecksumResult) []string {
 		names = append(names, result.Filename)
 	}
 	return names
+}
+
+func TestForkMigrationPreflightTracksIndependentSuffixes(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	files := fstest.MapFS{}
+	for _, name := range []string{"263_x.sql", "264_x.sql", "fork_0001_x.sql", "fork_0002_x.sql", "fork_0003_x.sql"} {
+		files[name] = &fstest.MapFile{Data: []byte("SELECT 1")}
+	}
+	rows := sqlmock.NewRows([]string{"filename", "checksum"})
+	for _, name := range []string{"263_x.sql", "fork_0001_x.sql", "fork_0003_x.sql"} {
+		rows.AddRow(name, migrationChecksum("SELECT 1"))
+	}
+	mock.ExpectQuery("SELECT filename, checksum").WillReturnRows(rows)
+	report, err := checkMigrationPreflightFS(context.Background(), db, files)
+	require.NoError(t, err)
+	require.Equal(t, []string{"264_x.sql"}, report.Pending)
+	require.Equal(t, []string{"fork_0002_x.sql"}, report.Missing)
 }

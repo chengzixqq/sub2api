@@ -155,11 +155,12 @@ func checkMigrationPreflightFS(ctx context.Context, queryer MigrationPreflightQu
 
 	embeddedIndex := make(map[string]int, len(embedded))
 	appliedPrefixes := make(map[string]struct{}, len(embedded))
-	lastAppliedIndex := -1
+	// Track the numeric and fork histories independently as each can gain new files.
+	lastAppliedIndex := map[bool]int{false: -1, true: -1}
 	for i, item := range embedded {
 		embeddedIndex[item.filename] = i
 		if _, ok := appliedByName[item.filename]; ok {
-			lastAppliedIndex = i
+			lastAppliedIndex[strings.HasPrefix(item.filename, "fork_")] = i
 			appliedPrefixes[migrationNumberPrefix(item.filename)] = struct{}{}
 		}
 	}
@@ -200,7 +201,7 @@ func checkMigrationPreflightFS(ctx context.Context, queryer MigrationPreflightQu
 		case item.filename == groupUsageRollupUpstreamMigration && appliedByName[groupUsageRollupCompatibilityMigration].Filename != "":
 			// Reapplying 251 after a recorded 262 would overwrite its repair.
 			report.Missing = append(report.Missing, item.filename)
-		case i > lastAppliedIndex:
+		case i > lastAppliedIndex[strings.HasPrefix(item.filename, "fork_")]:
 			report.Pending = append(report.Pending, item.filename)
 		case isAllowedOutOfOrderMigration(item.filename, appliedPrefixes):
 			report.Pending = append(report.Pending, item.filename)

@@ -382,7 +382,7 @@ func (h *OpenAIGatewayHandler) recordGrokVoiceUsage(
 				zap.Any("group_id", apiKey.GroupID),
 				zap.String("endpoint", endpoint),
 				zap.Int64("account_id", account.ID),
-			).Error("grok_voice.record_usage_failed", zap.Error(err))
+			).Log(usageBillingLogLevel(err), "grok_voice.record_usage_failed", zap.Error(err))
 		}
 	})
 }

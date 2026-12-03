@@ -456,7 +456,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		probeLease.ObserveUsage(result.Usage)
 		if probeLease != nil && probeLease.IsLeader() {
 			if err := runProbeLeaderUsageTask(c.Request.Context(), probeLease, recordUsage, true); err != nil {
-				reqLog.Error("gateway.responses.record_usage_failed",
+				reqLog.Log(usageBillingLogLevel(err), "gateway.responses.record_usage_failed",
 					zap.Int64("account_id", account.ID),
 					zap.Error(err),
 				)
@@ -464,7 +464,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		} else {
 			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 				if err := recordUsage(ctx); err != nil {
-					reqLog.Error("gateway.responses.record_usage_failed",
+					reqLog.Log(usageBillingLogLevel(err), "gateway.responses.record_usage_failed",
 						zap.Int64("account_id", account.ID),
 						zap.Error(err),
 					)
