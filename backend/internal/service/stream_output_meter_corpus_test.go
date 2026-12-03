@@ -4,42 +4,22 @@ package service
 
 import (
 	"context"
+	"maps"
+	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tiktoken-go/tokenizer"
 )
 
-func meterTokenFrames(enc tokenizer.Codec, s string) []string {
-	ids, _, _ := enc.Encode(s)
-	var frames []string
-	var pending []uint
-	for _, id := range ids {
-		pending = append(pending, id)
-		piece, err := enc.Decode(pending)
-		if err == nil && utf8.ValidString(piece) && !strings.ContainsRune(piece, utf8.RuneError) {
-			frames = append(frames, piece)
-			pending = pending[:0]
-		}
-	}
-	if len(pending) > 0 {
-		piece, _ := enc.Decode(pending)
-		frames = append(frames, piece)
-	}
-	return frames
-}
-
-func TestStreamOutputMeterExpandedCorpus(t *testing.T) {
-	cl, err := tokenizer.Get(tokenizer.Cl100kBase)
-	require.NoError(t, err)
-	o, err := tokenizer.Get(tokenizer.O200kBase)
-	require.NoError(t, err)
+func streamMeterCorpus(t *testing.T) map[string]string {
+	t.Helper()
 	samples := map[string]string{
 		"en_prose":    strings.Repeat("The quarterly report shows that revenue increased by twelve percent, while operating costs remained flat. We recommend continuing the current strategy and reviewing the results again next quarter. ", 6),
 		"zh_prose":    strings.Repeat("根据本季度的报告，收入增长了百分之十二，而运营成本基本持平。我们建议继续执行当前策略，并在下个季度再次评估结果。", 6),
@@ -64,11 +44,6 @@ func TestStreamOutputMeterExpandedCorpus(t *testing.T) {
 	for name, sample := range extendedCorpus {
 		samples["extended:"+name] = sample
 	}
-	type ratioSample struct {
-		name  string
-		ratio float64
-	}
-	extendedRatios := make([]ratioSample, 0, len(extendedCorpus))
 	for _, path := range []string{
 		"stream_output_meter.go",
 		"../handler/billing_settlement_guard.go",
@@ -80,55 +55,42 @@ func TestStreamOutputMeterExpandedCorpus(t *testing.T) {
 		require.NoError(t, err)
 		samples["file:"+path] = string(content)
 	}
-	for name, s := range samples {
-		var whole StreamOutputMeter
-		meterClaudeText(&whole, s)
-		a, _ := cl.Count(s)
-		b, _ := o.Count(s)
-		frames := meterTokenFrames(o, s)
-		var tok StreamOutputMeter
-		for _, f := range frames {
-			if f != "" {
-				meterClaudeText(&tok, f)
-			}
-		}
-		ws, ts := whole.Snapshot(), tok.Snapshot()
-		baseline := max(a, b)
-		ratio := float64(ws.MeteredOutputTokens) / float64(baseline)
-		if strings.HasPrefix(name, "extended:") {
-			extendedRatios = append(extendedRatios, ratioSample{name, ratio})
-		}
-		t.Logf("%s cl100k=%d o200k=%d meter=%d ratio=%.2f replay=%d", name, a, b, ws.MeteredOutputTokens, ratio, ts.MeteredOutputTokens)
-		if ws.MeteredOutputTokens < max(a, b) {
-			t.Errorf("meter=%d is below tokenizer lower bound %d for %s", ws.MeteredOutputTokens, max(a, b), name)
-		}
-		if strings.Contains(name, "en_prose") {
-			require.LessOrEqual(t, ratio, 2.2, name)
-		}
-		require.Equal(t, max(ws.MeteredOutputTokens, ts.ContentEvents), ts.MeteredOutputTokens, name)
-		minFramed := ws.MeteredOutputTokens
-		for _, enc := range []tokenizer.Codec{cl, o} {
-			var framed StreamOutputMeter
-			for _, frame := range meterTokenFrames(enc, s) {
-				if frame != "" {
-					meterClaudeText(&framed, frame)
-				}
-			}
-			minFramed = min(minFramed, framed.Snapshot().MeteredOutputTokens)
-		}
-		var shortFrames StreamOutputMeter
-		runes := []rune(s)
-		for i := 0; i < len(runes); i += 5 {
-			meterClaudeText(&shortFrames, string(runes[i:min(i+5, len(runes))]))
-		}
-		minFramed = min(minFramed, shortFrames.Snapshot().MeteredOutputTokens)
-		if minFramed < baseline {
-			t.Errorf("framed meter=%d is below tokenizer lower bound %d for %s", minFramed, baseline, name)
+	return samples
+}
+
+func TestStreamOutputMeterExpandedCorpus(t *testing.T) {
+	enc, err := tokenizer.Get(tokenizer.O200kBase)
+	require.NoError(t, err)
+	samples := streamMeterCorpus(t)
+	var train, heldOut, all []float64
+	for i, name := range slices.Sorted(maps.Keys(samples)) {
+		sample := samples[name]
+		var m StreamOutputMeter
+		meterClaudeText(&m, sample)
+		ref, err := enc.Count(sample)
+		require.NoError(t, err)
+		require.Positive(t, ref)
+		got := m.Snapshot().MeteredOutputTokens
+		relative := math.Abs(float64(got)/float64(ref) - 1)
+		all = append(all, relative)
+		if i%5 == 0 {
+			heldOut = append(heldOut, relative)
+		} else {
+			train = append(train, relative)
 		}
 	}
-	sort.Slice(extendedRatios, func(i, j int) bool { return extendedRatios[i].ratio < extendedRatios[j].ratio })
-	for i := 0; i < min(10, len(extendedRatios)); i++ {
-		t.Logf("lowest extended corpus ratio %s %.2f", extendedRatios[i].name, extendedRatios[i].ratio)
+	for _, group := range []struct {
+		name      string
+		errors    []float64
+		threshold float64
+	}{
+		{"calibration", train, .11}, {"held-out", heldOut, .20}, {"combined", all, .12},
+	} {
+		sort.Float64s(group.errors)
+		n := len(group.errors)
+		median := (group.errors[(n-1)/2] + group.errors[n/2]) / 2
+		t.Logf("%s n=%d median absolute relative error=%.4f", group.name, n, median)
+		require.LessOrEqual(t, median, group.threshold, group.name)
 	}
 }
 

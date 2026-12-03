@@ -343,6 +343,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 	}
 
+	setStreamSentModel(c, upstreamModel)
 	if err := validateGPT61CompatRequest(responsesBody, upstreamModel); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err

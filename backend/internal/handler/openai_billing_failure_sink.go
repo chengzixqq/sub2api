@@ -174,6 +174,6 @@ func (h *OpenAIGatewayHandler) openAIFailureSink(
 //
 // 用具名函数而不是就地写 func() int { return 0 }：让「这个端点刻意不估算」在 grep
 // 与 code review 里是显式的，避免日后有人以为是漏接而把估算器补上去。
-func openAIBinaryBodyEndpointPromptTokens() int {
+func openAIBinaryBodyEndpointPromptTokens(string) int {
 	return 0
 }

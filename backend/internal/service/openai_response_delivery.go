@@ -37,6 +37,21 @@ func (w *openAIBufferedDeliveryWriter) Write(body []byte) (int, error) {
 	return n, err
 }
 
+// WSOutputEstimate freezes a turn's count before its delivery buffer is released.
+type WSOutputEstimate struct {
+	Model  string
+	Tokens int
+}
+
+func (result *OpenAIForwardResult) estimateWSTurnOutput(account *Account, m *StreamOutputMeter, sent string) {
+	if !account.IsOpenAI() || !result.NeedsContentEstimate() ||
+		(result.UpstreamTerminalEvent != "response.completed" && result.UpstreamTerminalEvent != "response.done") {
+		return
+	}
+	model := firstNonEmpty(result.UpstreamResponseModel, sent)
+	result.WSOutputEstimate = &WSOutputEstimate{Model: model, Tokens: m.SnapshotForModel(model).MeteredOutputTokens}
+}
+
 // NeedsContentEstimate gates successful delivery accounting on the upstream
 // counters before the handler reads any billing policy or request body.
 func (r *OpenAIForwardResult) NeedsContentEstimate() bool {

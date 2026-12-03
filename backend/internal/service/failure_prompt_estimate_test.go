@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claudetok"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,58 +30,37 @@ func TestEstimateFailurePromptTokens(t *testing.T) {
 	})
 }
 
-// grokFixtureProse 是两个 viaGrok 用例共用的消息内容。刻意取到 40 词以上:
-// 用 "hello world" 时正确值只有 7,而"只数 model 名和 role、一个 content 字都
-// 不数"的退化值是 5~6,两者挤在一起,下界断言无论取多少都分不开。加长之后
-// 正确值升到 52,与元数据退化值(6)之间隔了 8 倍。
+// Shared message content for the Claude and Grok structured-envelope fixtures.
 const grokFixtureProse = "Please review the token counting helper in the billing package and " +
 	"explain why the fallback path floors the completion count at one token " +
 	"instead of zero when the upstream stream delivered output but never sent " +
 	"a terminal usage frame. Include the reasoning about partial settlement."
 
-const (
-	viaGemini = "gemini"
-	viaGrok   = "grok"
-	viaText   = "text"
-)
-
-// TestEstimateFailurePromptTokensDispatch 固定各平台的分发去向与边界取值。
-//
-// viaGemini / viaText 钉死精确值:这两条路径都是仓库内的确定性算术
-// (estimateGeminiCountTokens 数字符、estimateTokensForText 是 (n+3)/4),
-// 值变了就说明分发变了或计费口径变了,都该让测试红。
-//
-// viaGrok 不钉死具体数值——tiktoken 词表升级会合法地改变它——而是断言结果
-// 严格小于同一请求体走纯文本启发式的结果。tiktoken 只数消息内容,纯文本启发式
-// 把整个 JSON 骨架都算进去,两者差着三倍以上;一旦分发退化到纯文本,两个值会
-// 相等,断言立刻失败。基线在测试里现算,不写死,所以不会随请求体改动而失真。
 func TestEstimateFailurePromptTokensDispatch(t *testing.T) {
+	claudeCount, err := claudetok.CountMessage(grokFixtureProse, claudetok.FamilyV3)
+	require.NoError(t, err)
 	tests := []struct {
 		name     string
 		platform string
 		body     []byte
-		via      string
 		want     int
 	}{
 		{
 			name:     "gemini contents parts",
 			platform: PlatformGemini,
 			body:     []byte(`{"contents":[{"parts":[{"text":"hello world"}]}]}`),
-			via:      viaGemini,
 			want:     3,
 		},
 		{
 			name:     "gemini system instruction is counted",
 			platform: PlatformGemini,
 			body:     []byte(`{"systemInstruction":{"parts":[{"text":"hello world"}]}}`),
-			via:      viaGemini,
 			want:     3,
 		},
 		{
 			name:     "gemini json without text parts estimates zero",
 			platform: PlatformGemini,
 			body:     []byte(`{"contents":[]}`),
-			via:      viaGemini,
 			want:     0,
 		},
 		{
@@ -88,28 +68,25 @@ func TestEstimateFailurePromptTokensDispatch(t *testing.T) {
 			name:     "antigravity shares the gemini estimator",
 			platform: PlatformAntigravity,
 			body:     []byte(`{"contents":[{"parts":[{"text":"hello world"}]}]}`),
-			via:      viaGemini,
 			want:     3,
 		},
 		{
-			// Anthropic 形状的请求体走 Grok/tiktoken 估算器。
-			name:     "anthropic shaped body uses the grok estimator",
+			name:     "Claude message uses its family frame and vocabulary",
 			platform: PlatformAnthropic,
 			body:     []byte(`{"model":"claude-sonnet-4-6","max_tokens":1024,"messages":[{"role":"user","content":"` + grokFixtureProse + `"}]}`),
-			via:      viaGrok,
+			want:     claudeCount,
 		},
 		{
 			name:     "grok platform uses the grok estimator",
 			platform: PlatformGrok,
 			body:     []byte(`{"model":"grok-4","max_tokens":1024,"messages":[{"role":"user","content":"` + grokFixtureProse + `"}]}`),
-			via:      viaGrok,
+			want:     52,
 		},
 		{
 			// 非 Anthropic 形状:Grok 估算器报错,退回纯文本启发式,仍好过记 0。
 			name:     "openai shaped body falls back to the text heuristic",
 			platform: PlatformOpenAI,
 			body:     []byte(`{"messages":[{"role":"user","content":"hello world"}]}`),
-			via:      viaText,
 			want:     14,
 		},
 		{
@@ -117,21 +94,18 @@ func TestEstimateFailurePromptTokensDispatch(t *testing.T) {
 			name:     "unknown platform still estimates",
 			platform: "totally-unknown-platform",
 			body:     []byte(`{"messages":[{"role":"user","content":"hello world"}]}`),
-			via:      viaText,
 			want:     14,
 		},
 		{
 			name:     "unknown platform malformed body falls back to text heuristic",
 			platform: "",
 			body:     []byte("not json"),
-			via:      viaText,
 			want:     2,
 		},
 		{
 			name:     "empty json object falls back to text heuristic",
 			platform: "",
 			body:     []byte(`{}`),
-			via:      viaText,
 			want:     1,
 		},
 	}
@@ -145,47 +119,17 @@ func TestEstimateFailurePromptTokensDispatch(t *testing.T) {
 
 			assert.GreaterOrEqual(t, got, 0, "估算值不得为负")
 
-			if tt.via == viaGrok {
-				// 上下界一起夹。只有上界是不够的:tiktoken 路径退化的自然方向是
-				// 变小(分发错了估算器、估算器返回 0 再被 floor 拉到 1),而任何
-				// 变小的值都满足"小于纯文本启发式"。实测把 grok 分支换成
-				// estimateGeminiCountTokens——正是这张表自称锁定的那件事——会返回
-				// 0,上界断言照样通过。
-				//
-				// 下界取 25:实测正确值 52,"只数元数据不数内容"的退化值是 6,
-				// 25 在两者之间,对上留了两倍余量(容得下词表升级),对下留了
-				// 四倍余量,不会 flaky。
-				//
-				// 这两条夹不住"按半个请求体算字符"那类退化(实测 47,正好落在
-				// 25 和上界之间),那一类由
-				// TestEstimateFailurePromptTokensCountsOnlyMessageContent
-				// 用骨架不变性杀掉。
-				assert.Greater(t, got, 25,
-					"结果过小,说明没有真的数到消息内容(分发退化或估算器返回空)")
-				textFallback := estimateTokensForText(string(tt.body))
-				assert.Less(t, got, textFallback,
-					"结果与纯文本启发式持平,说明没走 tiktoken 估算器")
-				return
-			}
 			assert.Equal(t, tt.want, got)
 		})
 	}
 }
 
-// TestEstimateFailurePromptTokensCountsOnlyMessageContent 用差分性质锁定
-// "真的走了 tiktoken",覆盖上下界夹不住的那一类退化。
-//
-// tiktoken 只数消息内容,对请求体骨架的大小完全不敏感;而任何"按整个(或部分)
-// 请求体算字符"的退化都会随骨架变大而变大。所以同样的 content 配一个膨胀过的
-// 骨架,正确实现必须给出完全相同的值。
-//
-// 实测:骨架从 371B 膨胀到 912B,tiktoken 恒为 52,而纯文本启发式 93→228、
-// 半截启发式 47→114。这条断言不是靠阈值,而是靠恒等,所以不会因词表升级而失真。
+// Request metadata does not contribute to Claude message framing or text.
 func TestEstimateFailurePromptTokensCountsOnlyMessageContent(t *testing.T) {
 	lean := `{"model":"claude-sonnet-4-6","max_tokens":1024,"messages":[{"role":"user","content":"` +
 		grokFixtureProse + `"}]}`
 
-	// 膨胀骨架:塞进一批 tiktoken 不该数的元数据字段,消息内容一个字不改。
+	// Expand only the request metadata.
 	pad := `,"metadata":{` + strings.TrimSuffix(
 		strings.Repeat(`"trace_field_with_a_long_name":"550e8400e29b41d4a716446655440000",`, 8), ",") + `}`
 	fat := `{"model":"claude-sonnet-4-6","max_tokens":1024` + pad +

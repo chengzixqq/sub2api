@@ -455,6 +455,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}
+	turnMeter := &StreamOutputMeter{budget: &processStreamBuffers}
+	defer turnMeter.Release()
 	responseModelObserver := &upstreamResponseModelObserver{}
 
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
@@ -743,6 +745,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			result.ImageOutputSizes = imageCounter.Sizes()
 			result.BillingModel = imageBillingModel
 		}
+		result.estimateWSTurnOutput(account, turnMeter, actualModel)
 		return result
 	}
 
@@ -787,6 +790,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				return fmt.Errorf("write synthesized websocket response.failed: %w", err)
 			}
 			wroteDownstream = true
+			turnMeter.observeOpenAI(message, "")
 			clientContentDelivered = clientContentDelivered || i == pendingContentIndex
 		}
 		markOpenAIWSClientVisibleFailure(c, "response.failed", clientMessage)
@@ -1008,6 +1012,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 						)
 					}
 					if !isKeepalive {
+						turnMeter.observeOpenAI(message, "")
 						clientContentDelivered = clientContentDelivered || i == pendingContentIndex || (i == len(messages)-1 && hasContent)
 						wroteDownstream = true
 					}

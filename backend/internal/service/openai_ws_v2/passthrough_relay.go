@@ -90,6 +90,7 @@ type RelayOptions struct {
 	OnUsageParseFailure             func(eventType string, usageRaw string)
 	OnTurnComplete                  func(turn RelayTurnResult)
 	ObserveTurnOutput               func(eventType string, payload []byte)
+	ObserveDeliveredDelta           func(eventType string, payload []byte)
 	BeforeWriteClient               func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error
 	PrepareClientText               func(payload []byte, inspectContent bool) ([]byte, bool)
 	BeforeClientWrite               func(msgType coderws.MessageType, payload []byte)
@@ -116,6 +117,7 @@ type RelayTraceEvent struct {
 type relayState struct {
 	prepareClientText       func([]byte, bool) ([]byte, bool)
 	observeTurnOutput       func(string, []byte)
+	observeDeliveredDelta   func(string, []byte)
 	clientContentDelivered  bool // upstream reader only; cleared on accepted completion
 	usage                   Usage
 	turnUsage               Usage
@@ -214,10 +216,11 @@ func Relay(
 	}
 	startAt := nowFn()
 	state := &relayState{
-		requestModel:      result.RequestModel,
-		isFirstTokenEvent: options.IsFirstTokenEvent,
-		prepareClientText: options.PrepareClientText,
-		observeTurnOutput: options.ObserveTurnOutput,
+		requestModel:          result.RequestModel,
+		isFirstTokenEvent:     options.IsFirstTokenEvent,
+		prepareClientText:     options.PrepareClientText,
+		observeTurnOutput:     options.ObserveTurnOutput,
+		observeDeliveredDelta: options.ObserveDeliveredDelta,
 	}
 	firstIsResponseCreate := isClientResponseCreateFrame(firstMessageType, firstClientMessage)
 	if isClientResponseCreateFrame(firstMessageType, firstClientMessage) {
@@ -715,6 +718,9 @@ func runUpstreamToClient(
 			clientPayload, hasContent = state.prepareClientText(payload, inspectContent)
 		}
 		writeErr := writeClient(msgType, clientPayload)
+		if writeErr == nil && state.observeDeliveredDelta != nil && msgType == coderws.MessageText && strings.HasSuffix(observedEvent.eventType, ".delta") && state.isActiveContentTurn(observedEvent.responseID) {
+			state.observeDeliveredDelta(observedEvent.eventType, clientPayload)
+		}
 		state.clientContentDelivered = state.clientContentDelivered || (writeErr == nil && hasContent)
 		if accepted {
 			finishRelayTurn(onTurnComplete, state, turn)

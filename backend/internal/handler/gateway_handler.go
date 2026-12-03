@@ -401,8 +401,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	guard := newBillingSettlementGuard(guardDeps{
 		attemptContext:    c,
 		upstreamUsageOnly: failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), h.settingService),
-		estimatedPromptTokens: func() int {
-			return service.EstimateFailurePromptTokens(effectiveAPIKeyPlatform(c, apiKey), body)
+		estimatedPromptTokens: func(model string) int {
+			return service.EstimateFailurePromptTokensForModel(effectiveAPIKeyPlatform(c, apiKey), model, body)
 		},
 		sink: h.claudeFailureSink(c, apiKey, subscription, reqModel, channelMapping, body),
 	})

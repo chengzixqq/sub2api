@@ -734,8 +734,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		attemptContext:    c,
 		openAIFamily:      true,
 		upstreamUsageOnly: upstreamUsageOnly,
-		estimatedPromptTokens: func() int {
-			return service.EstimateFailurePromptTokens(requestPlatform, body)
+		estimatedPromptTokens: func(model string) int {
+			return service.EstimateFailurePromptTokensForModel(requestPlatform, model, body)
 		},
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{
 			BillStandaloneImageInput: !upstreamUsageOnly,
@@ -1491,8 +1491,8 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		attemptContext:    c,
 		openAIFamily:      true,
 		upstreamUsageOnly: upstreamUsageOnly,
-		estimatedPromptTokens: func() int {
-			return service.EstimateFailurePromptTokens(requestPlatform, body)
+		estimatedPromptTokens: func(model string) int {
+			return service.EstimateFailurePromptTokensForModel(requestPlatform, model, body)
 		},
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{
 			BillStandaloneImageInput: !upstreamUsageOnly,
@@ -2554,7 +2554,16 @@ func openAIWSSettlementResult(ctx context.Context, account *service.Account, res
 	if err != nil {
 		request = body
 	}
-	estimate := service.FailureBillingInput{OutputStarted: true, EstimatedPromptTokens: service.EstimateFailurePromptTokens(service.PlatformOpenAI, request)}
+	model := result.UpstreamResponseModel
+	if model == "" {
+		model = result.UpstreamModel
+	}
+	output := 0
+	if local := result.WSOutputEstimate; local != nil {
+		model = local.Model
+		output = local.Tokens
+	}
+	estimate := service.FailureBillingInput{OutputStarted: true, MeteredOutputTokens: output, EstimatedPromptTokens: service.EstimateFailurePromptTokensForModel(service.PlatformOpenAI, model, request)}
 	return estimatedOpenAISettlementResult(result, estimate, 0, nil)
 }
 

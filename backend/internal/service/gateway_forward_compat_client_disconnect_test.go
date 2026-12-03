@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claudetok"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -805,6 +806,8 @@ func TestHandleCCStreamingFromAnthropic_ClientDisconnectDrainsUpstreamUsage(t *t
 	gin.SetMode(gin.TestMode)
 	writer := &disconnectOnMarkerResponseWriter{ResponseRecorder: httptest.NewRecorder(), marker: "second"}
 	c, _ := gin.CreateTestContext(writer)
+	meter := StreamOutputMeterFor(c)
+	t.Cleanup(meter.Release)
 
 	result, err := (&GatewayService{}).handleCCStreamingFromAnthropic(
 		&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(anthropicStreamWithMidStreamText()))},
@@ -822,6 +825,11 @@ func TestHandleCCStreamingFromAnthropic_ClientDisconnectDrainsUpstreamUsage(t *t
 	require.NotContains(t, body, "second")
 	require.NotContains(t, body, "[DONE]")
 
+	n, err := claudetok.CountText("firstsecond", claudetok.FamilyV3)
+	require.NoError(t, err)
+	require.Equal(t, n, meter.Snapshot().MeteredOutputTokens)
+	require.Equal(t, 2, meter.Status().ContentEvents)
+
 	require.Equal(t, 20, result.Usage.InputTokens)
 	require.Equal(t, 42, result.Usage.OutputTokens)
 	require.Equal(t, 11, result.Usage.CacheReadInputTokens)
@@ -833,6 +841,8 @@ func TestHandleResponsesStreamingResponse_ClientDisconnectDrainsUpstreamUsage(t 
 	gin.SetMode(gin.TestMode)
 	writer := &disconnectOnMarkerResponseWriter{ResponseRecorder: httptest.NewRecorder(), marker: "second"}
 	c, _ := gin.CreateTestContext(writer)
+	meter := StreamOutputMeterFor(c)
+	t.Cleanup(meter.Release)
 
 	result, err := (&GatewayService{}).handleResponsesStreamingResponse(
 		&http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(anthropicStreamWithMidStreamText()))},
@@ -849,6 +859,11 @@ func TestHandleResponsesStreamingResponse_ClientDisconnectDrainsUpstreamUsage(t 
 	require.Contains(t, body, `"delta":"first"`)
 	require.NotContains(t, body, "second")
 	require.NotContains(t, body, "response.completed")
+
+	n, err := claudetok.CountText("firstsecond", claudetok.FamilyV3)
+	require.NoError(t, err)
+	require.Equal(t, n, meter.Snapshot().MeteredOutputTokens)
+	require.Equal(t, 2, meter.Status().ContentEvents)
 
 	require.Equal(t, 20, result.Usage.InputTokens)
 	require.Equal(t, 42, result.Usage.OutputTokens)

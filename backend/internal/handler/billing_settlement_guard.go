@@ -27,7 +27,7 @@ type guardDeps struct {
 	// estimatedPromptTokens 惰性求值：估算要扫描整个请求体（180KB body 实测
 	// 15.5 ms/op、12.1 MB、216106 allocs/op），绝大多数请求是成功的，不该在
 	// 热路径上无条件付这个成本。只有真的走到失败兜底计费时才调用。nil 按 0 处理。
-	estimatedPromptTokens func() int
+	estimatedPromptTokens func(string) int
 	observedEvents        func() int
 	sink                  failureSettlementSink
 	resetAttemptOutput    func()
@@ -115,7 +115,7 @@ type billingSearchAttemptSnapshot struct {
 func newBillingSettlementGuard(deps guardDeps) *billingSettlementGuard {
 	if c := deps.attemptContext; c != nil {
 		deps.resetAttemptOutput = billingAttemptOutputReset(c)
-		deps.meter = func() service.StreamOutputMeterSnapshot { return service.StreamOutputMeterFor(c).Snapshot() }
+		deps.meter = func() service.StreamOutputMeterSnapshot { return service.StreamOutputMeterFor(c).Status() }
 		if c.Request != nil {
 			deps.attemptBase = service.FailureBillingAttemptBase(c.Request.Context())
 		}
@@ -127,7 +127,6 @@ func newBillingSettlementGuard(deps guardDeps) *billingSettlementGuard {
 			}
 			return service.FailureBillingAttribution{AttributionCaptured: true, UpstreamEndpoint: endpoint, RequestedPublicModel: clientRequestedModel(c, "")}
 		}
-		deps.attemptContext = nil
 	}
 	if deps.attemptBase == "" {
 		deps.attemptBase = service.FailureBillingAttemptBase(context.Background())
@@ -385,6 +384,30 @@ func forwardDeliveredStreamContent(c *gin.Context) bool {
 	return c.GetBool(service.GatewayUpstreamDeliveredKey)
 }
 
+// A disconnected Anthropic compatibility stream can finish forwarding with
+// partial usage and no error. Estimate the missing usage for the ledger while
+// leaving the raw forward result available to the probe.
+func (g *billingSettlementGuard) anthropicDisconnectSettlementResult(result *service.ForwardResult) (*service.ForwardResult, *string) {
+	if result == nil || !result.ClientDisconnect || g.deps.upstreamUsageOnly || g.account == nil || !g.account.IsAnthropic() {
+		return result, nil
+	}
+	g.ObserveForwardOutcome(nil, forwardDeliveredStreamContent(g.deps.attemptContext))
+	if g.snapshot.ContentEvents == 0 || g.snapshot.TerminalUsageSeen {
+		return result, nil
+	}
+	g.ObserveForwardResult(result)
+	in := g.failureBillingInput()
+	g.addEstimateInputs(&in)
+	d := service.DecideFailureBilling(in)
+	if d.Provenance != service.BillingProvenanceFailedEstimated {
+		return result, nil
+	}
+	billed := *result
+	billed.Usage = d.Usage
+	provenance := string(d.Provenance)
+	return &billed, &provenance
+}
+
 // openAISettlementResult substitutes estimated tokens only in the billing
 // snapshot. Scheduling, probe observation and client bytes use the upstream
 // result. The caller submits the same single usage record as before.
@@ -442,12 +465,20 @@ func estimatedOpenAISettlementResult(result *service.OpenAIForwardResult, in ser
 }
 
 func (g *billingSettlementGuard) addEstimateInputs(in *service.FailureBillingInput) {
+	model := g.billingMetadata.UpstreamResponseModel
+	if c := g.deps.attemptContext; c != nil {
+		m := service.StreamOutputMeterFor(c)
+		model = m.EstimationModel(model, g.upstreamModel)
+		g.snapshot = m.SnapshotForModel(model)
+	} else if model == "" {
+		model = g.upstreamModel
+	}
 	in.MeteredOutputTokens = g.snapshot.MeteredOutputTokens
 	in.ReportedPartialOutput = g.snapshot.ReportedPartialOutput
 	in.UpstreamAccepted = g.snapshot.Accepted
 	in.TerminalUsageSeen = g.snapshot.TerminalUsageSeen && g.snapshot.ReportedPartialOutput > 0
 	if g.deps.estimatedPromptTokens != nil {
-		in.EstimatedPromptTokens = g.deps.estimatedPromptTokens()
+		in.EstimatedPromptTokens = g.deps.estimatedPromptTokens(model)
 	}
 	if g.deps.observedEvents != nil {
 		in.ObservedResponseEvents = g.deps.observedEvents()
@@ -468,6 +499,9 @@ func (g *billingSettlementGuard) Flush() {
 		return
 	}
 	g.flushed = true
+	if c := g.deps.attemptContext; c != nil {
+		defer service.StreamOutputMeterFor(c).Release()
+	}
 	g.flushAttempts()
 	if g.settled {
 		return

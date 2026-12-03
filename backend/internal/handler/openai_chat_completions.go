@@ -211,8 +211,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		attemptContext:    c,
 		openAIFamily:      true,
 		upstreamUsageOnly: upstreamUsageOnly,
-		estimatedPromptTokens: func() int {
-			return service.EstimateFailurePromptTokens(requestPlatform, body)
+		estimatedPromptTokens: func(model string) int {
+			return service.EstimateFailurePromptTokensForModel(requestPlatform, model, body)
 		},
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{
 			BillStandaloneImageInput: !upstreamUsageOnly,

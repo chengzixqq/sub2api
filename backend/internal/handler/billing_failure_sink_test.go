@@ -280,7 +280,7 @@ func TestClaudeFailureSink_NotBillableDecisionNeverReachesSink(t *testing.T) {
 	sink := h.claudeFailureSink(c, apiKey, nil, "claude-sonnet-4-5", service.ChannelMappingResult{}, nil)
 
 	guard := newBillingSettlementGuard(guardDeps{
-		estimatedPromptTokens: func() int { return 100 },
+		estimatedPromptTokens: func(string) int { return 100 },
 		sink:                  sink,
 	})
 	guard.ObserveAttempt(&service.Account{ID: 9, Platform: service.PlatformAnthropic})

@@ -1,0 +1,3402 @@
+[
+  {
+    "text": "hello, world",
+    "counts": {
+      "3.0": 10,
+      "4.7": 15,
+      "4.8": 10
+    }
+  },
+  {
+    "text": "中英 mixed “引号”",
+    "counts": {
+      "3.0": 16,
+      "4.7": 22,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "func main() { fmt.Println(\"hello\") }",
+    "counts": {
+      "3.0": 19,
+      "4.7": 26,
+      "4.8": 21
+    }
+  },
+  {
+    "text": "{\"message\":\"你好\", \"a\":[1,2,3]}",
+    "counts": {
+      "3.0": 23,
+      "4.7": 30,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "👨‍👩‍👧‍👦🏳️‍🌈",
+    "counts": {
+      "3.0": 31,
+      "4.7": 35,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "12345678901234567890",
+    "counts": {
+      "3.0": 15,
+      "4.7": 19,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=",
+    "counts": {
+      "3.0": 39,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "0123456789abcdefdeadbeef",
+    "counts": {
+      "3.0": 19,
+      "4.7": 26,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "aBcDeFgHiJkLmNoPqRsTuVwXyZ",
+    "counts": {
+      "3.0": 30,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "Übergrößenträger Straße",
+    "counts": {
+      "3.0": 17,
+      "4.7": 22,
+      "4.8": 17
+    }
+  },
+  {
+    "text": "epäjärjestelmällistyttämättömyydelläänsäkään",
+    "counts": {
+      "3.0": 28,
+      "4.7": 35,
+      "4.8": 30
+    }
+  },
+  {
+    "text": "Zażółć gęślą jaźń",
+    "counts": {
+      "3.0": 19,
+      "4.7": 24,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "İstanbul IĞDIR ışık",
+    "counts": {
+      "3.0": 17,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "Z̷̥͑̏͛̈́͑̒̚a̸̬͋̎̓̄̐̏l̴̻̾͋̓͘g̸͔̓͌̎̒ơ̴̮̇̾͑",
+    "counts": {
+      "3.0": 83,
+      "4.7": 88,
+      "4.8": 83
+    }
+  },
+  {
+    "text": "a\u0000\u0001\u001fb\t\n",
+    "counts": {
+      "3.0": 10,
+      "4.7": 14,
+      "4.8": 9
+    }
+  },
+  {
+    "text": "ab󰀀",
+    "counts": {
+      "3.0": 12,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "replacement �",
+    "counts": {
+      "3.0": 9,
+      "4.7": 15,
+      "4.8": 10
+    }
+  },
+  {
+    "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "counts": {
+      "3.0": 3342,
+      "4.7": 10011,
+      "4.8": 10006
+    }
+  },
+  {
+    "text": "<antml:tag> <//antml:/antml:thing>",
+    "counts": {
+      "3.0": 13,
+      "4.7": 19,
+      "4.8": 14
+    }
+  },
+  {
+    "text": "Human: hi\n\nAssistant: hello\n\nHUMAN: next",
+    "counts": {
+      "3.0": 18,
+      "4.7": 25,
+      "4.8": 27
+    }
+  },
+  {
+    "text": "﷐﷑﷕﷖",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 7
+    }
+  },
+  {
+    "text": "",
+    "counts": {
+      "3.0": 8,
+      "4.7": 12,
+      "4.8": 6
+    }
+  },
+  {
+    "text": " 'Hello'",
+    "counts": {
+      "3.0": 11,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "a  ̀b",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": " 7ą́Εͣä͏\u0001ą‍/﷐A‍é\n9åñ א️\tXς0/xä文ñّĞął\u0001😃éé\"bę2א! ́cß\u0000ܒö",
+    "counts": {
+      "3.0": 71,
+      "4.7": 75,
+      "4.8": 70
+    }
+  },
+  {
+    "text": "ę\"́X\u0001﷕Bb",
+    "counts": {
+      "3.0": 17,
+      "4.7": 22,
+      "4.8": 17
+    }
+  },
+  {
+    "text": "!x7:/\u0001<Yܒิ'́b1B8्͏́🏳्1byüB!😃'9\u0001\u0000\u0001'z6>Xß\n\"ęx\t文Xc",
+    "counts": {
+      "3.0": 59,
+      "4.7": 64,
+      "4.8": 59
+    }
+  },
+  {
+    "text": "ä'ęςı文 yąñิ4<Aİü4ąͣ<Ğİü1B﷕्﷐ّcy!äłę/1Ğ\tąy",
+    "counts": {
+      "3.0": 65,
+      "4.7": 70,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "͏5́Ğ7ͣB́️7>्B️öİͣ️5éΕΣ>﷕x\"C>bZXܰı!ßü\n﷐'🏳Σ文\"🏳\u00014X/ü6́!86İΣ",
+    "counts": {
+      "3.0": 88,
+      "4.7": 92,
+      "4.8": 86
+    }
+  },
+  {
+    "text": "ܰ͏ü'🏳8åxς️ßB🏳͏å/6>\nYxı95\u0001b:ͣ ł\"",
+    "counts": {
+      "3.0": 51,
+      "4.7": 55,
+      "4.8": 50
+    }
+  },
+  {
+    "text": "ıXّא‍İéä\n<\n13ß文Σ1\u0001‍åł /<ß﷕21ͣßąc!Xöł﷕>אöĞͣc",
+    "counts": {
+      "3.0": 62,
+      "4.7": 66,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "\tΣ文z\u0000ّ łͣ\ny",
+    "counts": {
+      "3.0": 23,
+      "4.7": 27,
+      "4.8": 21
+    }
+  },
+  {
+    "text": "\u0001͏zΣY﷐ąิ/﷐1文️å58ö\n:ܒ\"İ́\"ß:Añc<﷕️öęͣİ5a4﷐ąaüΣאé﷕/Σ中\nİ<ąܰ",
+    "counts": {
+      "3.0": 91,
+      "4.7": 95,
+      "4.8": 89
+    }
+  },
+  {
+    "text": "﷐'5äͣ‍ܒ्文b‍\t>>0ͣB/XñBิß:ّ:9Σz42zİ2中ü'ü",
+    "counts": {
+      "3.0": 61,
+      "4.7": 66,
+      "4.8": 60
+    }
+  },
+  {
+    "text": "3Ğ'Cä!6文2İ'6 ܰ>﷐",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "\nñ 6aą1ΣΣ́5ΣΕzิ8्中Zß﷕å‍!ę1ęͣ0😃éc!7/́אı:5öY﷐\"ñZyä😃",
+    "counts": {
+      "3.0": 80,
+      "4.7": 84,
+      "4.8": 78
+    }
+  },
+  {
+    "text": "łö9\"åö͏Zx9﷕Ğé>\u00016é:͏͏\tå<8\u0001中CB",
+    "counts": {
+      "3.0": 40,
+      "4.7": 45,
+      "4.8": 40
+    }
+  },
+  {
+    "text": "ς>åzิc中͏80‍>ä﷕ܒy﷕ܒ文xΣb0ęΣ‍13ßåͣ\"łܒ:übıC\t\"\u0001ͣłöé🏳ęAz9ñ‍ΕΣ‍B",
+    "counts": {
+      "3.0": 96,
+      "4.7": 100,
+      "4.8": 95
+    }
+  },
+  {
+    "text": "ς\u00016\tB:6﷐y️Ε\u0001b8B️53😃﷐ςcß中ܒ中İิy!ܒ5ą͏﷕️ͣäّ/्ͣ9Bąܰ́8ąYå्2B\u0001",
+    "counts": {
+      "3.0": 86,
+      "4.7": 90,
+      "4.8": 85
+    }
+  },
+  {
+    "text": "6b\u0001Zz8ñ3é‍0͏\nZß6å32:",
+    "counts": {
+      "3.0": 31,
+      "4.7": 35,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "文 8́אYY79Cy्8yܒ1ͣ͏",
+    "counts": {
+      "3.0": 31,
+      "4.7": 36,
+      "4.8": 30
+    }
+  },
+  {
+    "text": "ܰı́\u0001\u0000b\t\"7\"文Yęİö\t\n<üıąิcZĞ️27",
+    "counts": {
+      "3.0": 38,
+      "4.7": 42,
+      "4.8": 37
+    }
+  },
+  {
+    "text": "4ñς😃ܒ:ą\u0000﷕ä͏﷐2́å‍ę1ΣßXͣ",
+    "counts": {
+      "3.0": 48,
+      "4.7": 52,
+      "4.8": 46
+    }
+  },
+  {
+    "text": "'4A5‍95́͏😃zñّ́😃中﷐ิA\u0001ß﷐ę4éé﷐z5ñ3́Ğิcܰßͣ😃文Z🏳\n\n6️ęęę",
+    "counts": {
+      "3.0": 77,
+      "4.7": 82,
+      "4.8": 77
+    }
+  },
+  {
+    "text": "ς8\u0000ςCaıą",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "ł5ñܰ́ąXB88Εöą8ü्å﷐ß\nY5Yzิ<Xą️",
+    "counts": {
+      "3.0": 48,
+      "4.7": 53,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "3",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 7
+    }
+  },
+  {
+    "text": "åZ!A﷐ܰ/CิbBßéX7bę!中\ń!7Aܒ20Σ//Ğ<中/2é2< ﷕Z5Ε9्\nא🏳\"1\u0001﷕ü",
+    "counts": {
+      "3.0": 79,
+      "4.7": 85,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "3文yé:ܒ",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 15
+    }
+  },
+  {
+    "text": "1Zܰ‍Aå9BّąͣA﷕'ّyñc\u0000אAä\n͏åz\u0001﷐ّ25 ąΕΕcé🏳\t️\u0001 ́éC😃97😃",
+    "counts": {
+      "3.0": 74,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "ßİäß\"ّ<20ّ<ñå2ͣ😃z:ܒX🏳\t\u0001﷐﷐\t😃59c‍!x5Y5'3İ2ę",
+    "counts": {
+      "3.0": 67,
+      "4.7": 72,
+      "4.8": 67
+    }
+  },
+  {
+    "text": "5😃äX0😃yXİ1\"xc͏ßܒאęZ74ܒ\nิCאña\u0001<!7ü<ñz😃60!",
+    "counts": {
+      "3.0": 56,
+      "4.7": 62,
+      "4.8": 56
+    }
+  },
+  {
+    "text": ":2ąิ:'אYü1ิĞå>ä😃İx b́א",
+    "counts": {
+      "3.0": 33,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "\tı文🏳ä\u0001‍!6ñı\u0000ız",
+    "counts": {
+      "3.0": 26,
+      "4.7": 30,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "🏳ę\u0000ñz\u0001͏y🏳7ّ\nö\ń äΣ️/YΣ",
+    "counts": {
+      "3.0": 42,
+      "4.7": 46,
+      "4.8": 40
+    }
+  },
+  {
+    "text": "å中yYął2Bิą7yb中ññ5ßא🏳ñA😃yyñ🏳BBıYc9ąA\n\u0001🏳ęłñäΣ55Ε\t9Xy中<Zܒ4c",
+    "counts": {
+      "3.0": 80,
+      "4.7": 86,
+      "4.8": 81
+    }
+  },
+  {
+    "text": "<ü\tąC:b😃abåü\n<BX!zåñå':ĞCöܒ:אı",
+    "counts": {
+      "3.0": 42,
+      "4.7": 46,
+      "4.8": 41
+    }
+  },
+  {
+    "text": "5﷕文zX9C\"\t:ęyّ2﷐ิ0y\"8<xY7!c\u0001ñ!<aXą:/😃",
+    "counts": {
+      "3.0": 52,
+      "4.7": 57,
+      "4.8": 51
+    }
+  },
+  {
+    "text": "中6bByå🏳Σ!ßς:C76B́\u00003ܒb6ñäąZx﷐åͣİ\u00014Ğא>\u0001İ''्<ıA्\ty🏳﷕््87ͣb8",
+    "counts": {
+      "3.0": 80,
+      "4.7": 84,
+      "4.8": 78
+    }
+  },
+  {
+    "text": "4łñ中ّñBאaܰ😃ّͣ:x\"<Bςz:/ςå🏳ܰܒ🏳ññ<͏!åĞa\nb39Xy<öññéCĞς‍3﷐\"z中7",
+    "counts": {
+      "3.0": 87,
+      "4.7": 93,
+      "4.8": 87
+    }
+  },
+  {
+    "text": "\u0000ę1ิXX́é7ܰ\"͏8ü18\u0000‍Ğ Σ\u0001🏳X\"ąałC中्6﷕zc्ͣ2文😃﷐",
+    "counts": {
+      "3.0": 69,
+      "4.7": 73,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "\u0000😃א9ıĞ😃ิ50️\u0001ñͣĞY\nı6a️ܰA‍्/\u0001Zaא2️️ ्ܰ7͏'20ę",
+    "counts": {
+      "3.0": 65,
+      "4.7": 70,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "ß\tı2ą0y4文/ął‍8/1‍ّ",
+    "counts": {
+      "3.0": 32,
+      "4.7": 36,
+      "4.8": 31
+    }
+  },
+  {
+    "text": "c7ĞΕ<ąܒΣ5>️\u0001xı4﷐͏:93️ّı͏5Εa中 ͏\tzّͣ!BĞBאöิ5ö͏0 ",
+    "counts": {
+      "3.0": 73,
+      "4.7": 77,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "‍éB\u0001‍8文A🏳91Ğß́🏳/:cñc4ͣŹΣcΕ﷐\u00003: ",
+    "counts": {
+      "3.0": 53,
+      "4.7": 58,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "5YYząäY文80﷕ñöܰZ\tิ्ͣͣ😃3ܰ1:İzY\u0000Bą3्",
+    "counts": {
+      "3.0": 53,
+      "4.7": 58,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "İ\"﷕🏳äZ文ܰñİü0Złͣ58ä/",
+    "counts": {
+      "3.0": 35,
+      "4.7": 40,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "bıςłß!ąّęĞ48Ε﷕ͣİ7‍0<é️ąAΕ3a/\u0000ü﷕łä🏳'文\u0001!y29CςΕ<ıüA'6 26中b",
+    "counts": {
+      "3.0": 79,
+      "4.7": 84,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "öä\nͣ>ı\"İñBb😃x!öΣ\t\nö﷕7åß",
+    "counts": {
+      "3.0": 40,
+      "4.7": 44,
+      "4.8": 39
+    }
+  },
+  {
+    "text": "ö\u0001﷐5͏äB'\ny 1ę文",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "8中﷐CّΕąܒ5B9!1!cęłאYc8öX文文́﷕\"्'0ς6ę\u0001😃0Ğü\u0001x9文\u0000\nüą",
+    "counts": {
+      "3.0": 65,
+      "4.7": 69,
+      "4.8": 63
+    }
+  },
+  {
+    "text": "ςü2:0ąö9Y0>ıܰ͏ñאß>a\tB0\u0000́0YąüéΣX5A\tzYöBb\"ü﷕İcxł",
+    "counts": {
+      "3.0": 65,
+      "4.7": 70,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "ąC🏳yͣęิĞ4!﷐文ıö\u0001\"ęßy75İΕB\n\"́!\u0000b:4﷐7ı\u00011/ 'ü/ܒaܰ😃ł7\"﷕ܰyä",
+    "counts": {
+      "3.0": 81,
+      "4.7": 86,
+      "4.8": 81
+    }
+  },
+  {
+    "text": "Σé\tał\"ΣΕc🏳ñ9ü﷕ö5ą‍<",
+    "counts": {
+      "3.0": 40,
+      "4.7": 44,
+      "4.8": 39
+    }
+  },
+  {
+    "text": ":ł3文1😃ä",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "99\t1😃! ß\":5ü58ͣ中9:Ε1ͣΣΣC2İ :‍ñ́cܒy2ܒ3️8ę",
+    "counts": {
+      "3.0": 64,
+      "4.7": 68,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "x:BązΣyå9:öิ2ͣZİςZå:6🏳ł:Σ!ςą﷐Z</\tYñ7😃Z\u0001ܒcc8ñzü5Xّ",
+    "counts": {
+      "3.0": 72,
+      "4.7": 78,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "İñĞxä‍🏳1אäΣ文BY‍😃öęิ9",
+    "counts": {
+      "3.0": 35,
+      "4.7": 40,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "‍‍0Xİ<9ΣςXY\n🏳cĞĞΕzİ5אܰł9A",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "9!0ّ>ܰü﷐ܰa文Y1中cܒͣ6/ͣ",
+    "counts": {
+      "3.0": 42,
+      "4.7": 47,
+      "4.8": 41
+    }
+  },
+  {
+    "text": "😃:6ß‍\u0000﷐y9्\u0001ę\t65Xł9ñ \u0000 /5््\u0001́﷐yłZא84ıZ7ّ!ĞX7'Z",
+    "counts": {
+      "3.0": 63,
+      "4.7": 69,
+      "4.8": 63
+    }
+  },
+  {
+    "text": "्:\"͏1'y\n﷕Y/ّYΣAZĞ中",
+    "counts": {
+      "3.0": 32,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "文 \n52😃Ε:!ęb﷐1łü1﷕XܰCł́ł/łc्ิä️y‍XüאCิ͏xc\u0001/cĞCxC",
+    "counts": {
+      "3.0": 68,
+      "4.7": 72,
+      "4.8": 66
+    }
+  },
+  {
+    "text": "\u0000å\"zı́\u0001İّ5﷐\"İ'\"/\n文́中्ܰß͏ZAς\tz3ü1ิ\u00008ܒ5äý59łCąı️͏",
+    "counts": {
+      "3.0": 65,
+      "4.7": 71,
+      "4.8": 66
+    }
+  },
+  {
+    "text": "﷐z͏Ğ\nłXΕłéิ文ς>Ğّ8אxYñ !:‍",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "ΕZิåañ\u0001B‍0bä\tc<<😃﷐中ͣ",
+    "counts": {
+      "3.0": 33,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "ܒBı1x文Yͣ'﷐\"5ܰΕx8",
+    "counts": {
+      "3.0": 33,
+      "4.7": 37,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "́c7a0️️",
+    "counts": {
+      "3.0": 15,
+      "4.7": 19,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "\na<8ęܒİّäł️<2İ‍́😃ZYé6́éñאC﷐😃ząς﷕Ğİ ﷕️błͣ 😃6्中:>",
+    "counts": {
+      "3.0": 72,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "ܰ\"Z9ܒ",
+    "counts": {
+      "3.0": 18,
+      "4.7": 23,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "͏86A0łßA9\tb3ą\u0001y\u0001å\u0000BęYB3\n'﷐52<bYܒΕñّ\u0000<中3ĞΕłY\u0000Xł5İñ6xǻöّ30ّĞ",
+    "counts": {
+      "3.0": 75,
+      "4.7": 79,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "ܒΣåc:\t0ิ''ิ🏳́BäAx͏‍1中ܰ\"1",
+    "counts": {
+      "3.0": 44,
+      "4.7": 48,
+      "4.8": 43
+    }
+  },
+  {
+    "text": "ęͣö Aa5XิZ5ܰ中א﷐文ę😃3‍53ły2🏳Σ‍1",
+    "counts": {
+      "3.0": 49,
+      "4.7": 55,
+      "4.8": 50
+    }
+  },
+  {
+    "text": "x68İ6ą3ByZّZX6å5>ّّ7ö\u0000ܰ<中\tς",
+    "counts": {
+      "3.0": 41,
+      "4.7": 45,
+      "4.8": 40
+    }
+  },
+  {
+    "text": " Ğł9ñ9文\tĆ0́͏'️ęß!łı ö\n\n8ςłyAé9ı84्ͣܰ40ö中Aé8﷐",
+    "counts": {
+      "3.0": 65,
+      "4.7": 69,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "中ς́0ิİCّ:ͣåł‍ñéöZ﷕ّ‍AYc😃﷐a中﷐6",
+    "counts": {
+      "3.0": 54,
+      "4.7": 59,
+      "4.8": 53
+    }
+  },
+  {
+    "text": "34İy️͏Ε﷕8ßxאıB्ิ‍8b😃文Ğć8﷕﷕\nyB\u0001中bx͏é'ı\u0001️😃\u0001Baͣ ﷕6﷕9X3İ!ß",
+    "counts": {
+      "3.0": 85,
+      "4.7": 89,
+      "4.8": 83
+    }
+  },
+  {
+    "text": "Bñ7️9ܒX0Zς﷕😃1öΕ'\t́>ł\u0001🏳ܰ\n\u0001c'92͏ü",
+    "counts": {
+      "3.0": 53,
+      "4.7": 57,
+      "4.8": 52
+    }
+  },
+  {
+    "text": ">😃文ΣYüิy>Z文7Ğ4ęิAä\txCYΣyZ﷕ܰZ\u00000>z中",
+    "counts": {
+      "3.0": 52,
+      "4.7": 59,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "3ı6Yą͏yZΣ文3YĞaא:c4ęı\nB",
+    "counts": {
+      "3.0": 37,
+      "4.7": 41,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "🏳x\n\u0001😃:中yBĞ‍bܒx🏳",
+    "counts": {
+      "3.0": 31,
+      "4.7": 35,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "\"X<﷐͏ö5ܒcéñł4C3‍Ğ\"5:X",
+    "counts": {
+      "3.0": 38,
+      "4.7": 42,
+      "4.8": 37
+    }
+  },
+  {
+    "text": "ܰܰ Ε️Ğ!️‍ͣ7BBܒ﷕z8yZ",
+    "counts": {
+      "3.0": 41,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "ıB\n🏳́Ğ \tęّ ",
+    "counts": {
+      "3.0": 26,
+      "4.7": 30,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "'BC 2Y9中aęY:😃́åéّͣܰéΣ͏'X‍ّ9\u0001ı\tY्ّYü😃b/öß5ä!<﷕A\"Zc",
+    "counts": {
+      "3.0": 71,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "5A32﷐<5文️️‍äא6﷐文́åębAé8Y\nüą﷕\t0<!א cY<aΕ͏ı85文31<4ّ 1\n7",
+    "counts": {
+      "3.0": 68,
+      "4.7": 74,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "éä्Zy文ǘz ZıAA6﷐3ę>a\"Ε'!्ܒ中͏्YZ😃8\n",
+    "counts": {
+      "3.0": 51,
+      "4.7": 57,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "文<>ąc:\u0000́́7文á8﷕4Ğ",
+    "counts": {
+      "3.0": 30,
+      "4.7": 34,
+      "4.8": 28
+    }
+  },
+  {
+    "text": "\tå8äB>ܰ\n:X10‍ܰCςęאͣę‍3ä्ّXΈ🏳 ิ﷕y4<><6aͣ中文Z4äñA",
+    "counts": {
+      "3.0": 72,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "\nςé\u0001åİ\u0001ba53\nc",
+    "counts": {
+      "3.0": 18,
+      "4.7": 22,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "6åß\u0000yü8ͣ",
+    "counts": {
+      "3.0": 18,
+      "4.7": 22,
+      "4.8": 16
+    }
+  },
+  {
+    "text": ":́9äאłz‍",
+    "counts": {
+      "3.0": 16,
+      "4.7": 20,
+      "4.8": 15
+    }
+  },
+  {
+    "text": "<ܰé 08ąĞ<5‍ł",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "å🏳文ͣA9ิñaς:8éññ‍cı2äܒ\u0001\u0000\"文͏ิZĞİ8文:͏Zّłςö",
+    "counts": {
+      "3.0": 58,
+      "4.7": 62,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "/אΕ्ąå7Ğ\t中\"xX\"cİ\u0001🏳ß🏳złbñć中",
+    "counts": {
+      "3.0": 43,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "6́ς́ ܰܒ﷕ß 7ܒ5!中",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "ü9yßx\nąąa‍>!\nåͣx🏳्b6﷕्3b",
+    "counts": {
+      "3.0": 39,
+      "4.7": 43,
+      "4.8": 38
+    }
+  },
+  {
+    "text": "ܰ!B1ܒłA1ą91łzّ😃",
+    "counts": {
+      "3.0": 29,
+      "4.7": 33,
+      "4.8": 28
+    }
+  },
+  {
+    "text": "्\"ςΕ6>åAcąς्':b5ąęłéA\"  ܒAı>İä\n\näİ\u0001﷐üåΕł6Y‍:ü͏yı中🏳﷕\"",
+    "counts": {
+      "3.0": 73,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "zy\u0001\"ö\t",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "\t‍ ́9中️ςß z:😃Y﷐å9AäBİcّ4üิB9Y्0\nıñ﷐7ܒ﷐:中््caCzّęä4",
+    "counts": {
+      "3.0": 71,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "́8<Σ文😃्üͣ2Yb\"ö:a\u0001:\u00010ͣςéא4ö<Cıąß́9\"א😃3a2å﷐üa",
+    "counts": {
+      "3.0": 63,
+      "4.7": 67,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "2\"'a6🏳אאb1äZ6Z0!️ę्ิّzß3aิX9😃b﷕中ܒy<\tͣ\t å<\u0001ö!X",
+    "counts": {
+      "3.0": 65,
+      "4.7": 71,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "/ü/!אܒ3中‍ͣa😃ęΕ͏ܰ\u0001y🏳文Ğ\"文️😃ęא1bCb",
+    "counts": {
+      "3.0": 57,
+      "4.7": 61,
+      "4.8": 56
+    }
+  },
+  {
+    "text": "्Σ9łA8AAZܰܰą",
+    "counts": {
+      "3.0": 23,
+      "4.7": 28,
+      "4.8": 22
+    }
+  },
+  {
+    "text": "z8 38🏳B͏ñY😃>!🏳äö्ñz\tü͏1 ्!ıĞß łY3ͣ>ّ\tA4A‍中ą文\u000096äa",
+    "counts": {
+      "3.0": 73,
+      "4.7": 77,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "Y5<49!>️7üz中ü\"ą>中İ<x7b͏́🏳<ܒĞΕZ文﷕﷕﷕\u0000öz7x8<ßaܰ383",
+    "counts": {
+      "3.0": 70,
+      "4.7": 76,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "Bé\u0001B्AäͣĞ3Εé6İ️'ܰę\u0000ΣBéC3C2<ä͏️Ε\u0000﷐ö️6ZC \u0001\n/\u0000b﷐Xå/ıิ️A>Σ🏳1/éę",
+    "counts": {
+      "3.0": 87,
+      "4.7": 93,
+      "4.8": 88
+    }
+  },
+  {
+    "text": "'אbx\"﷕中א6ّ͏﷕!中Yc‍͏AñZ >\"Ğ!>﷕18äAZ‍z͏ę4Xñ>ąö533",
+    "counts": {
+      "3.0": 71,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": ">ß<﷕﷐🏳",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "42्ͣ﷐/å\"‍्/Xͣäّbäא0ّ<\t\"",
+    "counts": {
+      "3.0": 40,
+      "4.7": 44,
+      "4.8": 38
+    }
+  },
+  {
+    "text": "'‍ܰıął:4🏳x",
+    "counts": {
+      "3.0": 21,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "͏́中ñęßzͣ3>é͏中é‍1ıcZ文文éܒ😃ิİ\u0000Y22Σ\nςęä0",
+    "counts": {
+      "3.0": 57,
+      "4.7": 63,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "͏\ń13א️﷐ę0ܒ\"́:﷕zé️B文B्ę0'9文ıิXאyCYC🏳'ö5YิY0ǘ'1X89>b4ę",
+    "counts": {
+      "3.0": 76,
+      "4.7": 81,
+      "4.8": 75
+    }
+  },
+  {
+    "text": "łZB!\t:>Y5a7ิ6्中öΣ>﷐2﷐אbZ5\u0001łb'Σ͏️Ğñ0ßęéB\nΕ",
+    "counts": {
+      "3.0": 64,
+      "4.7": 70,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "ñ3\u00011X🏳 93中﷕!ZّܒZ9\tZä\"'ä7<͏ı́2ä<6b5öc4'्ł\"AC<zcܒ्YΕ﷕9",
+    "counts": {
+      "3.0": 74,
+      "4.7": 81,
+      "4.8": 76
+    }
+  },
+  {
+    "text": "Aé6:ΣöA",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "2łΣ9łY文Bą67Y5्35Bّ30\"'﷕́ ️🏳Σß8ĞB:😃Z",
+    "counts": {
+      "3.0": 54,
+      "4.7": 60,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "Σิิy‍yå8ł中א:ZܒYYͣ﷕åä﷐",
+    "counts": {
+      "3.0": 38,
+      "4.7": 43,
+      "4.8": 38
+    }
+  },
+  {
+    "text": "्ςbö6>\u0000ς🏳ä3ิx😃å\tX\nA9͏bęñ ς:\"a文\"́ςͣä0ĞaĞ्8ς",
+    "counts": {
+      "3.0": 64,
+      "4.7": 69,
+      "4.8": 63
+    }
+  },
+  {
+    "text": "écıęäZ8Εß́🏳X2<54A18",
+    "counts": {
+      "3.0": 26,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": "Ε6å️\"bCäł56ͣ\u00001x️Σ3﷕ς ิ>6\tęّ",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 45
+    }
+  },
+  {
+    "text": "ß1\t\tא️‍\u0000\u0001åbüł4́文ßิö5ܰ",
+    "counts": {
+      "3.0": 32,
+      "4.7": 36,
+      "4.8": 31
+    }
+  },
+  {
+    "text": "्!ęܒłCς'21Y‍:ę‍öé/Ğͣ'Cıّy\n文/Ğ2ę्AüΣęüßzX﷐😃Σ:!﷐אüå3İ中x中‍",
+    "counts": {
+      "3.0": 86,
+      "4.7": 91,
+      "4.8": 85
+    }
+  },
+  {
+    "text": "6> ñ49añ'ß60aZܰéz4ßß😃\u0000ę9्ą文🏳\tc/\u0000łxאę04﷕å!İąĞ9Yą中90ı",
+    "counts": {
+      "3.0": 69,
+      "4.7": 74,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "öaBł\nİ्\u0000üĞ﷕İüc0y﷕ ﷕5xZ\u0001üxyı3 İ́yBb́🏳bΣ\u0001İbC中/<3\u00003",
+    "counts": {
+      "3.0": 63,
+      "4.7": 70,
+      "4.8": 65
+    }
+  },
+  {
+    "text": "B文﷐🏳🏳😃ّñςͣܰิΣz\u0000‍bé\u0000ĞΕYü<ñC\"ܰ\u0000å5😃>x!İ!\n>\nYcXZ्0ä6y",
+    "counts": {
+      "3.0": 76,
+      "4.7": 81,
+      "4.8": 76
+    }
+  },
+  {
+    "text": "acå9:ıͣX ",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "Ε0Cü͏'\t中́\u0000/y6😃8",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": "﷕2é Yę﷐3//2B0Y\t͏ܒ️́å8ACü️\"\"́ą﷕Ğ\tä中><zY/X6c0ü!y<å>्\u0001\u0001y",
+    "counts": {
+      "3.0": 71,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "͏z\u0000ͣ文6\t中6्BİZ️y!\n‍Ğİåı\nBܰy͏😃!aYü🏳5ßܰbC'😃!ิ5אé\u00004ö",
+    "counts": {
+      "3.0": 74,
+      "4.7": 79,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "ิa34/文‍771😃ܒΕę",
+    "counts": {
+      "3.0": 24,
+      "4.7": 28,
+      "4.8": 23
+    }
+  },
+  {
+    "text": "b!‍ܰ'\u0001 ęb8öΣb!Εّ",
+    "counts": {
+      "3.0": 29,
+      "4.7": 33,
+      "4.8": 28
+    }
+  },
+  {
+    "text": "́\u0000️ä9文c!<\t",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "\"ı्\"ą!2!<cͣıł \"ิ5\u0000a文‍ęéå﷐ิ03️zY99yaY6א'öą7éİéܒ0éyXz‍A",
+    "counts": {
+      "3.0": 70,
+      "4.7": 75,
+      "4.8": 70
+    }
+  },
+  {
+    "text": "ّΕęöΕ9!ͣ中å﷕z62",
+    "counts": {
+      "3.0": 29,
+      "4.7": 33,
+      "4.8": 28
+    }
+  },
+  {
+    "text": "\"文ิאAı<ΕAͣzςZ15y्️\u0001B7אB/\tB<ิ9Ğ﷕éÁİ\u0000ß:5ܒåΕ",
+    "counts": {
+      "3.0": 63,
+      "4.7": 68,
+      "4.8": 63
+    }
+  },
+  {
+    "text": ":63!\"z<\nA‍1﷕å中ܒęaą3ิ3Cıł6ܰb2'İΣ\n\n90ܰıΣıΣ",
+    "counts": {
+      "3.0": 60,
+      "4.7": 65,
+      "4.8": 60
+    }
+  },
+  {
+    "text": "‍🏳8ß\"üA\"5ö͏﷕😃:a\"ä\"łß‍ͣܰ文éΣ<中8\nĞyͣą्ͣ8\u00011Ğ\"łİ﷕😃\"्4ّܒ3Á",
+    "counts": {
+      "3.0": 92,
+      "4.7": 96,
+      "4.8": 90
+    }
+  },
+  {
+    "text": "्\u0000/aXB\n!😃ßäς5ΣX>\nı\"\té्Aͣς ab️्\t3>X39ñ\u00008ąb bęΕ:7C",
+    "counts": {
+      "3.0": 63,
+      "4.7": 68,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "‍å8AΕ'‍yc\u0001'y",
+    "counts": {
+      "3.0": 23,
+      "4.7": 27,
+      "4.8": 21
+    }
+  },
+  {
+    "text": "ĞęZ4\u0000ّZ\u0000>éZ️ͣς15﷐\t<cłaΕ🏳y12ّ/ͣ2aß\u0000ıY﷐",
+    "counts": {
+      "3.0": 59,
+      "4.7": 66,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "\u00004中İ\u0000Cx:\u0001﷐4ّ‍A‍łّC'्Bb'文ς\t्9>6å्20a3éC🏳'🏳bX\u00004ü8\"﷐:ıł6",
+    "counts": {
+      "3.0": 73,
+      "4.7": 79,
+      "4.8": 74
+    }
+  },
+  {
+    "text": "️<éאęςİ6\u0000\u0000<﷐́2ę\t8͏<Ε",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "‍yܒ͏yZΕ0é͏\u0001ς ͏x",
+    "counts": {
+      "3.0": 31,
+      "4.7": 35,
+      "4.8": 29
+    }
+  },
+  {
+    "text": ":X/z\nął\t😃ς461x0<ą\u00012Ğς",
+    "counts": {
+      "3.0": 30,
+      "4.7": 34,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "zאy﷐łĆy‍z‍\t﷕å﷕8﷕1łّ>0﷕bıßł\u0000ܰxę5﷐2ّܰ2xX्ͣ﷐️'Y्\u0001中文a‍'ę‍9zא ",
+    "counts": {
+      "3.0": 91,
+      "4.7": 96,
+      "4.8": 91
+    }
+  },
+  {
+    "text": "ąz\tXิא6é 27\u0000\u0000͏ąı8",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": ":6ܰς7/ςą:ิΣ0ß1文>͏ñ2A‍ّ文BĞ\"Ε8ͣąΣö6️文4﷕4éאΣͣß͏́ąc'אא7\u0001﷕ّ<ิิ",
+    "counts": {
+      "3.0": 95,
+      "4.7": 99,
+      "4.8": 94
+    }
+  },
+  {
+    "text": "xąΕ﷕אܰ3c<b ä‍",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": "äBı\t02्‍ę‍łّX9 3\nܒ🏳éא6İå8b5😃ς6͏b8Z7\t4ıxüa'﷕א",
+    "counts": {
+      "3.0": 64,
+      "4.7": 69,
+      "4.8": 64
+    }
+  },
+  {
+    "text": "1\"łéͣ>ą9B文文ęaZę\"b'ิ\tåّ8<öิ\nİßı7BAñY",
+    "counts": {
+      "3.0": 50,
+      "4.7": 55,
+      "4.8": 49
+    }
+  },
+  {
+    "text": ":Xc😃İö͏!21Cͣö͏͏Zy\u0001<中Yّä\nܒ́ς͏\n﷕:中ñå6AΣ6\u0001/Zaܰ😃ü6é'́<łßABüz",
+    "counts": {
+      "3.0": 83,
+      "4.7": 87,
+      "4.8": 82
+    }
+  },
+  {
+    "text": "Aİ́ς3Y9ิςyّ\nxc中ęİ5ิ 0y\tิ\tܰz\u0001中Ğ6y\n27/X8ı‍>🏳<",
+    "counts": {
+      "3.0": 68,
+      "4.7": 73,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "7b8äbΕ'xłİ中äΣ>åxł\u0001c9\u0000中bΣYåิ'﷕C4Y",
+    "counts": {
+      "3.0": 48,
+      "4.7": 53,
+      "4.8": 47
+    }
+  },
+  {
+    "text": "ͣ3B﷕'8byü\u0000ZA्å",
+    "counts": {
+      "3.0": 24,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "ĞC😃2͏😃्A🏳\u0000Bx️äąİİ\u0001Σß",
+    "counts": {
+      "3.0": 35,
+      "4.7": 39,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "ı͏﷕üéyåñYܰ\u0000\u0001🏳5A中ܒ😃",
+    "counts": {
+      "3.0": 36,
+      "4.7": 40,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "͏AüYxéͣ中B﷕ςå5ّbıb7éܒZb1🏳﷕Έ\u0000\"Cّܒı‍1﷕87ñüzิ️\n'﷕2ͣİé4",
+    "counts": {
+      "3.0": 81,
+      "4.7": 85,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "äّ́a😃!́c\u00015ęx0Σ<﷐5文B/͏åC️́ęΣñyİ7͏ͣA8ܰ文文ّc",
+    "counts": {
+      "3.0": 64,
+      "4.7": 68,
+      "4.8": 63
+    }
+  },
+  {
+    "text": "\u0000byXA文B😃ิܰ:文!ّאö7\u0000z6ö<5Xאc1 öą8zéİö8B́åñ😃͏ ‍0͏ܒ<Bͣ8\né",
+    "counts": {
+      "3.0": 78,
+      "4.7": 82,
+      "4.8": 77
+    }
+  },
+  {
+    "text": "Ε3 ️bAą",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "BZ2中͏åı2>5中A🏳75xΣB\n9üäZ5üิüł्ǻ9zّñüYł्͏CิñY\"x️\nå",
+    "counts": {
+      "3.0": 62,
+      "4.7": 68,
+      "4.8": 63
+    }
+  },
+  {
+    "text": "Ğßİ3łñc﷕ę\nิ4ö9\nA‍/yñ3ܰ️8\u0000ñ5İx्ܰς6\u0000",
+    "counts": {
+      "3.0": 59,
+      "4.7": 63,
+      "4.8": 58
+    }
+  },
+  {
+    "text": "Εͣö文9א中4 \"öͣ!﷕7ü文ö63Ğ\nąęİ😃é8ͣ9é5ß!5x1ñ😃A620ͣ‍Ğ中ܒ",
+    "counts": {
+      "3.0": 83,
+      "4.7": 87,
+      "4.8": 82
+    }
+  },
+  {
+    "text": "7\u0000'5́21\"9ü\u0000ܰ😃\nܰ7Ğc6İ\u0001\u0000CåzΕ'/ąİä\tł<äZ﷕6xBy22B1中ิé",
+    "counts": {
+      "3.0": 67,
+      "4.7": 74,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "Y‍18'06Aς🏳ّא:\"ّΣĞ\nC'﷐łåΣิ中ä<\u0000Εü😃͏‍!\"ّ",
+    "counts": {
+      "3.0": 59,
+      "4.7": 66,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "﷕\n4ñİ5﷐͏Cñ中c﷐2885\"\"Yّ1ę18Ε",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "Ε9A8אิ﷕\"'2é896é 5א️6zı Σz﷕ł",
+    "counts": {
+      "3.0": 40,
+      "4.7": 44,
+      "4.8": 39
+    }
+  },
+  {
+    "text": "C6ı文्öę0\u0000",
+    "counts": {
+      "3.0": 17,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "BZ:﷐文:y͏'å'Y'ąc26ñ04z ßΣ͏﷐﷕ıّ́8ä5",
+    "counts": {
+      "3.0": 54,
+      "4.7": 60,
+      "4.8": 55
+    }
+  },
+  {
+    "text": "ܰĞcęą﷐\u0000x",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "<8å'\u0001ิézö85ͣ7中2Z",
+    "counts": {
+      "3.0": 24,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": " \n2中zö0:y中bßößΕC🏳ܰ/🏳 \u0000\nbͣB‍62/İå中<ıXz﷕öX",
+    "counts": {
+      "3.0": 57,
+      "4.7": 61,
+      "4.8": 56
+    }
+  },
+  {
+    "text": "中ñAåิC️ܰͣ文ą' İ/ßİͣñّ﷐Z文!51ß0文ßςę5",
+    "counts": {
+      "3.0": 53,
+      "4.7": 58,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "Xñิz\t5ΣX͏Yą‍ّı5z\u0000Ε!4️łิZ\tcͣY7ñΕ012cx",
+    "counts": {
+      "3.0": 52,
+      "4.7": 58,
+      "4.8": 53
+    }
+  },
+  {
+    "text": "/<!1Ğ 0🏳>åא6﷕9",
+    "counts": {
+      "3.0": 27,
+      "4.7": 32,
+      "4.8": 27
+    }
+  },
+  {
+    "text": "\u0000ü71ܒéςܒęł1Béx文2Σ04ĞęCΣbü /ܒz ς\u0000\u0000",
+    "counts": {
+      "3.0": 47,
+      "4.7": 51,
+      "4.8": 46
+    }
+  },
+  {
+    "text": "B>é\"\nßCאx्Z‍C️🏳\n5<üAy😃́Σ文XB\u00010YYüzx/üิıİ🏳🏳Aא\u0000C1\u0001\n﷕",
+    "counts": {
+      "3.0": 68,
+      "4.7": 73,
+      "4.8": 68
+    }
+  },
+  {
+    "text": "́‍ñzü\u000054'ّςς0C9\u0000ĞͣิZ7﷕5>å\u0000X 0ı39ı2﷕8:6ö5्xİy﷐X5>'ę文Εö﷕3YZ\"8",
+    "counts": {
+      "3.0": 82,
+      "4.7": 89,
+      "4.8": 83
+    }
+  },
+  {
+    "text": "2文å\"́",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 11
+    }
+  },
+  {
+    "text": "795\n'ς\u0001Aß\u0000ิa'ü﷕0yb1͏ܰ\"‍ß️‍\u0001ّ ّͣאéß",
+    "counts": {
+      "3.0": 52,
+      "4.7": 56,
+      "4.8": 50
+    }
+  },
+  {
+    "text": "ı͏C!ĞBܒ91Ğ97\u00003ñ्3Z\u00001<\t2>ł2ͣZ",
+    "counts": {
+      "3.0": 47,
+      "4.7": 53,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "17Ğ😃文2łć‍Εö﷐́c\u0001ܒé>Ε6ܒ﷕ö5!Ğ6ّcXcYz0्:ıa:İ\t्Ε6>aĞ🏳ZBΕ",
+    "counts": {
+      "3.0": 88,
+      "4.7": 93,
+      "4.8": 87
+    }
+  },
+  {
+    "text": "2ΕĞ>7x﷐Y1X7:b/9ąı9\t3‍B'ąı﷕X<:😃्2/中8üa/\u00005Ğ文7्́'B‍",
+    "counts": {
+      "3.0": 72,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "öa6️\u00007xñxö1‍:cςXĞA‍:<ä<ّéé!﷐'Ğäͣą34‍ ิ͏ü्9中7!<cłאc्B",
+    "counts": {
+      "3.0": 73,
+      "4.7": 78,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "\u00014/AßZ5ß97Σ͏ܒ6Εİ中Y4\u0001文\u0001üİ43﷕6Yc1ęäAąęZöa<́אΣ中1>ł\nå️\"\t",
+    "counts": {
+      "3.0": 72,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "͏<Y4ܰßą\u0000中/ö😃öł🏳ܰ5😃\"3<A͏",
+    "counts": {
+      "3.0": 43,
+      "4.7": 48,
+      "4.8": 42
+    }
+  },
+  {
+    "text": ":8/ΣΕ️X\t<Z8!\u0000<\u0001:Yß3ܒcä\"ܰ\"Cbbå8\u0000😃C:x\t:2aX0a9İa",
+    "counts": {
+      "3.0": 61,
+      "4.7": 67,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "z5",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 8
+    }
+  },
+  {
+    "text": "X﷐İ2!<ς0͏्ñܒ️ς͏cñ\"्2ü﷐ܒaZّ4a",
+    "counts": {
+      "3.0": 52,
+      "4.7": 56,
+      "4.8": 51
+    }
+  },
+  {
+    "text": "8ß z5> 3\t0äC:️éّC️ñ8ิöΕ😃é3्ę31zİą\nA\u00014ä/🏳͏0aİ",
+    "counts": {
+      "3.0": 62,
+      "4.7": 66,
+      "4.8": 60
+    }
+  },
+  {
+    "text": "1\n6ܰa>ّ:5İé9中0å",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "ΕZ्🏳6Cé1ı łı🏳3中zZ 44",
+    "counts": {
+      "3.0": 33,
+      "4.7": 39,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "文'\u0000 !‍3B/\n2ّ͏中'ܒΣ͏",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "< ñ😃öå\"b:中\u0000b",
+    "counts": {
+      "3.0": 21,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "7A1ิ\u0000ΣCܰñ‍23\u0001!️<🏳͏0Εåä!0ZAąyę",
+    "counts": {
+      "3.0": 45,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "\n\tc्3\"‍ܒ́3\nc्C͏B7ܒܰ́c‍A3ßą",
+    "counts": {
+      "3.0": 45,
+      "4.7": 49,
+      "4.8": 43
+    }
+  },
+  {
+    "text": "<\u0001å‍ܒ4﷐0İü4﷐中中‍z>ñü‍ิ'06ßܒı्BΣ:",
+    "counts": {
+      "3.0": 53,
+      "4.7": 57,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "ZZͣA््AΕ'ü4x:ñ!'a<>łΕbܒę'49é8Ε2b",
+    "counts": {
+      "3.0": 46,
+      "4.7": 52,
+      "4.8": 47
+    }
+  },
+  {
+    "text": "yΣBΣ🏳\t8åX中ą ĞّͣĞ͏ę﷕ّ́å",
+    "counts": {
+      "3.0": 45,
+      "4.7": 49,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "a्9ßåßςςܰิñ7️YXå😃 éxc'>\u0001!\nz0Ε文9İ103Σ\nC😃\nłYYx6:'B",
+    "counts": {
+      "3.0": 60,
+      "4.7": 66,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "zéąΣö'bิ İิאęς͏ß\u0000!A🏳é3/ca>\tİܰı!",
+    "counts": {
+      "3.0": 42,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "Z6>\tı'Zäı//️文äّC\tิ2b️>2Z͏0﷐ςıü\u0000‍Y﷕ñ",
+    "counts": {
+      "3.0": 54,
+      "4.7": 61,
+      "4.8": 56
+    }
+  },
+  {
+    "text": "\u0000ßęBC 3ö中ööy️\"Z\tܒĞ文中Ca:😃ܒyאęå\"ä\u0000ąͣ﷕a0\n Σäc'🏳/>4्ς́\u0000\u0000üb",
+    "counts": {
+      "3.0": 75,
+      "4.7": 84,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "ü🏳y्ł Z\nBΕłaz'ß中﷕ęّͣ\"2\"!z\nAZc60ͣAZüAิA中",
+    "counts": {
+      "3.0": 56,
+      "4.7": 62,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "🏳ςc﷐2\näßC3ͣܒı:ĞYİ",
+    "counts": {
+      "3.0": 36,
+      "4.7": 40,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "\tıéę文ł\t'>\té文‍6>3͏yy😃\tܒ🏳\"中\"7é🏳6cĞą5",
+    "counts": {
+      "3.0": 54,
+      "4.7": 59,
+      "4.8": 53
+    }
+  },
+  {
+    "text": "्5ܰ9😃>",
+    "counts": {
+      "3.0": 18,
+      "4.7": 22,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "07:文y",
+    "counts": {
+      "3.0": 12,
+      "4.7": 16,
+      "4.8": 10
+    }
+  },
+  {
+    "text": "Yς31ͣܒĞ्9<\u0001ñİ😃9\nิc6\tä﷕<́\"!्ّ",
+    "counts": {
+      "3.0": 48,
+      "4.7": 52,
+      "4.8": 47
+    }
+  },
+  {
+    "text": "6İb2😃Y0/א129ΣyܰxΣ﷕:yC4ä﷕łñ‍אzͣא﷐8\u0000ͣęñܰz6é\"\u0000A😃>1😃 ͏:",
+    "counts": {
+      "3.0": 79,
+      "4.7": 84,
+      "4.8": 78
+    }
+  },
+  {
+    "text": "ܒęς8﷐\u0001B文﷕中äıyåzΣ्9中",
+    "counts": {
+      "3.0": 33,
+      "4.7": 37,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "91\n '͏61bäabę2/2ّ'﷕2ͣ12Zą",
+    "counts": {
+      "3.0": 38,
+      "4.7": 42,
+      "4.8": 36
+    }
+  },
+  {
+    "text": "<'ิ0YΣB3299Aąą967אąYY😃🏳éęİ्>2'7ą/ͣ02b️><️ܒΣY",
+    "counts": {
+      "3.0": 60,
+      "4.7": 64,
+      "4.8": 59
+    }
+  },
+  {
+    "text": "cö中8Ğ🏳ı3\"éİZ!A4\"ّ文ñ",
+    "counts": {
+      "3.0": 36,
+      "4.7": 41,
+      "4.8": 36
+    }
+  },
+  {
+    "text": "x﷐04﷐!7å8zåאİ中4️é7b9中ิñ8CzΕ2éĞC!béA﷐1<﷕ö🏳",
+    "counts": {
+      "3.0": 63,
+      "4.7": 67,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "8A3Ğ\"C0😃>ñb>中İ﷕!😃ñAܒB",
+    "counts": {
+      "3.0": 40,
+      "4.7": 44,
+      "4.8": 38
+    }
+  },
+  {
+    "text": "́ิ‍ܒ37Ε:्ęß41z️9>yxܰ'️\u0001﷕\n2ĞCę>0文ą\u0000å",
+    "counts": {
+      "3.0": 55,
+      "4.7": 59,
+      "4.8": 53
+    }
+  },
+  {
+    "text": "Z8:ܰA͏łςß﷐אאü",
+    "counts": {
+      "3.0": 25,
+      "4.7": 30,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "אx文!א8ิ:0ّ\nΕ/ 😃<्",
+    "counts": {
+      "3.0": 31,
+      "4.7": 36,
+      "4.8": 31
+    }
+  },
+  {
+    "text": "ّ3ΣΣ🏳8ܒ:ö️ّ",
+    "counts": {
+      "3.0": 32,
+      "4.7": 36,
+      "4.8": 31
+    }
+  },
+  {
+    "text": "ü\u0001ł8א9ܒ️A͏Y8ิ中<x️",
+    "counts": {
+      "3.0": 29,
+      "4.7": 34,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "﷐A3ܒ6א01Σ‍Bıö:ß:ß🏳/ิİิ<y6bิü2/B",
+    "counts": {
+      "3.0": 53,
+      "4.7": 57,
+      "4.8": 51
+    }
+  },
+  {
+    "text": "ّaĞ9️'ąĞZı文éא6ß4́b中z'🏳中\"中>>ิı0ą\u0000Ε्ß́/́🏳İ1文üå️åü0\"CB6﷕Ğ7中:ܰ",
+    "counts": {
+      "3.0": 86,
+      "4.7": 92,
+      "4.8": 87
+    }
+  },
+  {
+    "text": "!ิ7B3א́ ﷕åא<ącę\nł6\u0001😃B'Ğ﷐्éA﷐Bܰİ:ܒñ中ıZ",
+    "counts": {
+      "3.0": 64,
+      "4.7": 69,
+      "4.8": 64
+    }
+  },
+  {
+    "text": "4️ܰ\t <YCñyX️bñّ41Ğ6é͏﷕öZ\nłłא\"Zı️ς中ܒ﷕\u0001אZ1Cååå‍",
+    "counts": {
+      "3.0": 69,
+      "4.7": 75,
+      "4.8": 69
+    }
+  },
+  {
+    "text": "X\n<<‍﷐ܒ\u0000",
+    "counts": {
+      "3.0": 20,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "ّ﷕\u0000xx्!😃!3Σّİ\u0001<﷕😃yA͏C>İς<3x3YXåé9<A0c\t2ß文Z\u0001",
+    "counts": {
+      "3.0": 59,
+      "4.7": 65,
+      "4.8": 60
+    }
+  },
+  {
+    "text": "ü62'łęzא:X\n \u0000é\u00014!א️ 😃ą‍ΣB5ęC﷐‍﷕‍ä2😃\t<2!éüąAܰBé31ͣ!ܒzé א́",
+    "counts": {
+      "3.0": 80,
+      "4.7": 84,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "्ͣ6\n9",
+    "counts": {
+      "3.0": 16,
+      "4.7": 20,
+      "4.8": 14
+    }
+  },
+  {
+    "text": "CęXz1‍A  cิ\tñA\"ąّıB\u0001ı>92ܰΣ</Ył<ä3ęΣ/3ąBZü<",
+    "counts": {
+      "3.0": 59,
+      "4.7": 63,
+      "4.8": 58
+    }
+  },
+  {
+    "text": "2B7a7\"אąͣ",
+    "counts": {
+      "3.0": 19,
+      "4.7": 23,
+      "4.8": 17
+    }
+  },
+  {
+    "text": "\u0000中A7İ्́\"öͣ ्<62>️b>łåܰ‍ĞB\u0001'🏳bY\u0000\n\nąA🏳4א﷐İ",
+    "counts": {
+      "3.0": 60,
+      "4.7": 64,
+      "4.8": 59
+    }
+  },
+  {
+    "text": "655\u0001Ğ‍ĞĞّ﷕ ّC\tz﷕z😃/ı😃/0yaCñ9å4ą<אł0BĞّ<ñA4ıęς\nz्ܰA",
+    "counts": {
+      "3.0": 78,
+      "4.7": 83,
+      "4.8": 77
+    }
+  },
+  {
+    "text": "b0ząّ<ąAö>﷕åX/ıא\"ܰéΕ5ıłא\"3Σåc﷕yß'å9ä/6BΣ>中",
+    "counts": {
+      "3.0": 65,
+      "4.7": 69,
+      "4.8": 64
+    }
+  },
+  {
+    "text": "é\"",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 8
+    }
+  },
+  {
+    "text": "😃\n͏a🏳92ñ6ͣ6ö/2y:b09üאüς>ς7\"﷕ñ文Σ2é\u0001377!Σå🏳é2Ğ47ิy",
+    "counts": {
+      "3.0": 74,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "'Z:\u0000b️ñ\u0001'>zc\u0001",
+    "counts": {
+      "3.0": 19,
+      "4.7": 25,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "\tאĞ>äę/Ğ1<'",
+    "counts": {
+      "3.0": 24,
+      "4.7": 28,
+      "4.8": 22
+    }
+  },
+  {
+    "text": "文ą\u0000<ñ️\n< ΣéyΕca5‍中4́﷕ͣ‍9्﷕्:Båิx2İłåͣ",
+    "counts": {
+      "3.0": 59,
+      "4.7": 63,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "/3🏳z🏳́Ε\"",
+    "counts": {
+      "3.0": 21,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "ł﷕\n्Yّñ9é>İܰY0‍!1Ğ文ΕאΕİ️/ą́0 8é0ͣ\"ł3Yą8́\n>öéCę",
+    "counts": {
+      "3.0": 73,
+      "4.7": 77,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "Ğ͏ß",
+    "counts": {
+      "3.0": 15,
+      "4.7": 19,
+      "4.8": 14
+    }
+  },
+  {
+    "text": "<X",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 8
+    }
+  },
+  {
+    "text": "ܒิñ>1ß'6́7Σİ4ิ文ܰé</6b/Σ\u0001\t76ßܒéΕłcå\nAZåิิ6\n7中ܒ️्ß7😃",
+    "counts": {
+      "3.0": 75,
+      "4.7": 79,
+      "4.8": 74
+    }
+  },
+  {
+    "text": "️<אé>Abę中öّ͏Yx文1\u0001ܒäאZ1🏳9\u0000ςü﷕́A\"\näę‍\"9ς\"\t中",
+    "counts": {
+      "3.0": 60,
+      "4.7": 65,
+      "4.8": 59
+    }
+  },
+  {
+    "text": "ñ3ñ文🏳ę9é57><éאx7️YאّZ️a्:ς",
+    "counts": {
+      "3.0": 39,
+      "4.7": 44,
+      "4.8": 39
+    }
+  },
+  {
+    "text": "ıĞ\u0001‍ıö9\tZ2\u0000ęc İc<️åéz\u0000!ą Ğaͣ",
+    "counts": {
+      "3.0": 42,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "͏ö4X﷐\nłܒå\nİz5ñ文<9/5Cܰ🏳Y!Añ4ö﷕Ε्96\n9é<ܰ>üąאł2ö49́ä",
+    "counts": {
+      "3.0": 78,
+      "4.7": 83,
+      "4.8": 77
+    }
+  },
+  {
+    "text": "äx93Xܰ1zܰy37ܰΕ/﷐\t6<文",
+    "counts": {
+      "3.0": 35,
+      "4.7": 39,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "9﷕3्6️ åאXΣz5éaΕZ3bc्ΕßCę/7ّaıّ﷕\"0bB\u0000\"3ͣzY6ςς्!69éܰC65",
+    "counts": {
+      "3.0": 72,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": ">åcͣö́83😃Σ18 '्9CC文﷐z😃🏳﷐'üΕܰ͏中'65<\u0000ّ́ς1XB1ö67C/ą 文İ'͏9́Ğ2",
+    "counts": {
+      "3.0": 83,
+      "4.7": 88,
+      "4.8": 83
+    }
+  },
+  {
+    "text": "Σ5́0﷕Ğܰ‍א6́文Ε8ß",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "😃xcyä4文3éł️a0‍16ّ8å0C3😃6ܰYł😃 \u000045ź文éB文️2ą\u0001\"́͏Y!﷐99ü 🏳y",
+    "counts": {
+      "3.0": 71,
+      "4.7": 77,
+      "4.8": 71
+    }
+  },
+  {
+    "text": "ܒ9͏ß🏳́1‍﷕7Z️'</Z😃ς7<4🏳4🏳İ️Yıåł中्44éX🏳️z\u0000͏ı1ą﷐ıXΕ!‍",
+    "counts": {
+      "3.0": 84,
+      "4.7": 90,
+      "4.8": 85
+    }
+  },
+  {
+    "text": "\t1/BYX724ܰ5א4ّñΕ6éĞܰܰ5Czz5😃3åß18zܰ️\u0001!Ğ753\tb1ܒ﷕<ܒcß\u0001ّ9b7ĞΣ",
+    "counts": {
+      "3.0": 86,
+      "4.7": 90,
+      "4.8": 84
+    }
+  },
+  {
+    "text": "ͣς07文🏳ܒ7\"文ܒęّ8:70Ba:!\tä8ิ!\n5B!İΣ/B﷐्Yİıą͏文﷐x中9́Y️a‍",
+    "counts": {
+      "3.0": 77,
+      "4.7": 84,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "7Σͣxx﷐Zł3ü\nöא41!:ęę5ñ9/Y0́文z3A中åܒę6🏳中9Bä22ą﷐xö/ü:中ّ",
+    "counts": {
+      "3.0": 75,
+      "4.7": 81,
+      "4.8": 75
+    }
+  },
+  {
+    "text": "﷐üّİ中aς‍ς>ä7ćü\"'a\n>bZå9å!文İܒ﷕äܒ\u0001ܒ﷕<1‍c<ąĞ0\tyBb\u0000Y",
+    "counts": {
+      "3.0": 74,
+      "4.7": 79,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "‍😃!\n🏳B1<7cłς<",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 23
+    }
+  },
+  {
+    "text": ":﷐ę7ิ4Ε文7文 /'ąBåİé>ñü1ı\"ıא4ą'Xxx͏ܒıüAX\u0001́ิ文ö͏!2ͣ",
+    "counts": {
+      "3.0": 74,
+      "4.7": 80,
+      "4.8": 75
+    }
+  },
+  {
+    "text": "ä8Xc﷕1bcΕıaΣ8ς/Xّ文ęYΣYx️\"üิ9ücö͏zé",
+    "counts": {
+      "3.0": 54,
+      "4.7": 59,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "ñaςą",
+    "counts": {
+      "3.0": 12,
+      "4.7": 16,
+      "4.8": 11
+    }
+  },
+  {
+    "text": "6ّ'3ö5\u0000ς﷕aY\t/ّܒ́אͣz!͏X4ܰa5文1中<ä!\"üא9\u0000İςAAö🏳‍é中ܒ﷕ü",
+    "counts": {
+      "3.0": 78,
+      "4.7": 84,
+      "4.8": 78
+    }
+  },
+  {
+    "text": "2ܰY!1ّä>0Xิy🏳ܰܒ0\t/x\tåę79́\n️‍中AłZ\" İ﷕a😃️İܰิ\u00019﷐ö98́",
+    "counts": {
+      "3.0": 73,
+      "4.7": 78,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "ܰü﷕aC2्äñ <İ͏!ิ🏳ę‍aą7ą\u0001å️文1́文אĞ\u0000b͏ę4Cę﷕c/0ßZę文\u0000😃x",
+    "counts": {
+      "3.0": 75,
+      "4.7": 80,
+      "4.8": 75
+    }
+  },
+  {
+    "text": "A'89\"X﷐'\n3‍ä/éZa0zCิ🏳6aZ7\"yܒ!ิéς﷕́:\u00019ıΣı/ 4ܒ\t!",
+    "counts": {
+      "3.0": 68,
+      "4.7": 74,
+      "4.8": 69
+    }
+  },
+  {
+    "text": "3Z͏\u0001'\u0001ĞAå\tä﷕ّę́﷐/\u00012Cäałązb﷕ęّ1́﷕C1C﷕ิbłü:Ε\u0001ęא中ّ0中åXͣ'‍\"",
+    "counts": {
+      "3.0": 82,
+      "4.7": 87,
+      "4.8": 81
+    }
+  },
+  {
+    "text": "́xC\u0000\u000010AüéܒิΣ\u0000<ññ9y﷐43Zิü\tąΣåYC>文72üXł्ܰßaöܰcͣ:B>Ğ 🏳ܒ",
+    "counts": {
+      "3.0": 78,
+      "4.7": 82,
+      "4.8": 76
+    }
+  },
+  {
+    "text": "3z\n͏ü\u0000ö74':3",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "ّå01697Σé4ıB中 cิ\u0001å्7﷕7\u0001 ️Yı﷕﷐Ğy38 :ä́z0😃﷐ł\t1:‍'łิ47B:ęa🏳﷐",
+    "counts": {
+      "3.0": 82,
+      "4.7": 86,
+      "4.8": 81
+    }
+  },
+  {
+    "text": "B\"äYx/a",
+    "counts": {
+      "3.0": 14,
+      "4.7": 18,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "ł1ą5",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "'Xz8Ğͣ/z7﷐/1",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "y\nAXא>:Ε﷕'B😃Ğ2951ิßñö2BCö\u0001>08͏Zܒ/0å﷐\té﷐4文A﷐aöΣå\u0001\t्ܰ405ΣC",
+    "counts": {
+      "3.0": 80,
+      "4.7": 85,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "'😃्Εę1/中्1:<Bͣ文ñZCZööñ2ą Εܰxิ97B4c2İ7y4‍́",
+    "counts": {
+      "3.0": 57,
+      "4.7": 62,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "2‍Ab͏9ิ8ęäéz ł́ąä7C8/Ğ文İܰ>é/Ax",
+    "counts": {
+      "3.0": 48,
+      "4.7": 55,
+      "4.8": 49
+    }
+  },
+  {
+    "text": ">İ'3/üΕę5<中9\t/️ęิöö😃5‍",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "ß!ł8Ε<\n中ςZ\nא24Zź\u00003861éęิ01\u0001ł͏",
+    "counts": {
+      "3.0": 40,
+      "4.7": 45,
+      "4.8": 40
+    }
+  },
+  {
+    "text": "1ıc4ę文5\t﷐9A25\t>İa:्﷐BŹ﷐ł😃\n",
+    "counts": {
+      "3.0": 44,
+      "4.7": 48,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "7üßå文\u0001️/ñ14﷕🏳9Y:͏्İ्x7्\t293א️0 C!'5Z‍B‍78Ε7ñͣĞ中A",
+    "counts": {
+      "3.0": 66,
+      "4.7": 73,
+      "4.8": 67
+    }
+  },
+  {
+    "text": "́üą﷕yĞ82́\t>͏ܰ中za️:🏳ö c9cܰิ️İb😃ς9ña\u0000्2‍😃1ü\"\"zz‍ñy",
+    "counts": {
+      "3.0": 72,
+      "4.7": 76,
+      "4.8": 70
+    }
+  },
+  {
+    "text": "<ą ्84Ğ ͣ﷕́29ςıxYBäa7yy",
+    "counts": {
+      "3.0": 37,
+      "4.7": 41,
+      "4.8": 36
+    }
+  },
+  {
+    "text": "‍éّ5\"Züßxę́ͣ﷕ิ😃3ิ🏳ą3CܰzZęͣ5A\nb5\t0ّ͏",
+    "counts": {
+      "3.0": 64,
+      "4.7": 68,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "7Ε<6a3ิł\n\n\"\t55c:😃2<336::6文A中ñb͏﷐8中ąΣΕ9ܰöCłΣ",
+    "counts": {
+      "3.0": 62,
+      "4.7": 66,
+      "4.8": 60
+    }
+  },
+  {
+    "text": "9Σ9͏﷐å\u00007ܒñBͣñܒ3Σܒ'ͣ7cbCäΕåñ4文ܒy﷐ö70🏳'ß/\"ą0ł16🏳文Σ",
+    "counts": {
+      "3.0": 84,
+      "4.7": 90,
+      "4.8": 84
+    }
+  },
+  {
+    "text": "8\"\nZY😃😃B\t>zY7X🏳Ğ7z͏Σ>7åß﷕",
+    "counts": {
+      "3.0": 45,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "</‍by1ܒBö﷕äz8אΣ75﷐>ܰZąz中ö͏CzñY文ä́üöö0",
+    "counts": {
+      "3.0": 55,
+      "4.7": 59,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "é́\"Σ:ß8!y्':ęé\u0001ı",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "82ıܒ﷐İ07B﷕Σ\tĞ‍0ä9ä\u0001!6üYิͣ",
+    "counts": {
+      "3.0": 48,
+      "4.7": 52,
+      "4.8": 46
+    }
+  },
+  {
+    "text": "Zא",
+    "counts": {
+      "3.0": 10,
+      "4.7": 14,
+      "4.8": 9
+    }
+  },
+  {
+    "text": "🏳中‍0ΕςxΕZ🏳åłx6aİ5>ı0z️ĞΕ्İz",
+    "counts": {
+      "3.0": 49,
+      "4.7": 54,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "3ıĞı\t!9ą ܰ5B 2\nΣ文ñّ\t3文z﷐2",
+    "counts": {
+      "3.0": 44,
+      "4.7": 48,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "CZıΣöC!Xęc1ąܒאΕ文/ิΕ64中्ς﷐<️😃 3ςłąöax️ّzazΣ͏ ςͣ",
+    "counts": {
+      "3.0": 71,
+      "4.7": 75,
+      "4.8": 70
+    }
+  },
+  {
+    "text": "C:्Z85",
+    "counts": {
+      "3.0": 12,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "ñå‍a中äิ\"Z!͏8\"ςÝ9️zc>ä/🏳͏Σ<1Σ7é<\t\u0000\t😃\"0b🏳x‍a🏳/",
+    "counts": {
+      "3.0": 72,
+      "4.7": 77,
+      "4.8": 72
+    }
+  },
+  {
+    "text": "9ä\u0000",
+    "counts": {
+      "3.0": 12,
+      "4.7": 16,
+      "4.8": 10
+    }
+  },
+  {
+    "text": ":ّ4aäę͏﷐ّ\"Ğ7中ıXąّ\nä ́åąå\tΣ0ĞĞ!﷐ͣ<\tิ️:ّ\n文ö﷐ęıĞCbx‍️",
+    "counts": {
+      "3.0": 91,
+      "4.7": 95,
+      "4.8": 90
+    }
+  },
+  {
+    "text": "'\u0001665a\u0000文Aéͣ5ßZܰ5<",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": "Ğ<bّx43्אñܒ中21cAü🏳ّܒä中YCzא8!8́A5﷐\"͏äิéb<ͣ9🏳ΕZ5Bö8üñ﷕",
+    "counts": {
+      "3.0": 80,
+      "4.7": 85,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "﷕90ıñΕY ्\"😃\u0000́\"41ّͣyّ0️Ğąöą7ł\u0000ςßö!\"ñ'ąİ😃Σ文ßx6>A️﷕YͣęC﷐\u0000'",
+    "counts": {
+      "3.0": 85,
+      "4.7": 90,
+      "4.8": 84
+    }
+  },
+  {
+    "text": "🏳c😃ܰı́İyΣ4ܒ\u0000Εąå😃ñ͏äא å͏\u0001",
+    "counts": {
+      "3.0": 45,
+      "4.7": 49,
+      "4.8": 43
+    }
+  },
+  {
+    "text": "Ε\u0001ęĞ!cöܒ6",
+    "counts": {
+      "3.0": 21,
+      "4.7": 25,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "Cııא͏AZ‍B/",
+    "counts": {
+      "3.0": 19,
+      "4.7": 24,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "bł'é\u0001ö\n中ܒB\u0001y\tא4zĞ2ّł﷐\u000162üyͣ8\n﷕ałςͣ2zX",
+    "counts": {
+      "3.0": 52,
+      "4.7": 57,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "͏😃C1ß\u0000a3ิYb🏳ς4文5ą‍åßς3/ß🏳é́﷐\"6",
+    "counts": {
+      "3.0": 51,
+      "4.7": 55,
+      "4.8": 49
+    }
+  },
+  {
+    "text": "Yܒ!́éΣͣ😃éςäςCBZ🏳3ıñc52﷐😃å!ä<c'中",
+    "counts": {
+      "3.0": 51,
+      "4.7": 56,
+      "4.8": 51
+    }
+  },
+  {
+    "text": "Σ",
+    "counts": {
+      "3.0": 10,
+      "4.7": 14,
+      "4.8": 9
+    }
+  },
+  {
+    "text": "‍‍Z‍ςΕ9/्4zä'åñܒّ﷐͏😃'üิ中Ğ3ıİ🏳X<4😃ßّAİAܰ́\ta",
+    "counts": {
+      "3.0": 74,
+      "4.7": 79,
+      "4.8": 73
+    }
+  },
+  {
+    "text": "‍öa!9﷐﷕א😃ّ4'﷐x1ą!\n9B😃️ıΕY43",
+    "counts": {
+      "3.0": 48,
+      "4.7": 52,
+      "4.8": 46
+    }
+  },
+  {
+    "text": "9्äܒ\u0000͏ّܰ4öz>️",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 25
+    }
+  },
+  {
+    "text": "͏éĞß2ς9Ał\"Aิá\tz️ςّüΣ文文🏳ö5﷕א\u00016ς\n9文>😃ܒßä6ΕñaΕ !aّYิ",
+    "counts": {
+      "3.0": 77,
+      "4.7": 81,
+      "4.8": 75
+    }
+  },
+  {
+    "text": "'0ęaüı́ิé\t\"ß<BİxĞ\u0001ςyςܰܒΣñΕ\"ł🏳0﷕\u0000yYı8ą!x‍",
+    "counts": {
+      "3.0": 62,
+      "4.7": 66,
+      "4.8": 61
+    }
+  },
+  {
+    "text": "08א\u0000ΕΣ中Aİ🏳z\u0000Yęäąüܒ",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 32
+    }
+  },
+  {
+    "text": "6yא😃Εّzܒ\u00004͏9ı中͏ 0x्﷕ę﷕\"Ğ中",
+    "counts": {
+      "3.0": 49,
+      "4.7": 53,
+      "4.8": 47
+    }
+  },
+  {
+    "text": "️ \n﷕﷕2łaay3åäא!ܰ😃﷕éΣ्ّ﷕x\n﷕<aX> öåBYC﷕ّ中文",
+    "counts": {
+      "3.0": 69,
+      "4.7": 73,
+      "4.8": 67
+    }
+  },
+  {
+    "text": "😃Σł🏳ܰςİ4<",
+    "counts": {
+      "3.0": 24,
+      "4.7": 28,
+      "4.8": 22
+    }
+  },
+  {
+    "text": "üyّΕé",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "bXΕb8ąYéBİ😃ͣZİ:ς7Ğ😃ą\u00016ΕCa5́中",
+    "counts": {
+      "3.0": 49,
+      "4.7": 53,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "X\tς0<﷕Σ9<\u0001ّzZay21cöܒ5ęüZّbّͣ0İA",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 45
+    }
+  },
+  {
+    "text": "X️ّ z🏳ę\u0001äΣ<",
+    "counts": {
+      "3.0": 23,
+      "4.7": 27,
+      "4.8": 22
+    }
+  },
+  {
+    "text": "אéͣAĞ9Ε",
+    "counts": {
+      "3.0": 19,
+      "4.7": 23,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "3'中z\u0000️51﷐xé中bא0/zΣA\tܰñ8B7",
+    "counts": {
+      "3.0": 38,
+      "4.7": 42,
+      "4.8": 36
+    }
+  },
+  {
+    "text": "ิXิิü>üς<5ZCąςA9\u0001öä/y06>中0ı5ą\u0001",
+    "counts": {
+      "3.0": 37,
+      "4.7": 42,
+      "4.8": 37
+    }
+  },
+  {
+    "text": "öܰς😃åı́Ε7﷕ı!Zิ中ܒłñę्中aܒü‍्0'/ܰ️͏\u0001ّ",
+    "counts": {
+      "3.0": 58,
+      "4.7": 63,
+      "4.8": 58
+    }
+  },
+  {
+    "text": "中BܒΣܰܰy!ّAå\u0001B1<b8>ͣ:्!ä文4C﷕😃́͏",
+    "counts": {
+      "3.0": 50,
+      "4.7": 54,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "ς️͏c2͏\u0000ąאz'<Bñ😃xYłä>ςİ83️ı8‍4",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 45
+    }
+  },
+  {
+    "text": "ܒb5ิñ\u0000/>7🏳͏x😃İł/6cüéa2é́﷐!中\n'0ęĞΣbüς'🏳ca3åñåİ😃ܒ/ܰ﷐İzิı'b",
+    "counts": {
+      "3.0": 85,
+      "4.7": 90,
+      "4.8": 85
+    }
+  },
+  {
+    "text": "्<﷐🏳Zิ<X﷕😃ıä️ܒ️YΣ🏳्中<Cאł\u0000/4éö",
+    "counts": {
+      "3.0": 54,
+      "4.7": 58,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "0",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 7
+    }
+  },
+  {
+    "text": "中z7‍🏳ς\n\u000106ä2å🏳3Zx́\nx\"्\"ͣ6אܒ",
+    "counts": {
+      "3.0": 46,
+      "4.7": 50,
+      "4.8": 44
+    }
+  },
+  {
+    "text": "ąܒ5ς>>",
+    "counts": {
+      "3.0": 16,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "0्1'\u0001 ️Ğßßñåͣ>7🏳'93ä\n2ς",
+    "counts": {
+      "3.0": 37,
+      "4.7": 41,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "x्中",
+    "counts": {
+      "3.0": 10,
+      "4.7": 14,
+      "4.8": 9
+    }
+  },
+  {
+    "text": "ΣͣX्\u0001ͣł'2ิ﷕4️0éåę18:öّöิ文Cܒ!文文ςิς́bİ",
+    "counts": {
+      "3.0": 56,
+      "4.7": 60,
+      "4.8": 55
+    }
+  },
+  {
+    "text": "yิ\t͏",
+    "counts": {
+      "3.0": 13,
+      "4.7": 17,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "﷐ę️6İ6﷕ı्2א😃ܰ\"ßิ\t4﷕ıa",
+    "counts": {
+      "3.0": 45,
+      "4.7": 49,
+      "4.8": 43
+    }
+  },
+  {
+    "text": "İςaİA2/ ्60ܒłAü3błΕxıöّaܒ\n8>ςB🏳️0ܰ0ςy'äą9İ",
+    "counts": {
+      "3.0": 60,
+      "4.7": 65,
+      "4.8": 60
+    }
+  },
+  {
+    "text": ">'",
+    "counts": {
+      "3.0": 9,
+      "4.7": 13,
+      "4.8": 8
+    }
+  },
+  {
+    "text": "️Cä5ิ文\n6文é️﷕ñå﷕74Z﷐Σ67ł",
+    "counts": {
+      "3.0": 42,
+      "4.7": 47,
+      "4.8": 41
+    }
+  },
+  {
+    "text": "ิc\n्\n͏Xö\u0000>א1 X8ę<",
+    "counts": {
+      "3.0": 27,
+      "4.7": 31,
+      "4.8": 26
+    }
+  },
+  {
+    "text": "ąb͏5\u0000",
+    "counts": {
+      "3.0": 14,
+      "4.7": 18,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "688ิ>1yA🏳﷐é'4ّ͏åิ\"070\t",
+    "counts": {
+      "3.0": 36,
+      "4.7": 40,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "x͏0ł5ΣςC6å/Ğİé3ß14'BB0<éĞü﷐8😃 3å्\u0001'ą>️ّ͏8ö'ςąܰ\tx﷐a͏ 74ęx",
+    "counts": {
+      "3.0": 83,
+      "4.7": 88,
+      "4.8": 83
+    }
+  },
+  {
+    "text": "C😃ّ5ł<🏳ıxA3518/'2\tΣ\u0001äüa4309:éܒxB\"ّB‍aZę\tİ",
+    "counts": {
+      "3.0": 54,
+      "4.7": 59,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "cAA️ę9x🏳ΣΕς中'<🏳",
+    "counts": {
+      "3.0": 30,
+      "4.7": 34,
+      "4.8": 29
+    }
+  },
+  {
+    "text": ">9ςאxéİ<️B\u0001\t:A文ΣB‍Σ19\u0001ęåΣß́>Z ﷐ิ中ęิ3ّ😃א\u0001ą2ςä",
+    "counts": {
+      "3.0": 66,
+      "4.7": 71,
+      "4.8": 66
+    }
+  },
+  {
+    "text": "8aّxİิäböΣͣ\"åĞ\t\n🏳ّęİC6>ąü्bّ058ܰąİ\ńİıę1",
+    "counts": {
+      "3.0": 58,
+      "4.7": 62,
+      "4.8": 56
+    }
+  },
+  {
+    "text": "ิ!>️A",
+    "counts": {
+      "3.0": 14,
+      "4.7": 18,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "Y",
+    "counts": {
+      "3.0": 8,
+      "4.7": 13,
+      "4.8": 8
+    }
+  },
+  {
+    "text": "\"38xİ/\u0000x<ßܰܒ7",
+    "counts": {
+      "3.0": 23,
+      "4.7": 28,
+      "4.8": 23
+    }
+  },
+  {
+    "text": "YΕ3\"͏b 4ACC🏳'é्‍ิ:ܰł文ͣ8́2ͣ<é",
+    "counts": {
+      "3.0": 49,
+      "4.7": 55,
+      "4.8": 50
+    }
+  },
+  {
+    "text": "Z्ς/İıü''ąB5764<ay\u0001﷐Ğ🏳łüyZ\u0000́:Z59yxͣębCc️ę2\t͏ñิ6",
+    "counts": {
+      "3.0": 61,
+      "4.7": 69,
+      "4.8": 64
+    }
+  },
+  {
+    "text": "übı͏Σิ8ßܒ中",
+    "counts": {
+      "3.0": 22,
+      "4.7": 26,
+      "4.8": 21
+    }
+  },
+  {
+    "text": "ܰ😃İa\u0000😃्/ßCܰ文 İ́äéܰY͏﷕ü﷐c<Y9ิ/8!:44ܰ\t/cΕ>aą2ΕłB8C",
+    "counts": {
+      "3.0": 79,
+      "4.7": 84,
+      "4.8": 79
+    }
+  },
+  {
+    "text": "́éĞΣ́X':CΣbĞ́ęYY️!‍:yY/ßB्é\"łYİę",
+    "counts": {
+      "3.0": 48,
+      "4.7": 52,
+      "4.8": 46
+    }
+  },
+  {
+    "text": "652ł4\u0001्ıΕ\tܒę 5",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 23
+    }
+  },
+  {
+    "text": "्üB ς͏Σ\ń!özA\t😃72Ğ0B/:/7ิ\"öęิ\u0000 Xͣ文️'ܰ!łö 中\u0001‍Σ:ü\n文yİ0Cς7b",
+    "counts": {
+      "3.0": 81,
+      "4.7": 86,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "Xّאิ<Xͣ‍🏳️5İ\u0001😃\t6x️2'ͣิ﷕中Ğb\"ܰ\"्ςüĞ9é5́א ️ّñܒ",
+    "counts": {
+      "3.0": 75,
+      "4.7": 79,
+      "4.8": 74
+    }
+  },
+  {
+    "text": "Σ>ä!אC21﷕文a\"्א\t️Zx0łY\"",
+    "counts": {
+      "3.0": 34,
+      "4.7": 38,
+      "4.8": 33
+    }
+  },
+  {
+    "text": "ByZ<>ä😃️3א﷐ö'4Cı͏Z्\"́\nä9İ्́B",
+    "counts": {
+      "3.0": 44,
+      "4.7": 50,
+      "4.8": 45
+    }
+  },
+  {
+    "text": "zę5üςzł\"!9b>\u0000Ε>5ęcß5\n0ς9͏\u0000übéA中ͣ\u0000ิ8ΕܒåΕ",
+    "counts": {
+      "3.0": 58,
+      "4.7": 62,
+      "4.8": 57
+    }
+  },
+  {
+    "text": "äİą'﷐\t‍ĞXܒą͏:文b\t>ςx!ΣΣäĞé्ܰñĞä>x6",
+    "counts": {
+      "3.0": 55,
+      "4.7": 59,
+      "4.8": 54
+    }
+  },
+  {
+    "text": "z9öęßą>🏳ܰ\tBaązyİßé́́Aß:bę‍z\u00011éıcXåY͏6ıx7é7्",
+    "counts": {
+      "3.0": 57,
+      "4.7": 61,
+      "4.8": 56
+    }
+  },
+  {
+    "text": "͏्cęy4😃üZy😃",
+    "counts": {
+      "3.0": 22,
+      "4.7": 26,
+      "4.8": 20
+    }
+  },
+  {
+    "text": "üBzy'ς\n1YBzbΣ<Z文Ε5्\n908🏳0/>͏ä !ą0ܒb>\tܒ͏aX>é\tC2",
+    "counts": {
+      "3.0": 63,
+      "4.7": 71,
+      "4.8": 66
+    }
+  },
+  {
+    "text": "️ñé6ı",
+    "counts": {
+      "3.0": 15,
+      "4.7": 19,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "א\n🏳xA'YאXß‍्ęB>\u0000>X文ę9\u0001ǘ͏ܰ文्ͣå/️́ͣıิĞא‍Ğ🏳🏳\u0001﷕ı9ܰY>0äı😃",
+    "counts": {
+      "3.0": 87,
+      "4.7": 91,
+      "4.8": 86
+    }
+  },
+  {
+    "text": "\u0001ıał\u0001İ4ิ4﷐z7:40C:éęĞܰ﷕1ü﷕א2X>ü‍9ͣåX\tς38﷕",
+    "counts": {
+      "3.0": 63,
+      "4.7": 67,
+      "4.8": 62
+    }
+  },
+  {
+    "text": "cüΣa!6́́ܰı0ς﷕\t4aܒ",
+    "counts": {
+      "3.0": 32,
+      "4.7": 36,
+      "4.8": 31
+    }
+  },
+  {
+    "text": "ς/Bx1Ac9y\">文7﷕中!ü9ß<697ę:\u0001Xı\"8>🏳",
+    "counts": {
+      "3.0": 45,
+      "4.7": 50,
+      "4.8": 45
+    }
+  },
+  {
+    "text": "\u0001ł9AüZĞéıbאΕ\tAא\"aςłå9Ε",
+    "counts": {
+      "3.0": 35,
+      "4.7": 39,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "﷐ß\u00016\"182",
+    "counts": {
+      "3.0": 16,
+      "4.7": 20,
+      "4.8": 14
+    }
+  },
+  {
+    "text": "️b0ßb<5ęX文İ'Σbö75Y\täBö<2z﷕:ͣ😃ͣאّ7्38ł0\t͏C中xc😃ܰ\u0001א2Y79ܰ﷕/",
+    "counts": {
+      "3.0": 82,
+      "4.7": 88,
+      "4.8": 82
+    }
+  },
+  {
+    "text": "\"😃ęY'",
+    "counts": {
+      "3.0": 14,
+      "4.7": 18,
+      "4.8": 13
+    }
+  },
+  {
+    "text": "ܰ",
+    "counts": {
+      "3.0": 11,
+      "4.7": 15,
+      "4.8": 10
+    }
+  },
+  {
+    "text": "é\ń文\t‍ܒ\u0000>4ςåyéY\naͣzܰא9Y/﷕́ܒ\"͏łZ5Zّ3́ܒéͣä😃ิą!ę8‍﷕5文",
+    "counts": {
+      "3.0": 80,
+      "4.7": 86,
+      "4.8": 81
+    }
+  },
+  {
+    "text": "ิ27x",
+    "counts": {
+      "3.0": 12,
+      "4.7": 16,
+      "4.8": 11
+    }
+  },
+  {
+    "text": ":İ3्1🏳ycę8ü\u0000ü'",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "्üB9y9",
+    "counts": {
+      "3.0": 14,
+      "4.7": 18,
+      "4.8": 12
+    }
+  },
+  {
+    "text": "中ّ️ςXc\u0000́5992Ğ:ął zĞBΕςYb͏zö\nzİCB\u00006éΕAü5🏳ͣ‍łܒcü1ñAb ﷕4/ิ\n",
+    "counts": {
+      "3.0": 82,
+      "4.7": 86,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "A3ิ!6﷐﷕",
+    "counts": {
+      "3.0": 20,
+      "4.7": 24,
+      "4.8": 19
+    }
+  },
+  {
+    "text": "İZęą7AĞ!CאิͣCäC",
+    "counts": {
+      "3.0": 25,
+      "4.7": 29,
+      "4.8": 24
+    }
+  },
+  {
+    "text": "c>bς7ß\t\t4ّy5Ε͏İΣA🏳😃﷕\u0000öͣ32<﷕'åΕZ",
+    "counts": {
+      "3.0": 52,
+      "4.7": 57,
+      "4.8": 52
+    }
+  },
+  {
+    "text": "Ε\n6",
+    "counts": {
+      "3.0": 12,
+      "4.7": 16,
+      "4.8": 11
+    }
+  },
+  {
+    "text": "3Zñąّّิ🏳Εxz8ß\t39ͣö文'B",
+    "counts": {
+      "3.0": 36,
+      "4.7": 40,
+      "4.8": 34
+    }
+  },
+  {
+    "text": "éıęßö\nBaé\u0001!'א7ł'\u0000Aöx️Ğ文ܰิ‍6zı文😃üCYY3ܒ🏳Cé\u0001",
+    "counts": {
+      "3.0": 60,
+      "4.7": 65,
+      "4.8": 60
+    }
+  },
+  {
+    "text": ":CxܒΣ﷐文:🏳zb😃͏/",
+    "counts": {
+      "3.0": 30,
+      "4.7": 34,
+      "4.8": 29
+    }
+  },
+  {
+    "text": "🏳3c\nΕñ️ą/́ܒ\u00000Ε18ñYx!3ą﷐/\u0000ّิ",
+    "counts": {
+      "3.0": 49,
+      "4.7": 54,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "‍B7c्A/ą﷕א6Ε🏳łı4<ZC﷐ͣY7c文️c😃3Ε5a﷕!ΕĞc7xّaܰö文ı1ß<y62ßA195",
+    "counts": {
+      "3.0": 85,
+      "4.7": 90,
+      "4.8": 84
+    }
+  },
+  {
+    "text": "ö🏳>﷕中️ͣ2C3/3'3﷐\u00015ß5aܒz/:!X2A 5ิé5﷕éّς 7Εܰ️्",
+    "counts": {
+      "3.0": 66,
+      "4.7": 71,
+      "4.8": 66
+    }
+  },
+  {
+    "text": "ͣ:\n<Y9️ΕܒyAxĞ<9zå﷕b\nbaܰ﷕ّCöaöb",
+    "counts": {
+      "3.0": 50,
+      "4.7": 56,
+      "4.8": 51
+    }
+  },
+  {
+    "text": "ĞZä8Z<İZ﷐ςܰa‍ิC7:é́中İܰ͏/́X️4><",
+    "counts": {
+      "3.0": 47,
+      "4.7": 53,
+      "4.8": 48
+    }
+  },
+  {
+    "text": "/3\u00012ّΕ🏳<ܒ1åא2üΣς'6Cö﷕ͣ\u0000cę‍971🏳éYCΕéé XΕ͏ܰ'cä!ܒ\u0001ܒı</",
+    "counts": {
+      "3.0": 78,
+      "4.7": 82,
+      "4.8": 77
+    }
+  },
+  {
+    "text": "ü1ّz>9éאüZܒ3‍yB️́x͏5bّς",
+    "counts": {
+      "3.0": 36,
+      "4.7": 40,
+      "4.8": 35
+    }
+  },
+  {
+    "text": "7﷕Σ1🏳xY637ܒİ3️",
+    "counts": {
+      "3.0": 29,
+      "4.7": 33,
+      "4.8": 27
+    }
+  },
+  {
+    "text": "3ͣ\nิñßxΕX1<﷕́ CĞöĞ<ñ‍\"ñCA'्\ną\n<cͣz4😃7́öܰ﷕\"åÝ'x😃1\t>",
+    "counts": {
+      "3.0": 81,
+      "4.7": 86,
+      "4.8": 80
+    }
+  },
+  {
+    "text": "ςZ2ä3\"\t5﷐!文b\n\nĞ'\"9A8/<Aö中<!X",
+    "counts": {
+      "3.0": 39,
+      "4.7": 47,
+      "4.8": 42
+    }
+  },
+  {
+    "text": "z0A",
+    "counts": {
+      "3.0": 10,
+      "4.7": 14,
+      "4.8": 9
+    }
+  },
+  {
+    "text": "ܒิZ्0ę",
+    "counts": {
+      "3.0": 16,
+      "4.7": 21,
+      "4.8": 16
+    }
+  },
+  {
+    "text": "2a\ńZzY>文Ğאé\u000065ßİ7ąCİ7️\"<zbΕ:İę́",
+    "counts": {
+      "3.0": 46,
+      "4.7": 52,
+      "4.8": 46
+    }
+  },
+  {
+    "text": ">8文🏳﷕łİł",
+    "counts": {
+      "3.0": 19,
+      "4.7": 23,
+      "4.8": 18
+    }
+  },
+  {
+    "text": "́2z'>Σ️ςz͏0ß>1ß﷕ñิ्ı/\t59文/:üß Yıå'\nYc😃5",
+    "counts": {
+      "3.0": 57,
+      "4.7": 63,
+      "4.8": 57
+    }
+  }
+]

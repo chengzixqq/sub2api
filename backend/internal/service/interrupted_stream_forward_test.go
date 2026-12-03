@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claudetok"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"github.com/tiktoken-go/tokenizer"
 )
 
 func TestClaudePreludeIsAcceptedBeforeContentDelivery(t *testing.T) {
@@ -26,6 +26,7 @@ func TestClaudePreludeIsAcceptedBeforeContentDelivery(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 			meter := StreamOutputMeterFor(c)
+			t.Cleanup(meter.Release)
 			beginUpstreamResponseModelObservation(c)
 			resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(prelude))}
 			s := newToolNameSplitGatewayService()
@@ -79,6 +80,7 @@ func TestInterruptedStreamForwardBilling(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/", nil)
 			meter := StreamOutputMeterFor(c)
+			t.Cleanup(meter.Release)
 			beginUpstreamResponseModelObservation(c)
 			in := FailureBillingInput{EstimatedPromptTokens: 25}
 			switch route {
@@ -107,14 +109,14 @@ func TestInterruptedStreamForwardBilling(t *testing.T) {
 			decision := DecideFailureBilling(in)
 			switch route {
 			case "/claude":
-				cl, err := tokenizer.Get(tokenizer.Cl100kBase)
+				n, err := claudetok.CountText(content, claudetok.FamilyV3)
 				require.NoError(t, err)
-				n, err := cl.Count(content)
-				require.NoError(t, err)
-				require.GreaterOrEqual(t, decision.Usage.OutputTokens, n)
+				require.Equal(t, n, decision.Usage.OutputTokens)
 				require.Equal(t, 17, decision.Usage.InputTokens)
 				require.Equal(t, "partial_usage_metered_output", decision.Reason)
 			case "/accepted":
+				require.Zero(t, snap.ContentEvents)
+				require.Zero(t, snap.MeteredOutputTokens)
 				require.Equal(t, "accepted_no_output", decision.Reason)
 				require.Equal(t, 25, decision.Usage.InputTokens)
 				require.Equal(t, 1, decision.Usage.OutputTokens)

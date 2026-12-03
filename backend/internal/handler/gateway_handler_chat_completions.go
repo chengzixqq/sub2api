@@ -240,7 +240,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	guard := newBillingSettlementGuard(guardDeps{
 		attemptContext:        c,
 		upstreamUsageOnly:     failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), h.settingService),
-		estimatedPromptTokens: func() int { return service.EstimateFailurePromptTokens(groupPlatform, body) },
+		estimatedPromptTokens: func(model string) int { return service.EstimateFailurePromptTokensForModel(groupPlatform, model, body) },
 		sink:                  h.claudeFailureSink(c, apiKey, subscription, reqModel, channelMapping, body),
 	})
 	defer guard.Flush()
@@ -441,11 +441,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 		sessionID := service.ExtractClientSessionID(c)
 		stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
+		billedResult, provenance := guard.anthropicDisconnectSettlementResult(result)
 		guard.MarkSettled()
 		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
 		recordUsage := func(ctx context.Context) error {
 			return h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
-				Result:             result,
+				Result:             billedResult,
+				BillingProvenance:  provenance,
 				QuotaPlatform:      quotaPlatform,
 				APIKey:             apiKey,
 				User:               apiKey.User,

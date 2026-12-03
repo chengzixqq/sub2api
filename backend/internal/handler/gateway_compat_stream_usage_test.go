@@ -5,6 +5,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claudetok"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -69,6 +71,36 @@ type compatStreamUsageRun struct {
 // closeUpstream 为 false 时保持连接不再发送数据。
 func runCompatStreamUsageHandler(t *testing.T, endpoint, upstreamStream string, closeUpstream bool) compatStreamUsageRun {
 	t.Helper()
+	return runCompatUsageRequest(t, endpoint, upstreamStream, compatUsageRequest{closeUpstream: closeUpstream, stream: true})
+}
+
+type compatDisconnectWriter struct {
+	*httptest.ResponseRecorder
+	marker       string
+	disconnected bool
+}
+
+func (w *compatDisconnectWriter) Write(data []byte) (int, error) {
+	if w.disconnected || bytes.Contains(data, []byte(w.marker)) {
+		w.disconnected = true
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(data)
+}
+
+func (w *compatDisconnectWriter) WriteString(data string) (int, error) {
+	return w.Write([]byte(data))
+}
+
+type compatUsageRequest struct {
+	closeUpstream bool
+	stream        bool
+	disconnectAt  string
+	readErr       error
+}
+
+func runCompatUsageRequest(t *testing.T, endpoint, upstreamStream string, opts compatUsageRequest) compatStreamUsageRun {
+	t.Helper()
 	cfg := &config.Config{Gateway: config.GatewayConfig{StreamDataIntervalTimeout: 1}}
 	groupID := int64(9300)
 	group := &service.Group{ID: groupID, Hydrated: true, Platform: service.PlatformAnthropic, Status: service.StatusActive, RateMultiplier: 1}
@@ -91,41 +123,60 @@ func runCompatStreamUsageHandler(t *testing.T, endpoint, upstreamStream string, 
 	t.Cleanup(func() { _ = pr.Close(); _ = pw.Close() })
 	go func() {
 		_, _ = io.WriteString(pw, upstreamStream)
-		if closeUpstream {
-			_ = pw.Close()
+		if opts.closeUpstream {
+			_ = pw.CloseWithError(opts.readErr)
 		}
 	}()
 	run.upstream = &compatStreamUsageUpstream{response: &http.Response{
 		StatusCode: http.StatusOK, Body: pr,
 		Header: http.Header{"X-Request-Id": []string{"compat-stream-usage"}},
 	}}
+	repo := &forwardFailureAccountRepo{}
+	rateLimits := service.NewRateLimitService(repo, nil, cfg, nil, nil)
 	gw := service.NewGatewayService(
-		nil, &fakeGroupRepo{group: group}, run.usageRepo, run.billingRepo, nil, nil, nil, nil, cfg,
-		snapshot, nil, service.NewBillingService(cfg, nil), nil, nil, nil, run.upstream,
+		repo, &fakeGroupRepo{group: group}, run.usageRepo, run.billingRepo, nil, nil, nil, nil, cfg,
+		snapshot, nil, service.NewBillingService(cfg, nil), rateLimits, nil, nil, run.upstream,
 		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	h := &GatewayHandler{
 		gatewayService: gw, billingCacheService: billingCache, cfg: cfg, maxAccountSwitches: 1,
+		apiKeyService:     service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg),
 		concurrencyHelper: NewConcurrencyHelper(service.NewConcurrencyService(&fakeConcurrencyCache{}), SSEPingFormatClaude, 0),
 	}
 
-	body := `{"model":"claude-sonnet-4.5","stream":true,"input":"hello"}`
-	if endpoint == "chat/completions" {
-		body = `{"model":"claude-sonnet-4.5","stream":true,"messages":[{"role":"user","content":"hello"}]}`
+	body := fmt.Sprintf(`{"model":"claude-sonnet-4.5","stream":%t,"input":"hello"}`, opts.stream)
+	if endpoint != "responses" {
+		body = fmt.Sprintf(`{"model":"claude-sonnet-4.5","stream":%t,"max_tokens":2048,"messages":[{"role":"user","content":"hello"}]}`, opts.stream)
 	}
-	c, _ := gin.CreateTestContext(run.rec)
+	var writer http.ResponseWriter = run.rec
+	if opts.disconnectAt != "" {
+		writer = &compatDisconnectWriter{ResponseRecorder: run.rec, marker: opts.disconnectAt}
+	}
+	c, _ := gin.CreateTestContext(writer)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+endpoint, bytes.NewBufferString(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	apiKey := &service.APIKey{ID: 9302, UserID: 9303, GroupID: &groupID, Group: group, User: &service.User{ID: 9303, Balance: 100}}
 	c.Set(string(middleware.ContextKeyAPIKey), apiKey)
 	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 9303})
 
-	if endpoint == "chat/completions" {
+	switch endpoint {
+	case "chat/completions":
 		h.ChatCompletions(c)
-	} else {
+	case "responses":
 		h.Responses(c)
+	case "messages":
+		h.Messages(c)
+	default:
+		t.Fatalf("unknown endpoint %q", endpoint)
 	}
 	return run
+}
+
+func compatContentTokens(t *testing.T, text string) int {
+	t.Helper()
+	n, err := claudetok.CountText(text, claudetok.FamilyV3)
+	require.NoError(t, err)
+	return max(1, n)
 }
 
 // compatStreamUsageMarkers 返回成功收尾与终止错误的标记。
@@ -145,7 +196,7 @@ func TestGatewayCompatibilityHandlers_StreamUsageRecordedOnceWithTerminalEvent(t
 			wantOutput int
 		}{
 			{name: "complete", completion: compatStreamUsageCompletion, wantOutput: 7},
-			{name: "idle_before_message_stop", wantOutput: 4},
+			{name: "idle_before_message_stop", wantOutput: compatContentTokens(t, "partial")},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				successMarker, failureMarker := compatStreamUsageMarkers(endpoint)
@@ -224,7 +275,7 @@ func TestGatewayCompatibilityHandlers_UpstreamErrorEventSettlesObservedUsageOnce
 			defer run.billingRepo.mu.Unlock()
 			require.Len(t, run.billingRepo.commands, 1, "failure guard must settle observed usage exactly once")
 			require.Equal(t, 12, run.billingRepo.commands[0].InputTokens)
-			require.Equal(t, 4, run.billingRepo.commands[0].OutputTokens)
+			require.Equal(t, compatContentTokens(t, "partial"), run.billingRepo.commands[0].OutputTokens)
 			require.Len(t, run.usageRepo.created, 1)
 		})
 	}
@@ -248,12 +299,84 @@ func TestGatewayCompatibilityHandlers_ZeroUsageCannotEraseDeliveredContent(t *te
 	for _, endpoint := range []string{"chat/completions", "responses"} {
 		t.Run(endpoint, func(t *testing.T) {
 			stream := strings.Replace(compatStreamUsagePartialStream, `"input_tokens":12,"output_tokens":1`, `"input_tokens":0,"output_tokens":0`, 1) + "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":0}}\n\n"
+			const text = "partial response before the upstream disconnect"
+			stream = strings.Replace(stream, `"text":"partial"`, `"text":"`+text+`"`, 1)
 			run := runCompatStreamUsageHandler(t, endpoint, stream, true)
 			run.billingRepo.mu.Lock()
 			defer run.billingRepo.mu.Unlock()
 			require.Len(t, run.billingRepo.commands, 1)
 			require.Positive(t, run.billingRepo.commands[0].InputTokens)
-			require.GreaterOrEqual(t, run.billingRepo.commands[0].OutputTokens, 2)
+			require.Equal(t, compatContentTokens(t, text), run.billingRepo.commands[0].OutputTokens)
 		})
+	}
+}
+
+func TestGatewayHandlersSettleAllObservedAnthropicDeltas(t *testing.T) {
+	for _, endpoint := range []string{"chat/completions", "responses", "messages"} {
+		for _, tc := range []struct {
+			name                      string
+			stream, partial, terminal bool
+			events                    int
+		}{
+			{"buffered_read_error", false, true, false, 200},
+			{"buffered_no_usage", false, false, false, 200},
+			{"client_disconnect_read_error", true, true, false, 201},
+			{"client_disconnect_no_usage", true, false, false, 201},
+			{"client_disconnect_terminal_usage", true, true, true, 201},
+		} {
+			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
+				prelude, _, _ := strings.Cut(compatStreamUsagePartialStream, "event: content_block_delta")
+				if !tc.partial {
+					prelude = strings.Replace(prelude, `,"usage":{"input_tokens":12,"output_tokens":1}`, "", 1)
+				}
+				var upstream, text strings.Builder
+				upstream.WriteString(prelude)
+				for i := range tc.events {
+					delta := fmt.Sprintf("Observed sample %03d. ", i)
+					text.WriteString(delta)
+					fmt.Fprintf(&upstream, "event: content_block_delta\ndata: "+`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`+"\n\n", delta)
+				}
+				want := compatContentTokens(t, text.String())
+				require.Greater(t, want, tc.events)
+				readErr := io.ErrUnexpectedEOF
+				if tc.terminal {
+					upstream.WriteString(compatStreamUsageCompletion)
+					want = 7
+					readErr = nil
+				}
+				marker := ""
+				if tc.stream {
+					marker = "Observed sample 001."
+				}
+				run := runCompatUsageRequest(t, endpoint, upstream.String(), compatUsageRequest{
+					closeUpstream: true, stream: tc.stream, disconnectAt: marker, readErr: readErr,
+				})
+				require.Equal(t, 1, run.upstream.calls)
+				if tc.stream {
+					require.Contains(t, run.rec.Body.String(), "Observed sample 000.")
+				}
+				require.NotContains(t, run.rec.Body.String(), "Observed sample 001.")
+				run.billingRepo.mu.Lock()
+				defer run.billingRepo.mu.Unlock()
+				require.Len(t, run.billingRepo.commands, 1)
+				cmd := run.billingRepo.commands[0]
+				if tc.partial {
+					require.Equal(t, 12, cmd.InputTokens)
+				} else {
+					require.Positive(t, cmd.InputTokens)
+				}
+				require.Equal(t, want, cmd.OutputTokens)
+				require.Len(t, run.usageRepo.created, 1)
+				record := <-run.usageRepo.created
+				require.Equal(t, cmd.OutputTokens, record.OutputTokens)
+				if tc.terminal {
+					require.Nil(t, record.BillingProvenance)
+				} else {
+					require.NotNil(t, record.BillingProvenance)
+					require.Equal(t, string(service.BillingProvenanceFailedEstimated), *record.BillingProvenance)
+				}
+				t.Logf("events=%d billed output=%d", tc.events, cmd.OutputTokens)
+			})
+		}
 	}
 }

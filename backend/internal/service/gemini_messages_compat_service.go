@@ -654,6 +654,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		mappedModel = account.GetMappedModel(req.Model)
 	}
 
+	setStreamSentModel(c, mappedModel)
 	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(body, mappedModel)
 	if err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -1236,6 +1237,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
 		mappedModel = account.GetMappedModel(originalModel)
 	}
+	setStreamSentModel(c, mappedModel)
 	if action != "countTokens" && geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
@@ -1409,7 +1411,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			// countTokens 不因上游链路故障而失败：本地估算兜底，不换号。
 			var failoverErr *UpstreamFailoverError
 			if action == "countTokens" && errors.As(transportErr, &failoverErr) {
-				estimated := estimateGeminiCountTokens(body)
+				estimated := estimateGeminiCountTokensForModel(body, mappedModel)
 				c.JSON(http.StatusOK, map[string]any{"totalTokens": estimated})
 				return &ForwardResult{
 					RequestID:     "",
@@ -1489,7 +1491,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				continue
 			}
 			if action == "countTokens" {
-				estimated := estimateGeminiCountTokens(body)
+				estimated := estimateGeminiCountTokensForModel(body, mappedModel)
 				c.JSON(http.StatusOK, map[string]any{"totalTokens": estimated})
 				return &ForwardResult{
 					RequestID:     "",
@@ -1538,7 +1540,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		// This avoids Gemini SDKs failing hard during preflight token counting.
 		// Checked before error policy so it always works regardless of custom error codes.
 		if action == "countTokens" && isOAuth && isGeminiInsufficientScope(resp.Header, respBody) {
-			estimated := estimateGeminiCountTokens(body)
+			estimated := estimateGeminiCountTokensForModel(body, mappedModel)
 			c.JSON(http.StatusOK, map[string]any{"totalTokens": estimated})
 			return &ForwardResult{
 				RequestID:       requestID,
@@ -2606,11 +2608,16 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 }
 
 func writeSSE(w io.Writer, event string, data any) {
-	if event != "" {
-		_, _ = fmt.Fprintf(w, "event: %s\n", event)
+	b, err := json.Marshal(data)
+	if err != nil {
+		return
 	}
-	b, _ := json.Marshal(data)
-	_, _ = fmt.Fprintf(w, "data: %s\n\n", string(b))
+	if event != "" {
+		if _, err = fmt.Fprintf(w, "event: %s\n", event); err != nil {
+			return
+		}
+	}
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 }
 
 func randomHex(nBytes int) string {
@@ -2870,29 +2877,39 @@ func isGeminiCachedContentNotFound(statusCode int, body []byte) bool {
 	}
 }
 
+func estimateGeminiCountTokensForModel(body []byte, model string) int {
+	if strings.HasPrefix(tokenModelName(model), "claude-") {
+		n, err := estimateClaudeGeminiPrompt(body, model, len(body))
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	return estimateGeminiCountTokens(body)
+}
+
 func estimateGeminiCountTokens(reqBody []byte) int {
+	return estimateGeminiTextParts(reqBody, estimateTokensForText, len(reqBody))
+}
+
+func estimateGeminiTextParts(reqBody []byte, count func(string) int, textLimit int) int {
 	total := 0
 
-	// systemInstruction.parts[].text
-	gjson.GetBytes(reqBody, "systemInstruction.parts").ForEach(func(_, part gjson.Result) bool {
-		if t := strings.TrimSpace(part.Get("text").String()); t != "" {
-			total += estimateTokensForText(t)
+	visit := func(_, part gjson.Result) bool {
+		text := strings.TrimSpace(part.Get("text").String())
+		textLimit -= len(text)
+		if textLimit < 0 {
+			return false
 		}
+		total += count(text)
 		return true
-	})
-
-	// contents[].parts[].text
+	}
+	gjson.GetBytes(reqBody, "systemInstruction.parts").ForEach(visit)
 	gjson.GetBytes(reqBody, "contents").ForEach(func(_, content gjson.Result) bool {
-		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
-			if t := strings.TrimSpace(part.Get("text").String()); t != "" {
-				total += estimateTokensForText(t)
-			}
-			return true
-		})
-		return true
+		content.Get("parts").ForEach(visit)
+		return textLimit >= 0
 	})
-
-	if total < 0 {
+	if textLimit < 0 {
 		return 0
 	}
 	return total

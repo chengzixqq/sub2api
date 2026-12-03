@@ -50,10 +50,12 @@ func (o *upstreamResponseModelObserver) Observe(model string, terminal bool) {
 	}
 	if terminal {
 		o.terminal = model
+		o.outputMeter().observeModel(model)
 		return
 	}
 	if o.first == "" {
 		o.first = model
+		o.outputMeter().observeModel(o.Model())
 	}
 }
 

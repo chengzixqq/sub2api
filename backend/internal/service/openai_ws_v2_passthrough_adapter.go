@@ -1184,6 +1184,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	failureAccountSideEffectsApplied := false
 	var turnsBeforeTerminalWrite int32 // upstream reader, while holding the terminal-write lock
+	turnMeter := &StreamOutputMeter{budget: &processStreamBuffers}
+	// RunEntry joins the upstream reader before returning.
+	defer func() { turnMeter.Release() }()
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1234,7 +1237,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					truncateOpenAIWSLogValue(usageRaw, openAIWSLogValueMaxLen),
 				)
 			},
-			ObserveTurnOutput: usageMeta.observeTurnOutput,
+			ObserveTurnOutput:     usageMeta.observeTurnOutput,
+			ObserveDeliveredDelta: func(eventType string, payload []byte) { turnMeter.observeOpenAI(payload, eventType) },
 			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
 				turnNo := int(completedTurns.Add(1))
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
@@ -1275,6 +1279,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					Duration:                      turn.Duration,
 					FirstTokenMs:                  turn.FirstTokenMs,
 				}
+				turnResult.estimateWSTurnOutput(account, turnMeter, turnUpstreamModel)
+				turnMeter.Release()
+				turnMeter = &StreamOutputMeter{budget: &processStreamBuffers}
 				logOpenAIWSV2Passthrough(
 					"relay_turn_completed account_id=%d turn=%d request_id=%s terminal_event=%s turn_requested_model=%s turn_upstream_model=%s duration_ms=%d first_token_ms=%d input_tokens=%d output_tokens=%d cache_read_tokens=%d",
 					account.ID,

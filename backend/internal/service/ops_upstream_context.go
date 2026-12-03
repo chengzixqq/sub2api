@@ -97,6 +97,7 @@ func SetOpsUpstreamModel(c *gin.Context, model string) {
 		return
 	}
 	if model = strings.TrimSpace(model); model != "" {
+		setStreamSentModel(c, model)
 		c.Set(OpsUpstreamModelKey, model)
 	}
 }

@@ -69,7 +69,7 @@ func TestBillingSettlementGuard(t *testing.T) {
 	t.Run("unsettled failure settles exactly once", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 900 },
+			estimatedPromptTokens: func(string) int { return 900 },
 			sink: func(d service.FailureBillingDecision, _ *service.Account) {
 				called++
 				assert.True(t, d.Billable)
@@ -88,7 +88,7 @@ func TestBillingSettlementGuard(t *testing.T) {
 	t.Run("zero delivery failure is not billed", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 900 },
+			estimatedPromptTokens: func(string) int { return 900 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 7})
@@ -106,7 +106,7 @@ func TestBillingSettlementGuard(t *testing.T) {
 	t.Run("credential failure is not billed", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 900 },
+			estimatedPromptTokens: func(string) int { return 900 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 7})
@@ -118,7 +118,7 @@ func TestBillingSettlementGuard(t *testing.T) {
 	t.Run("no attempted account cannot be billed", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 900 },
+			estimatedPromptTokens: func(string) int { return 900 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.Flush()
@@ -128,7 +128,7 @@ func TestBillingSettlementGuard(t *testing.T) {
 	t.Run("estimator is not evaluated on the success hot path", func(t *testing.T) {
 		estimatorCalls := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int {
+			estimatedPromptTokens: func(string) int {
 				estimatorCalls++
 				return 900
 			},
@@ -177,7 +177,7 @@ func TestBillingSettlementGuardUpstreamUsageOnly(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
 			upstreamUsageOnly:     true,
-			estimatedPromptTokens: func() int { return 900 },
+			estimatedPromptTokens: func(string) int { return 900 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 7})
@@ -229,7 +229,7 @@ func TestBillingSettlementGuardNonFailoverError(t *testing.T) {
 	t.Run("local rejection before upstream is not billed", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 120000 },
+			estimatedPromptTokens: func(string) int { return 120000 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 7, Platform: service.PlatformAnthropic})
@@ -245,7 +245,7 @@ func TestBillingSettlementGuardNonFailoverError(t *testing.T) {
 		called := 0
 		var got service.FailureBillingDecision
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 1000 },
+			estimatedPromptTokens: func(string) int { return 1000 },
 			sink: func(d service.FailureBillingDecision, _ *service.Account) {
 				called++
 				got = d
@@ -291,7 +291,7 @@ func TestBillingSettlementGuardOutputStartedSnapshot(t *testing.T) {
 
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 5000 },
+			estimatedPromptTokens: func(string) int { return 5000 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 7, Platform: service.PlatformAnthropic})
@@ -329,7 +329,7 @@ func TestBillingSettlementGuardOutputStartedSnapshot(t *testing.T) {
 		called := 0
 		var got service.FailureBillingDecision
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 5000 },
+			estimatedPromptTokens: func(string) int { return 5000 },
 			sink: func(d service.FailureBillingDecision, _ *service.Account) {
 				called++
 				got = d
@@ -459,7 +459,7 @@ func TestBillingSettlementGuardHungStreamWithoutDeliveryFlagIsNotBilled(t *testi
 
 	called := 0
 	g := newBillingSettlementGuard(guardDeps{
-		estimatedPromptTokens: func() int { return 120000 },
+		estimatedPromptTokens: func(string) int { return 120000 },
 		sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 	})
 	g.ObserveAttempt(&service.Account{ID: 7, Platform: service.PlatformAnthropic})
@@ -499,7 +499,7 @@ func TestBillingSettlementGuardPartialUsage(t *testing.T) {
 	t.Run("final attempt real usage wins over estimate", func(t *testing.T) {
 		var got service.FailureBillingDecision
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 9999 },
+			estimatedPromptTokens: func(string) int { return 9999 },
 			sink:                  func(d service.FailureBillingDecision, _ *service.Account) { got = d },
 		})
 		g.ObserveAttempt(&service.Account{ID: 1})
@@ -519,7 +519,7 @@ func TestBillingSettlementGuardPartialUsage(t *testing.T) {
 	t.Run("retry resets prior attempt outcome and usage", func(t *testing.T) {
 		called := 0
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 9999 },
+			estimatedPromptTokens: func(string) int { return 9999 },
 			sink:                  func(service.FailureBillingDecision, *service.Account) { called++ },
 		})
 		g.ObserveAttempt(&service.Account{ID: 1})
@@ -536,7 +536,7 @@ func TestBillingSettlementGuardPartialUsage(t *testing.T) {
 	t.Run("later non failover error clears stale failover classification", func(t *testing.T) {
 		var got service.FailureBillingDecision
 		g := newBillingSettlementGuard(guardDeps{
-			estimatedPromptTokens: func() int { return 21 },
+			estimatedPromptTokens: func(string) int { return 21 },
 			sink:                  func(d service.FailureBillingDecision, _ *service.Account) { got = d },
 		})
 		g.ObserveAttempt(&service.Account{ID: 1})
@@ -771,7 +771,7 @@ func TestOpenAISettlementUsesFinalAttemptUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newBillingSettlementGuard(guardDeps{
 				upstreamUsageOnly: tc.only,
-				estimatedPromptTokens: func() int {
+				estimatedPromptTokens: func(string) int {
 					require.NotEmpty(t, tc.wantProvenance, "estimate should be lazy")
 					return 12
 				},
@@ -806,7 +806,7 @@ func TestUpstreamUsageOnlySkipsFailureEstimators(t *testing.T) {
 		return 0
 	}
 	g := newBillingSettlementGuard(guardDeps{
-		upstreamUsageOnly: true, estimatedPromptTokens: unexpected, observedEvents: unexpected,
+		upstreamUsageOnly: true, estimatedPromptTokens: func(string) int { return unexpected() }, observedEvents: unexpected,
 		sink: func(service.FailureBillingDecision, *service.Account) {},
 	})
 	g.ObserveAttempt(&service.Account{Platform: service.PlatformOpenAI})
@@ -830,7 +830,7 @@ func TestUnclassifiedOpenAIUsageSettlement(t *testing.T) {
 		{"upstream only", service.OpenAIUsage{ReportedOutputFloor: 7}, 12, true, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newBillingSettlementGuard(guardDeps{estimatedPromptTokens: func() int { return 6 }, observedEvents: func() int { return tc.events }, upstreamUsageOnly: tc.only})
+			g := newBillingSettlementGuard(guardDeps{estimatedPromptTokens: func(string) int { return 6 }, observedEvents: func() int { return tc.events }, upstreamUsageOnly: tc.only})
 			g.ObserveAttempt(&service.Account{Platform: service.PlatformOpenAI})
 			raw := &service.OpenAIForwardResult{Usage: tc.usage}
 			g.ObserveOpenAIForwardResult(raw)
@@ -843,7 +843,7 @@ func TestUnclassifiedOpenAIUsageSettlement(t *testing.T) {
 }
 
 func TestOpenAIImageCountSkipsTokenEstimate(t *testing.T) {
-	g := newBillingSettlementGuard(guardDeps{estimatedPromptTokens: func() int {
+	g := newBillingSettlementGuard(guardDeps{estimatedPromptTokens: func(string) int {
 		t.Fatal("counted image triggered a token estimate")
 		return 0
 	}})
@@ -863,7 +863,7 @@ func TestRetainedOpenAIUsagePreservesDetailsAndGatesEstimation(t *testing.T) {
 	}{{"delivered", true, false, 236, 25}, {"not delivered", false, false, 75, 13}, {"upstream only", true, true, 75, 13}} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newBillingSettlementGuard(guardDeps{upstreamUsageOnly: tc.only,
-				estimatedPromptTokens: func() int { require.True(t, tc.delivered && !tc.only); return 205 },
+				estimatedPromptTokens: func(string) int { require.True(t, tc.delivered && !tc.only); return 205 },
 				observedEvents:        func() int { require.True(t, tc.delivered && !tc.only); return 21 },
 			})
 			g.ObserveAttempt(&service.Account{Platform: service.PlatformOpenAI})
@@ -881,7 +881,7 @@ func TestRetainedOpenAIUsagePreservesDetailsAndGatesEstimation(t *testing.T) {
 
 func TestRetainedOutputFloorWithoutClientContent(t *testing.T) {
 	g := newBillingSettlementGuard(guardDeps{
-		estimatedPromptTokens: func() int { t.Fatal("empty delivery must keep the upstream report"); return 0 },
+		estimatedPromptTokens: func(string) int { t.Fatal("empty delivery must keep the upstream report"); return 0 },
 	})
 	g.ObserveAttempt(&service.Account{Platform: service.PlatformOpenAI})
 	result := &service.OpenAIForwardResult{Usage: service.OpenAIUsage{
@@ -904,4 +904,29 @@ func TestWSImageTurnUsesRequestedImageTariff(t *testing.T) {
 	require.Equal(t, "gpt-image-1", billed.BillingModel)
 	require.Equal(t, "1024x1024", billed.ImageInputSize)
 	require.Equal(t, result.Usage, billed.Usage)
+}
+
+func TestAnthropicDisconnectSettlementPreservesRawUsage(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		g := newBillingSettlementGuard(guardDeps{
+			upstreamUsageOnly: only,
+			meter: func() service.StreamOutputMeterSnapshot {
+				require.False(t, only, "upstream-only billing should skip local estimation")
+				return service.StreamOutputMeterSnapshot{Accepted: true, ContentEvents: 10, MeteredOutputTokens: 50}
+			},
+		})
+		result := &service.ForwardResult{ClientDisconnect: true, Usage: service.ClaudeUsage{InputTokens: 12, OutputTokens: 1}}
+		g.ObserveAttempt(&service.Account{Platform: service.PlatformAnthropic})
+		billed, provenance := g.anthropicDisconnectSettlementResult(result)
+		require.Equal(t, 1, result.Usage.OutputTokens)
+		require.Equal(t, 12, billed.Usage.InputTokens)
+		if only {
+			require.Same(t, result, billed)
+			require.Nil(t, provenance)
+		} else {
+			require.Equal(t, 50, billed.Usage.OutputTokens)
+			require.NotNil(t, provenance)
+			require.Equal(t, string(service.BillingProvenanceFailedEstimated), *provenance)
+		}
+	}
 }

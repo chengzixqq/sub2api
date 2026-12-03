@@ -2,40 +2,24 @@ package service
 
 import (
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
-// EstimateFailurePromptTokens 在上游未返回 usage 时估算请求侧 token 数,供失败
-// 请求计费使用。复用各平台既有估算器;只有请求体为空时才直接返回 0,其余情况
-// (含 JSON 不合法、缺 model、内容形状不支持等解析失败)一律退回粗略的文本长度
-// 估算,而不是记 0——失败请求本就容易中途被截断而解析失败,记 0 会让这个功能
-// 漏掉它主要想覆盖的场景。粗估前会先剥离请求体里内联的 base64 负载,避免把
-// 图片二进制当文本按字符计费。
-//
-// 纯函数:不做 IO、不读时钟、不写日志、不改写 body。任何畸形/空请求体都是
-// 预期输入而非错误,统一返回非负值。
+// EstimateFailurePromptTokens accepts already-routed bodies. Synthetic probes
+// pass bare text (or model-free Gemini parts) and keep their original estimator.
+// Live billing supplies the server's model independently of inbound aliases.
 func EstimateFailurePromptTokens(platform string, body []byte) int {
-	if len(body) == 0 {
+	if len(body) == 0 || len(body) > maxEstimableBodyBytes {
 		return 0
 	}
-
-	estimated := 0
-	switch platform {
-	case PlatformGemini, PlatformAntigravity:
-		// Antigravity 复用 Gemini 的请求形状,共用同一个估算器。
-		estimated = estimateGeminiCountTokens(body)
-	default:
-		if n, err := EstimateGrokCountTokens(body); err == nil {
-			estimated = n
-		} else {
-			// 请求体不是 Anthropic 形状时退回纯文本启发式,仍好过记 0。
-			estimated = estimateFallbackText(body)
-		}
+	if model := gjson.Get(openAIWSPayloadStringView(body), "model").Str; model != "" {
+		return EstimateFailurePromptTokensForModel(platform, model, body)
 	}
-
-	if estimated < 0 {
-		return 0
+	if platform == PlatformGemini || platform == PlatformAntigravity {
+		return estimateGeminiCountTokens(body)
 	}
-	return estimated
+	return estimateFallbackText(body)
 }
 
 // maxEstimableBodyBytes 是走粗估路径的请求体上限,超过就直接返回 0(=估算不了),
@@ -73,6 +57,10 @@ const maxEstimableTextBytes = 8 << 20
 // 统计无法区分二进制与文本——能区分的是端点:图片/multipart 端点按张计费,
 // 本来就不该走 token 估算。这道防线在调用方(端点白名单),不在这里。
 func estimateFallbackText(body []byte) int {
+	return estimateFallbackTextWith(body, estimateTokensForText)
+}
+
+func estimateFallbackTextWith(body []byte, count func(string) int) int {
 	if len(body) > maxEstimableBodyBytes {
 		return 0
 	}
@@ -82,7 +70,7 @@ func estimateFallbackText(body []byte) int {
 	if len(stripped) > maxEstimableTextBytes {
 		return 0
 	}
-	return estimateTokensForText(stripped)
+	return count(stripped)
 }
 
 // minStrippedBase64Run 是会被当作内联二进制负载整段丢弃的 base64 连续串的最小

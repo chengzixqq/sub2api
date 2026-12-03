@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claudetok"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tiktoken-go/tokenizer"
@@ -84,23 +85,23 @@ func TestStreamOutputMeterTokenizers(t *testing.T) {
 		{"emoji", "🙂🎉🍊🚀🙃"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var m StreamOutputMeter
-			meterClaudeText(&m, tc.s)
 			a, err := cl.Count(tc.s)
 			require.NoError(t, err)
 			b, err := o.Count(tc.s)
 			require.NoError(t, err)
-			est := m.Snapshot().MeteredOutputTokens
-			t.Logf("meter=%d cl100k=%d o200k=%d", est, a, b)
-			require.GreaterOrEqual(t, est, max(a, b))
-			runes := []rune(tc.s)
-			for width := 1; width < len(runes); width++ {
-				var split StreamOutputMeter
-				for start := 0; start < len(runes); start += width {
-					meterClaudeText(&split, string(runes[start:min(start+width, len(runes))]))
+			claude, err := claudetok.CountText(tc.s, claudetok.FamilyV48)
+			require.NoError(t, err)
+			for model, ref := range map[string]int{"gpt-4": a, "gpt-5": b, "claude-opus-5": claude} {
+				runes := []rune(tc.s)
+				for width := 1; width <= len(runes); width++ {
+					m := &StreamOutputMeter{budget: &processStreamBuffers}
+					for start := 0; start < len(runes); start += width {
+						meterClaudeText(m, string(runes[start:min(start+width, len(runes))]))
+					}
+					snap := m.SnapshotForModel(model)
+					m.Release()
+					require.Equal(t, max(ref, snap.ContentEvents), snap.MeteredOutputTokens, "%s width %d", model, width)
 				}
-				snapshot := split.Snapshot()
-				require.Equal(t, max(est, snapshot.ContentEvents), snapshot.MeteredOutputTokens, "frame width %d", width)
 			}
 		})
 	}
@@ -113,7 +114,7 @@ func TestStreamOutputMeterEscapesAndSplits(t *testing.T) {
 		meterClaudeText(&split, s)
 	}
 	require.Equal(t, m.Snapshot().MeteredOutputTokens, split.Snapshot().MeteredOutputTokens)
-	require.GreaterOrEqual(t, m.Snapshot().MeteredOutputTokens, 9)
+	require.GreaterOrEqual(t, m.Snapshot().MeteredOutputTokens, split.Snapshot().ContentEvents)
 }
 func TestStreamOutputMeterProtocols(t *testing.T) {
 	for _, tc := range []struct {
@@ -186,7 +187,7 @@ func TestResponsesMeterDeltaTypes(t *testing.T) {
 	for _, typ := range []string{"response.output_text.delta", "response.refusal.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.function_call_arguments.delta", "response.custom_tool_call_input.delta"} {
 		var m StreamOutputMeter
 		m.observeOpenAI([]byte(`{"delta":"abcdef"}`), typ)
-		require.Equal(t, 3, m.Snapshot().MeteredOutputTokens, typ)
+		require.Equal(t, 1, m.Snapshot().ContentEvents, typ)
 	}
 }
 
@@ -199,7 +200,12 @@ func TestAttemptMeterIsolatedFromLateFrames(t *testing.T) {
 	current := beginUpstreamResponseModelObservation(c)
 	previous.ObserveAnthropic([]byte(`{"type":"message_delta","usage":{"output_tokens":99}}`))
 	current.ObserveAnthropic([]byte(`{"type":"content_block_delta","delta":{"text":"abcdef"}}`))
-	require.Equal(t, StreamOutputMeterSnapshot{MeteredOutputTokens: 3, ContentEvents: 1, Accepted: true}, StreamOutputMeterFor(c).Snapshot())
+	snap := StreamOutputMeterFor(c).Snapshot()
+	require.Equal(t, 1, snap.ContentEvents)
+	require.True(t, snap.Accepted)
+	require.False(t, snap.TerminalUsageSeen)
+	require.Zero(t, snap.ReportedPartialOutput)
+	StreamOutputMeterFor(c).Release()
 	require.True(t, previous.meter.Snapshot().TerminalUsageSeen)
 }
 
@@ -207,7 +213,7 @@ func TestStreamOutputMeterSplitEventFloor(t *testing.T) {
 	text := "abcdef"
 	var whole StreamOutputMeter
 	meterClaudeText(&whole, text)
-	require.Equal(t, 3, whole.Snapshot().MeteredOutputTokens)
+	count := whole.Snapshot().MeteredOutputTokens
 	for mask := 0; mask < 1<<(len(text)-1); mask++ {
 		var split StreamOutputMeter
 		start := 0
@@ -219,6 +225,6 @@ func TestStreamOutputMeterSplitEventFloor(t *testing.T) {
 		}
 		meterClaudeText(&split, text[start:])
 		s := split.Snapshot()
-		require.Equal(t, max(3, s.ContentEvents), s.MeteredOutputTokens)
+		require.Equal(t, max(count, s.ContentEvents), s.MeteredOutputTokens)
 	}
 }

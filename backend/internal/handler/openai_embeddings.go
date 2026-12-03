@@ -137,8 +137,8 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 		attemptContext:    c,
 		openAIFamily:      true,
 		upstreamUsageOnly: failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil),
-		estimatedPromptTokens: func() int {
-			return service.EstimateFailurePromptTokens(service.PlatformOpenAI, body)
+		estimatedPromptTokens: func(model string) int {
+			return service.EstimateFailurePromptTokensForModel(service.PlatformOpenAI, model, body)
 		},
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{
 			APIKey:              apiKey,

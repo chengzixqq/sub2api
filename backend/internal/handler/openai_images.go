@@ -446,8 +446,8 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		if result != nil && result.Usage.RetainedAfterZero && result.ClientContentDelivered {
 			// Use the decoded prompt for both JSON and multipart image requests.
 			// Uploaded image bytes never enter the text estimator.
-			guard.deps.estimatedPromptTokens = func() int {
-				return service.EstimateFailurePromptTokens(service.PlatformOpenAI, []byte(parsed.Prompt))
+			guard.deps.estimatedPromptTokens = func(model string) int {
+				return service.EstimateFailurePromptTokensForModel(service.PlatformOpenAI, model, []byte(parsed.Prompt))
 			}
 			billingResult, provenance = guard.openAISettlementResult(result)
 		}

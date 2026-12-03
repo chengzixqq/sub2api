@@ -53,7 +53,7 @@ func TestFailoverSettlesReportedAttemptsOnSuccess(t *testing.T) {
 func TestGuardFreezesOutputBeforeErrorResponseAndRetry(t *testing.T) {
 	var rows []service.FailureBillingDecision
 	snap := service.StreamOutputMeterSnapshot{Accepted: true, MeteredOutputTokens: 17}
-	g := newBillingSettlementGuard(guardDeps{meter: func() service.StreamOutputMeterSnapshot { return snap }, estimatedPromptTokens: func() int { return 12 }, sink: func(d service.FailureBillingDecision, _ *service.Account) { rows = append(rows, d) }})
+	g := newBillingSettlementGuard(guardDeps{meter: func() service.StreamOutputMeterSnapshot { return snap }, estimatedPromptTokens: func(string) int { return 12 }, sink: func(d service.FailureBillingDecision, _ *service.Account) { rows = append(rows, d) }})
 	g.ObserveAttempt(&service.Account{ID: 1})
 	g.ObserveForwardOutcome(errors.New("empty"), false)
 	g.ObserveAttempt(&service.Account{ID: 2})

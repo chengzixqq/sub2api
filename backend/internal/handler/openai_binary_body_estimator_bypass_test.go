@@ -69,7 +69,7 @@ func TestOpenAIBinaryBodyEndpointsBypassPromptEstimator(t *testing.T) {
 // 上面的 AST 测试只保证"接的是这个函数"，这条保证"这个函数确实不估算"——
 // 若日后有人把它改成真的去调估算器，AST 测试仍会绿，只有本测试会 FAIL。
 func TestOpenAIBinaryBodyEndpointPromptTokensIsZero(t *testing.T) {
-	assert.Equal(t, 0, openAIBinaryBodyEndpointPromptTokens(),
+	assert.Equal(t, 0, openAIBinaryBodyEndpointPromptTokens(""),
 		"openAIBinaryBodyEndpointPromptTokens 必须恒定返回 0：它存在的唯一目的就是"+
 			"让 multipart/二进制端点完全不进入 prompt token 估算")
 }
@@ -97,7 +97,7 @@ func TestEstimateFailurePromptTokensOverchargesOnBinaryBody(t *testing.T) {
 		body = append(body, byte(i%64), 0x00)
 	}
 
-	got := service.EstimateFailurePromptTokens(service.PlatformOpenAI, body)
+	got := service.EstimateFailurePromptTokensForModel(service.PlatformOpenAI, "", body)
 
 	assert.Greater(t, got, 100_000,
 		"前提失效：EstimateFailurePromptTokens 对 1 MiB 原始二进制 multipart 体只估出了 "+

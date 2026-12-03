@@ -74,8 +74,14 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	case "generateContent", "streamGenerateContent":
 		// ok
 	case "countTokens":
-		// 直接返回空值，不透传上游
-		c.JSON(http.StatusOK, map[string]any{"totalTokens": 0})
+		// Claude routes have an offline vocabulary. Other routes retain the
+		// existing native countTokens placeholder.
+		model := s.getMappedModelForThinkingLevel(account, originalModel, geminiThinkingLevelFromBody(body))
+		total := 0
+		if strings.HasPrefix(tokenModelName(model), "claude-") {
+			total = estimateGeminiCountTokensForModel(body, model)
+		}
+		c.JSON(http.StatusOK, map[string]any{"totalTokens": total})
 		return &ForwardResult{
 			RequestID:    "",
 			Usage:        ClaudeUsage{},
@@ -102,6 +108,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
 	forwardedModel := mappedModel
+	setStreamSentModel(c, forwardedModel)
 
 	// 获取 access_token
 	if s.tokenProvider == nil {
@@ -218,6 +225,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 							_ = resp.Body.Close()
 							resp = fallbackResp
 							forwardedModel = fallbackModel
+							setStreamSentModel(c, forwardedModel)
 						} else if fallbackResp != nil {
 							_ = fallbackResp.Body.Close()
 						}

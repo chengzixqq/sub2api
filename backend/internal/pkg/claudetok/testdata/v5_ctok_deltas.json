@@ -1,0 +1,24 @@
+{
+  "rosetta": {
+    "rcea85d8cf3c": 1,
+    "rc3a33d50c2d": 4,
+    "rce139a3ae00": 1,
+    "rcbfa8e5a1a4": 1,
+    "rccbe13bd396": 1,
+    "rc816378d3ef": 1,
+    "rcae3736e5b8": 1,
+    "rc90289f00d1": 1,
+    "rc70d4c1cee1": 1,
+    "rc6e5eb8546b": 1,
+    "rcb57cd8c158": 1,
+    "rccbe8d1c3ee": 1,
+    "rc6ca36be034": 1,
+    "rc70d6620a8b": 1,
+    "rc6d23dedb28": 1,
+    "rcafef4807e8": 1
+  },
+  "rosetta_holdout": {
+    "rh954933be90": 1,
+    "rhac47bc6bba": 1
+  }
+}

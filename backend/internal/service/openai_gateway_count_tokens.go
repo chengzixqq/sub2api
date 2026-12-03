@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -34,6 +36,7 @@ type openAIInputTokensCountRequest struct {
 
 type openAIInputTokensCountPrepared struct {
 	Request         openAIInputTokensCountRequest
+	AnthropicBody   []byte // Borrowed until the count_tokens request returns.
 	OriginalModel   string
 	NormalizedModel string
 	BillingModel    string
@@ -174,10 +177,20 @@ func isOpenAIResponsesInputTokensUnsupported(account *Account, statusCode int, b
 	return account != nil && account.Type == AccountTypeOAuth && isOpenAIOAuthInputTokensUnsupported(statusCode, body)
 }
 
+func estimatePreparedInputTokens(prepared *openAIInputTokensCountPrepared) (int, error) {
+	if strings.HasPrefix(tokenModelName(prepared.UpstreamModel), "claude-") {
+		if prepared.AnthropicBody != nil {
+			return estimateClaudePrompt(prepared.AnthropicBody, prepared.UpstreamModel, len(prepared.AnthropicBody))
+		}
+		return estimateClaudeResponses(prepared.Request, math.MaxInt)
+	}
+	return estimateOpenAIInputTokens(prepared.Request)
+}
+
 func writeOpenAIResponsesInputTokensFallback(c *gin.Context, account *Account, prepared *openAIInputTokensCountPrepared, statusCode int, reason string) {
 	estimated := openAIInputTokensFallbackMinimum
 	if prepared != nil {
-		if got, err := estimateOpenAIInputTokens(prepared.Request); err == nil && got > 0 {
+		if got, err := estimatePreparedInputTokens(prepared); err == nil && got > 0 {
 			estimated = got
 		}
 	}
@@ -215,15 +228,31 @@ func writeOpenAIResponsesInputTokensError(c *gin.Context, status int, errType, m
 // locally. Grok does not expose a compatible token-counting endpoint, so this
 // path deliberately avoids account selection, credentials, and upstream calls.
 func EstimateGrokCountTokens(body []byte) (int, error) {
-	return estimateAnthropicCountTokensLocally(body)
+	return estimateAnthropicCountTokensLocally(body, "")
 }
 
-// estimateAnthropicCountTokensLocally 走 Anthropic→Responses→tiktoken 链本地估算
-// count_tokens，不发任何上游请求（上游无兼容端点的平台使用）。
-func estimateAnthropicCountTokensLocally(body []byte) (int, error) {
+// estimateAnthropicCountTokensLocally counts the Anthropic envelope using the mapped upstream model.
+func estimateAnthropicCountTokensLocally(body []byte, upstreamModel string) (int, error) {
+	if strings.HasPrefix(tokenModelName(upstreamModel), "claude-") {
+		if strings.TrimSpace(gjson.GetBytes(body, "model").Str) == "" {
+			return 0, fmt.Errorf("parse anthropic count_tokens request: model is required")
+		}
+		n, err := estimateClaudePrompt(body, upstreamModel, len(body))
+		if err != nil {
+			return 0, err
+		}
+		return max(openAIInputTokensFallbackMinimum, n), nil
+	}
+	return estimateAnthropicWithTiktoken(body, "", false)
+}
+
+func estimateAnthropicWithTiktoken(body []byte, model string, bounded bool) (int, error) {
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
 		return 0, fmt.Errorf("parse anthropic count_tokens request: %w", err)
+	}
+	if strings.TrimSpace(anthropicReq.Model) == "" && bounded {
+		anthropicReq.Model = model
 	}
 	if strings.TrimSpace(anthropicReq.Model) == "" {
 		return 0, fmt.Errorf("parse anthropic count_tokens request: model is required")
@@ -234,8 +263,14 @@ func estimateAnthropicCountTokensLocally(body []byte) (int, error) {
 		return 0, fmt.Errorf("convert anthropic request to responses: %w", err)
 	}
 
-	estimated, err := estimateOpenAIInputTokens(openAIInputTokensCountRequest{
-		Model:        anthropicReq.Model,
+	count := estimateOpenAIInputTokens
+	if bounded {
+		count = estimateBoundedOpenAIInput
+	} else {
+		model = anthropicReq.Model
+	}
+	estimated, err := count(openAIInputTokensCountRequest{
+		Model:        model,
 		Instructions: responsesReq.Instructions,
 		Input:        responsesReq.Input,
 		Tools:        responsesReq.Tools,
@@ -270,9 +305,9 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 	// （且注明 anthropic-version 头被忽略），聚合网关 OpenModel 明确标注
 	// count_tokens 为 "Anthropic only"，Kimi/智谱亦无任何文档承诺。转发上游
 	// 只会常态 404，且错误还会流入账号处置逻辑误伤整账号调度；Claude Code
-	// 高频调用此端点，本地 tiktoken 估算是与 Grok 一致的既有方案。
+	// 此端点按实际映射的上游模型选择本地估算器。
 	if account.IsMultiProtocolAPIKey() {
-		estimated, err := estimateAnthropicCountTokensLocally(body)
+		estimated, err := estimateAnthropicCountTokensLocally(body, resolveMappedUpstreamModel(account, body, defaultMappedModel))
 		if err != nil {
 			writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 			return fmt.Errorf("count_tokens: estimate cn provider input tokens: %w", err)
@@ -414,6 +449,7 @@ func prepareOpenAIInputTokensCountRequest(
 	}
 
 	return &openAIInputTokensCountPrepared{
+		AnthropicBody: body,
 		Request: openAIInputTokensCountRequest{
 			Model:        upstreamModel,
 			Instructions: responsesReq.Instructions,
@@ -495,18 +531,18 @@ func isOpenAIInputTokensUnsupported(statusCode int, body []byte) bool {
 
 func writeOpenAIOAuthInputTokensFallback(c *gin.Context, account *Account, prepared *openAIInputTokensCountPrepared, statusCode int) {
 	estimated := openAIInputTokensFallbackMinimum
-	if got, err := estimateOpenAIInputTokens(prepared.Request); err == nil {
+	if got, err := estimatePreparedInputTokens(prepared); err == nil {
 		if got > 0 {
 			estimated = got
 		}
-		logger.L().Info("openai count_tokens: oauth fallback to local tiktoken estimate",
+		logger.L().Info("openai count_tokens: oauth fallback to local estimate",
 			zap.Int64("account_id", account.ID),
 			zap.Int("upstream_status", statusCode),
 			zap.Int("estimated_input_tokens", estimated),
 			zap.String("upstream_model", prepared.UpstreamModel),
 		)
 	} else {
-		logger.L().Warn("openai count_tokens: oauth local tiktoken fallback failed, using minimum estimate",
+		logger.L().Warn("openai count_tokens: oauth local fallback failed, using minimum estimate",
 			zap.Int64("account_id", account.ID),
 			zap.Int("upstream_status", statusCode),
 			zap.Int("estimated_input_tokens", estimated),
@@ -563,11 +599,15 @@ func isHTMLResponse(body []byte) bool {
 }
 
 func estimateOpenAIInputTokens(req openAIInputTokensCountRequest) (int, error) {
-	codec, err := openAIInputTokensCodecForModel(req.Model)
+	codec, err := openAIInputTokensCounterForModel(req.Model)
 	if err != nil {
 		return 0, err
 	}
 
+	return countOpenAIInputTokens(req, codec)
+}
+
+func countOpenAIInputTokens(req openAIInputTokensCountRequest, codec textTokenCounter) (int, error) {
 	total := 0
 	addCount := func(text string) error {
 		text = strings.TrimSpace(text)
@@ -616,7 +656,7 @@ func estimateOpenAIInputTokens(req openAIInputTokensCountRequest) (int, error) {
 	return total, nil
 }
 
-func estimateOpenAIInputTokensForInput(codec tokenizer.Codec, raw json.RawMessage) (int, error) {
+func estimateOpenAIInputTokensForInput(codec textTokenCounter, raw json.RawMessage) (int, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return 0, nil
 	}
@@ -638,7 +678,7 @@ func estimateOpenAIInputTokensForInput(codec tokenizer.Codec, raw json.RawMessag
 	return codec.Count(compacted)
 }
 
-func estimateOpenAIInputTokensForInputItems(codec tokenizer.Codec, items []apicompat.ResponsesInputItem) (int, error) {
+func estimateOpenAIInputTokensForInputItems(codec textTokenCounter, items []apicompat.ResponsesInputItem) (int, error) {
 	total := 0
 	countText := func(text string) error {
 		text = strings.TrimSpace(text)
@@ -730,7 +770,7 @@ func estimateOpenAIInputImageText(imageURL string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "data:") {
+	if len(trimmed) >= len("data:") && strings.EqualFold(trimmed[:len("data:")], "data:") {
 		if comma := strings.Index(trimmed, ","); comma > 0 {
 			return trimmed[:comma]
 		}
@@ -749,12 +789,17 @@ func compactOpenAIInputTokensJSON(raw json.RawMessage) (string, error) {
 	return buf.String(), nil
 }
 
-func openAIInputTokensCodecForModel(model string) (tokenizer.Codec, error) {
+// Count uses the immutable vocabulary and a concurrency-safe regexp runner.
+// Only Count is used on these shared codecs (Decode lazily builds a reverse map).
+var cl100kCounter = sync.OnceValues(func() (textTokenCounter, error) { return newSafeTiktokenCounter(tokenizer.Cl100kBase) })
+var o200kCounter = sync.OnceValues(func() (textTokenCounter, error) { return newSafeTiktokenCounter(tokenizer.O200kBase) })
+
+func openAIInputTokensCounterForModel(model string) (textTokenCounter, error) {
 	switch openAIInputTokensEncodingForModel(model) {
 	case tokenizer.Cl100kBase:
-		return tokenizer.Get(tokenizer.Cl100kBase)
+		return cl100kCounter()
 	default:
-		return tokenizer.Get(tokenizer.O200kBase)
+		return o200kCounter()
 	}
 }
 

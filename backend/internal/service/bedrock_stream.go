@@ -120,6 +120,7 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 		intervalCh = intervalTicker.C
 	}
 
+	meter := lookupStreamOutputMeter(c)
 	for {
 		select {
 		case ev, ok := <-events:
@@ -158,7 +159,10 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 			// 同时移除该字段避免透传给客户端
 			raw := sseData
 			sseData, metrics := transformBedrockInvocationMetrics(raw)
-			lookupStreamOutputMeter(c).observeAnthropic(sseData)
+			meter.observeAnthropic(sseData)
+			if name := firstValidTrimmedGJSONString(sseData, "message.model", "model"); name != "" {
+				meter.observeModel(normalizeObservedUpstreamResponseModel(name))
+			}
 			markClaudeContentDelivery(c, openAIWSPayloadStringView(sseData))
 			event := gjson.ParseBytes(sseData)
 			eventType := event.Get("type").String()
