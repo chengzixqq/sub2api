@@ -54,38 +54,76 @@ var metadataAzureV4 = netip.MustParseAddr("168.63.129.16")
 var metadataNAT64 = netip.MustParseAddr("64:ff9b::a9fe:a9fe")
 
 func (p Policy) BlocksIP(ip netip.Addr) bool {
+	return p.ipBlockReason(ip) != ""
+}
+
+func (p Policy) ipBlockReason(ip netip.Addr) string {
 	ip = ip.WithZone("").Unmap()
-	if !ip.IsValid() || ip.IsLinkLocalUnicast() || ip == metadataV4 || ip == metadataV6 || ip == metadataAzureV4 || ip == metadataNAT64 {
-		return true
+	switch {
+	case !ip.IsValid():
+		return "invalid_host"
+	case ip == metadataAWSv4 || ip == metadataV4 || ip == metadataV6 || ip == metadataAzureV4 || ip == metadataNAT64:
+		return "metadata"
+	case ip.IsLinkLocalUnicast():
+		return "link_local"
 	}
 	if p == NoPrivateTarget {
-		return ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalMulticast()
+		if ip.IsPrivate() {
+			return "private"
+		}
+		if ip.IsLoopback() {
+			return "loopback"
+		}
+		if ip.IsUnspecified() {
+			return "reserved"
+		}
+		if ip.IsLinkLocalMulticast() {
+			return "link_local"
+		}
 	}
 	if p == PublicOnly {
 		if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-			return true
+			switch {
+			case ip.IsLoopback():
+				return "loopback"
+			case ip.IsPrivate():
+				return "private"
+			case ip.IsLinkLocalMulticast():
+				return "link_local"
+			default:
+				return "reserved"
+			}
 		}
 		for _, prefix := range reserved {
 			if prefix.Contains(ip) {
-				return true
+				return "reserved"
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 func (p Policy) BlocksHost(host string) bool {
+	return p.hostBlockReason(host) != ""
+}
+
+func (p Policy) hostBlockReason(host string) string {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	switch host {
-	case "", "metadata", "metadata.google.internal", "metadata.goog", "instance-data", "instance-data.ec2.internal":
-		return true
+	case "":
+		return "invalid_host"
+	case "metadata", "metadata.google.internal", "metadata.goog", "instance-data", "instance-data.ec2.internal":
+		return "metadata"
 	case "localhost", "localhost.localdomain":
-		return p != MetadataOnly
+		if p != MetadataOnly {
+			return "loopback"
+		}
+		return ""
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return p.BlocksIP(ip)
+		return p.ipBlockReason(ip)
 	}
-	return false
+	return ""
 }
 
 // ValidateHost checks every DNS answer in public-only mode. Metadata-only
@@ -99,8 +137,8 @@ func (p Policy) ValidateHost(ctx context.Context, host string) error {
 // checks are possible locally. The proxy endpoint itself is resolved and
 // checked under the proxy policy before the transport connects to it.
 func (p Policy) ValidateProxyRoute(ctx context.Context, targetHost, proxyHost string) error {
-	if p.BlocksHost(targetHost) {
-		return ErrBlocked
+	if reason := p.hostBlockReason(targetHost); reason != "" {
+		return block(reason)
 	}
 	return p.ProxyPolicy().ValidateHost(ctx, proxyHost)
 }
@@ -180,8 +218,8 @@ func storeNetworkHostValidation(p Policy, host string) {
 }
 
 func (p Policy) validateHost(ctx context.Context, host string, resolver *net.Resolver) error {
-	if p.BlocksHost(host) {
-		return ErrBlocked
+	if reason := p.hostBlockReason(host); reason != "" {
+		return block(reason)
 	}
 	if p == MetadataOnly {
 		return nil
@@ -196,11 +234,11 @@ func (p Policy) validateHost(ctx context.Context, host string, resolver *net.Res
 		return err
 	}
 	if len(ips) == 0 {
-		return ErrBlocked
+		return block("empty_dns")
 	}
 	for _, ip := range ips {
-		if p.BlocksIP(ip) {
-			return ErrBlocked
+		if reason := p.ipBlockReason(ip); reason != "" {
+			return block(reason)
 		}
 	}
 	return nil
@@ -221,8 +259,11 @@ func NewDialer(base net.Dialer, p Policy) *Dialer {
 			return err
 		}
 		ip, err := netip.ParseAddr(host)
-		if err != nil || p.BlocksIP(ip) {
-			return ErrBlocked
+		if err != nil {
+			return block("invalid_host")
+		}
+		if reason := p.ipBlockReason(ip); reason != "" {
+			return block(reason)
 		}
 		if nextContext != nil {
 			return nextContext(ctx, network, addr, raw)
@@ -240,8 +281,8 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Con
 	if err != nil {
 		return nil, err
 	}
-	if d.policy.BlocksHost(host) {
-		return nil, ErrBlocked
+	if reason := d.policy.hostBlockReason(host); reason != "" {
+		return nil, block(reason)
 	}
 	return d.Dialer.DialContext(ctx, network, addr)
 }

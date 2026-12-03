@@ -52,6 +52,7 @@ func TestBillingRetryIntegrationMigrationAndLease(t *testing.T) {
 	q := NewBillingRetryQueue(integrationDB, testEntClient(t))
 	cmd := &service.UsageBillingCommand{RequestID: uuid.NewString(), BalanceCost: 1}
 	entry := retryFixtureEntry(t, cmd, &service.UsageLog{ActualCost: 1})
+	entry.Class, entry.LastError = "permanent", "SQLSTATE 23505 duplicate person@example.test"
 	inserted, err := q.Enqueue(ctx, entry)
 	require.NoError(t, err)
 	require.True(t, inserted)
@@ -66,6 +67,8 @@ func TestBillingRetryIntegrationMigrationAndLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, stats.Pending)
 	require.GreaterOrEqual(t, stats.PendingUSD, 1.)
+	require.Equal(t, "permanent", stats.LastErrorClass)
+	require.Equal(t, entry.LastError, stats.LastError)
 	listed, err := q.List(ctx, 0, 10, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, listed)

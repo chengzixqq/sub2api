@@ -272,6 +272,7 @@ func TestUsageBillingLane_IdleLaneAppliesImmediately(t *testing.T) {
 	require.Equal(t, []string{"r1"}, repo.applyCalls)
 	require.Empty(t, repo.batchCalls)
 	require.EqualValues(t, 1, c.Stats().SingleApplies)
+	require.Equal(t, 1.0, sampleValue(t, runtimeMetrics(billingMetricSources{lane: c}), "sub2api_billing_lane_single_applies_total", "", ""))
 	require.Eventually(t, func() bool { return laneCount(c) == 0 }, time.Second, time.Millisecond)
 }
 

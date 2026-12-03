@@ -62,8 +62,10 @@ func TestUsageRecordWorkerPool_OverflowDrop(t *testing.T) {
 		close(secondDone)
 	}))
 	require.Equal(t, UsageRecordSubmitModeDropped, pool.Submit(func(ctx context.Context) {}))
-
+	snapshot := runtimeMetrics(billingMetricSources{pool: pool})
 	close(block)
+	require.Equal(t, 1.0, sampleValue(t, snapshot, "sub2api_usage_worker_queue_length", "", ""))
+	require.Equal(t, 1.0, sampleValue(t, snapshot, "sub2api_usage_worker_dropped_total", "reason", "queue_full"))
 	select {
 	case <-secondDone:
 	case <-time.After(time.Second):
@@ -105,8 +107,8 @@ func TestUsageRecordWorkerPool_OverflowSync(t *testing.T) {
 	})
 	require.Equal(t, UsageRecordSubmitModeSync, mode)
 	require.True(t, syncExecuted.Load())
-
 	close(block)
+	require.Equal(t, 1.0, sampleValue(t, runtimeMetrics(billingMetricSources{pool: pool}), "sub2api_usage_worker_sync_total", "", ""))
 	select {
 	case <-secondDone:
 	case <-time.After(time.Second):

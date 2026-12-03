@@ -122,16 +122,18 @@ func degradeBillingCommand(cmd *UsageBillingCommand, err error) bool {
 	return true
 }
 
-func recoverFailedUsageBilling(ctx context.Context, row *UsageLog, p *postUsageBillingParams, deps *billingDeps, w *UsageBillingRetryWorker, err error) error {
+func recoverFailedUsageBilling(ctx context.Context, row *UsageLog, p *postUsageBillingParams, deps *billingDeps, w *UsageBillingRetryWorker, err error, class string) error {
 	if p.RequireUsageLogPersistence && p.ProbeCoalesced {
 		return err
 	}
 	origin := err
-	if w.raw != nil && billingErrorClass(err) == "inline" {
+	if w.raw != nil && class == "inline" {
 		err = w.retryInline(ctx, row, p, deps, origin)
 		if err == nil {
+			retrySuccess["inline"].Inc()
 			return nil
 		}
+		class = billingErrorClass(err)
 	}
 
 	payload := newRetryPayload(row, p, w.instance, origin)
@@ -139,7 +141,7 @@ func recoverFailedUsageBilling(ctx context.Context, row *UsageLog, p *postUsageB
 	if e != nil {
 		return fmt.Errorf("retain failed billing: %w", e)
 	}
-	if inserted && billingErrorClass(err) != "permanent" && p.billingCommand.BalanceCost > 0 && deps.billingCacheService != nil {
+	if inserted && class != "permanent" && p.billingCommand.BalanceCost > 0 && deps.billingCacheService != nil {
 		holdCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if e := deps.billingCacheService.DeductBalanceCache(holdCtx, p.billingCommand.UserID, p.billingCommand.BalanceCost); e != nil {

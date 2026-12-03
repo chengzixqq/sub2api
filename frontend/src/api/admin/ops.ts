@@ -687,6 +687,12 @@ export type OpsPhase = string
 export type AlertSeverity = 'critical' | 'warning' | 'info'
 export type ThresholdMode = 'count' | 'percentage' | 'both'
 export type MetricType =
+  | 'billing_failure_count'
+  | 'billing_retry_backlog'
+  | 'billing_dead_letter_count'
+  | 'user_rate_fallback_count'
+  | 'ssrf_block_count'
+  | 'refusal_disable_count'
   | 'success_rate'
   | 'error_rate'
   | 'upstream_error_rate'

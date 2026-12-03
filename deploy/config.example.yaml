@@ -1397,3 +1397,11 @@ image_storage:
   presign_expiry_hours: 24
   # 当上游返回的是图片 url 时，下载该图片再转存的字节上限（默认 32MB）
   max_download_bytes: 33554432
+
+# Optional Prometheus endpoint for operations metrics. Each scraper sends
+# Authorization: Bearer <bearer_token>. The admin health API and alert rules
+# work independently of this endpoint. When disabled, GET /metrics returns 404.
+metrics:
+  enabled: false
+  # Required when enabled. Use a dedicated secret with no whitespace.
+  bearer_token: ""

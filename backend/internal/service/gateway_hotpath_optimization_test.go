@@ -297,6 +297,7 @@ func TestGetUserGroupRateMultiplier_FallbackOnRepoError(t *testing.T) {
 
 	_, _, _, _, fallback := GatewayUserGroupRateCacheStats()
 	require.Equal(t, int64(1), fallback)
+	require.Equal(t, 1.0, sampleValue(t, runtimeMetrics(billingMetricSources{}), "sub2api_gateway_user_rate_cache_total", "result", "fallback"))
 }
 
 func TestGetUserGroupRateMultiplier_CacheHitAndNilRepo(t *testing.T) {
@@ -399,6 +400,7 @@ func TestWithWindowCostPrefetch_BatchReadAndContextReuse(t *testing.T) {
 	require.Equal(t, int64(1), hit)
 	require.Equal(t, int64(1), miss)
 	require.Equal(t, int64(1), batchSQL)
+	require.Equal(t, 1.0, sampleValue(t, runtimeMetrics(billingMetricSources{}), "sub2api_gateway_window_cost_prefetch_total", "result", "batch_sql"))
 	require.Equal(t, int64(0), fallback)
 	require.Equal(t, int64(0), errCount)
 }
@@ -567,6 +569,7 @@ func TestGetAvailableModels_UsesShortCacheAndSupportsInvalidation(t *testing.T) 
 	require.Equal(t, int64(2), hit)
 	require.Equal(t, int64(2), miss)
 	require.Equal(t, int64(2), store)
+	require.Equal(t, 2.0, sampleValue(t, runtimeMetrics(billingMetricSources{}), "sub2api_gateway_models_list_cache_total", "result", "store"))
 }
 
 // Scenario: 账号模型变更会失效所属平台缓存

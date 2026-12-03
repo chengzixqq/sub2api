@@ -57,6 +57,7 @@ interface MetricDefinition {
   description: string
   recommendedOperator: Operator
   recommendedThreshold: number
+  globalOnly?: boolean
   unit?: string
 }
 
@@ -114,7 +115,7 @@ const groupOptions = computed<SelectOption[]>(() => {
   return [{ value: null, label: t('admin.ops.alertRules.form.allGroups') }, ...groupOptionsBase.value]
 })
 
-const metricDefinitions = computed(() => {
+const metricDefinitions = computed<MetricDefinition[]>(() => {
   return [
     // System-level metrics
     {
@@ -187,6 +188,60 @@ const metricDefinitions = computed(() => {
       description: t('admin.ops.alertRules.metricDescriptions.queueDepth'),
       recommendedOperator: '>',
       recommendedThreshold: 10
+    },
+
+    {
+      type: 'billing_failure_count',
+      group: 'system',
+      globalOnly: true,
+      label: t('admin.ops.alertRules.metrics.billingFailureCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.billingFailureCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
+    },
+    {
+      type: 'billing_retry_backlog',
+      group: 'system',
+      globalOnly: true,
+      label: t('admin.ops.alertRules.metrics.billingRetryBacklog'),
+      description: t('admin.ops.alertRules.metricDescriptions.billingRetryBacklog'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
+    },
+    {
+      type: 'billing_dead_letter_count',
+      group: 'system',
+      globalOnly: true,
+      label: t('admin.ops.alertRules.metrics.billingDeadLetterCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.billingDeadLetterCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
+    },
+    {
+      type: 'user_rate_fallback_count',
+      group: 'system',
+      globalOnly: true,
+      label: t('admin.ops.alertRules.metrics.userRateFallbackCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.userRateFallbackCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
+    },
+    {
+      type: 'ssrf_block_count',
+      group: 'system',
+      globalOnly: true,
+      label: t('admin.ops.alertRules.metrics.ssrfBlockCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.ssrfBlockCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
+    },
+    {
+      type: 'refusal_disable_count',
+      group: 'system',
+      label: t('admin.ops.alertRules.metrics.refusalDisableCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.refusalDisableCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
     },
 
     // Group-level metrics (requires group_id filter)
@@ -360,6 +415,7 @@ async function save() {
     appStore.showError(editorValidation.value.errors[0] || t('admin.ops.alertRules.validation.invalid'))
     return
   }
+  if (selectedMetricDefinition.value?.globalOnly) delete draft.value.filters
   saving.value = true
   try {
     if (editingId.value) {
@@ -572,7 +628,7 @@ function cancelDelete() {
             <Select v-model="draft!.operator" :options="operatorOptions" />
           </div>
 
-          <div class="md:col-span-2">
+          <div v-if="!selectedMetricDefinition?.globalOnly" class="md:col-span-2">
             <label class="input-label">
               {{ t('admin.ops.alertRules.form.groupId') }}
               <span v-if="isGroupMetricSelected" class="ml-1 text-red-500">*</span>

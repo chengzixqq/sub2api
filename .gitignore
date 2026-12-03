@@ -145,6 +145,9 @@ docs/*
 !docs/ADMIN_PAYMENT_INTEGRATION_API.md
 !docs/ASYNC_IMAGE_TASKS.md
 !docs/BILLING_FAILURE_PARITY.md
+!docs/LOCAL_TOKEN_ESTIMATION.md
+!docs/billing-health.md
+!docs/billing-health.md
 !docs/OPENAI_IMAGES_CODEX.md
 !docs/BATCH_IMAGE_MVP.md
 !docs/COMPOSITE_GROUPS.md

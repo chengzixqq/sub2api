@@ -517,6 +517,12 @@ export default {
           account: 'Account-level Metrics'
         },
         metrics: {
+          billingFailureCount: 'Billing failures',
+          billingRetryBacklog: 'Pending billing retries',
+          billingDeadLetterCount: 'New billing dead letters',
+          userRateFallbackCount: 'User rate fallbacks',
+          ssrfBlockCount: 'SSRF blocks',
+          refusalDisableCount: 'User disables from refusals',
           successRate: 'Success Rate (%)',
           errorRate: 'Error Rate (%)',
           upstreamErrorRate: 'Upstream Error Rate (%)',
@@ -535,6 +541,12 @@ export default {
           overloadAccountCount: 'Overloaded Accounts'
         },
         metricDescriptions: {
+          billingFailureCount: 'Initial billing failures on the evaluating instance during the window, including failures recovered by retry.',
+          billingRetryBacklog: 'Current pending entries in the shared database retry queue.',
+          billingDeadLetterCount: 'Entries moved to dead letter by the evaluating instance during the window.',
+          userRateFallbackCount: 'Fallbacks to the group rate on the evaluating instance during the window.',
+          ssrfBlockCount: 'Outbound network policy blocks on the evaluating instance during the window.',
+          refusalDisableCount: 'Refusal events that disabled a user during the window, counted across instances from the shared database.',
           successRate: 'Percentage of successful requests in the window (0-100).',
           errorRate: 'Percentage of failed requests in the window (0-100).',
           upstreamErrorRate: 'Percentage of upstream failures in the window (0-100).',

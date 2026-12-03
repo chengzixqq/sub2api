@@ -26,6 +26,7 @@ const maxBillingSpoolBytes = 256 << 20
 var errBillingSpoolDeferred = errors.New("billing spool record retained for retry")
 
 type billingSpool struct {
+	inventory             spoolRecordInventory
 	dir, instance, active string
 	lock                  *flock.Flock
 	mu                    sync.Mutex
@@ -213,7 +214,7 @@ func (w *UsageBillingRetryWorker) enqueueSpoolRecord(ctx context.Context, entry 
 	defer w.recoverPanic("spool enqueue", &err)
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	_, err = w.Queue.Enqueue(writeCtx, entry)
+	_, err = w.insertRetry(writeCtx, entry)
 	return err
 }
 

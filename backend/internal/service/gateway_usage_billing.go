@@ -1082,6 +1082,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	// 创建使用日志
 	accountRateMultiplier := resolveAccountCostRate(account)
+	recordFailedSettlement(input.BillingProvenance)
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
 
@@ -1146,8 +1147,9 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, billingParams, s.billingDeps(), s.usageBillingRepo)
 
 	if billingErr != nil {
+		billingClass := recordBillingFailure(billingErr)
 		if w := ActiveUsageBillingRetry(); w != nil && billingParams.billingCommand != nil {
-			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr)
+			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr, billingClass)
 		}
 		if input.RequireUsageLogPersistence {
 			// Do not poison the request-id unique key with a zero-cost row. A

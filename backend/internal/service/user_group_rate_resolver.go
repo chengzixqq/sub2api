@@ -89,14 +89,14 @@ func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int
 		userGroupRateCacheSFSharedTotal.Add(1)
 	}
 	if err != nil {
-		userGroupRateCacheFallbackTotal.Add(1)
+		recordUserRateFallback()
 		logger.LegacyPrintf(r.logComponent, "get user group rate failed, fallback to group default: user=%d group=%d err=%v", userID, groupID, err)
 		return groupDefaultMultiplier
 	}
 
 	multiplier, ok := value.(float64)
 	if !ok {
-		userGroupRateCacheFallbackTotal.Add(1)
+		recordUserRateFallback()
 		return groupDefaultMultiplier
 	}
 	return multiplier

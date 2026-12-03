@@ -67,11 +67,15 @@ func TestBillingRetryGatewayFailurePaths(t *testing.T) {
 		strict, follower bool
 		cause            error
 		queued           bool
+		class            string
 	}{
-		{"inline", false, false, &pq.Error{Code: "40001"}, false},
-		{"deferred", false, false, driver.ErrBadConn, true},
-		{"probe_leader", true, false, driver.ErrBadConn, true},
-		{"probe_follower", true, true, driver.ErrBadConn, false},
+		{"inline", false, false, &pq.Error{Code: "40001"}, false, "inline"},
+		{"deferred", false, false, driver.ErrBadConn, true, "unavailable"},
+		{"permanent", false, false, ErrUsageBillingRequestConflict, true, "permanent"},
+		{"degrade", false, false, ErrUserNotFound, true, "degrade"},
+		{"unknown", false, false, errors.New("unknown"), true, "unknown"},
+		{"probe_leader", true, false, driver.ErrBadConn, true, "unavailable"},
+		{"probe_follower", true, true, driver.ErrBadConn, false, "unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := &retryQueueStub{}
@@ -84,11 +88,20 @@ func TestBillingRetryGatewayFailurePaths(t *testing.T) {
 			t.Cleanup(func() { activeBillingRetry.Store(old) })
 			rows := &openAIRecordUsageLogRepoStub{}
 			svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(rows, r, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+			failure := billingFailures[tc.class]
+			before := failure.Value()
+			inlineBefore := retrySuccess["inline"].Value()
 			err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{Result: &OpenAIForwardResult{RequestID: tc.name, Model: "gpt-5.1", Usage: OpenAIUsage{InputTokens: 10, OutputTokens: 4}}, User: &User{ID: 1}, Account: &Account{ID: 2}, APIKey: openAIRecordUsageAPIKeyWithGroup(svc, 3, false), RequireUsageLogPersistence: tc.strict, ProbeCoalesced: tc.follower})
+			require.Equal(t, before+1, failure.Value())
+			if tc.name == "inline" {
+				require.Equal(t, inlineBefore+1, retrySuccess["inline"].Value())
+			}
 			require.Zero(t, rows.calls)
 			if tc.queued {
 				require.ErrorIs(t, err, ErrUsageBillingDeferred)
 				require.Len(t, q.entries, 1)
+				require.Equal(t, tc.class, q.entries[0].Class)
+				require.Len(t, r.cmds, 1)
 				var payload BillingRetryPayload
 				require.NoError(t, json.Unmarshal(q.entries[0].Payload, &payload))
 				require.Equal(t, r.cmds[0], payload.Command)
@@ -134,10 +147,16 @@ func TestBillingRetryWorkerOutcomes(t *testing.T) {
 			q := &retryQueueStub{}
 			r := &retryApplyStub{atomicErr: tc.err, result: tc.result}
 			w := &UsageBillingRetryWorker{Queue: q, raw: r}
+			before := retrySuccess["queue"].Value()
+			deadBefore := deadLetters.Value()
 			err := w.replay(context.Background(), BillingRetryItem{RequestID: "r", Fingerprint: "original", APIKeyID: 1, Payload: raw, Version: tc.version, NonConnectionSince: tc.since}, "claim")
 			require.NoError(t, err)
+			if tc.want == "dead" {
+				require.Equal(t, deadBefore+1, deadLetters.Value())
+			}
 			switch tc.want {
 			case "delete":
+				require.Equal(t, before+1, retrySuccess["queue"].Value())
 				require.True(t, q.finished)
 				require.Nil(t, q.updated)
 			case "pending", "dead":
@@ -542,6 +561,7 @@ func TestBillingRetryHealthCountsInvalidSpoolFiles(t *testing.T) {
 	health, err := w.Health(context.Background())
 	require.NoError(t, err)
 	require.EqualValues(t, 9, health.SpoolBytes)
+	require.EqualValues(t, 3, health.SpoolRecords)
 	require.Equal(t, "billing spool flush failed: SQLSTATE 23502", health.LastError)
 	data, err := json.Marshal(health)
 	require.NoError(t, err)
@@ -609,4 +629,33 @@ func TestBillingRetryBufferRetainsPoisonWithoutQuarantine(t *testing.T) {
 	require.Equal(t, "good", q.entries[0].RequestID)
 	require.Len(t, w.buffer, 1)
 	require.Equal(t, "bad", w.buffer[0].entry.RequestID)
+}
+
+func TestBillingRetryInlineFailureUsesNewErrorClass(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		class string
+		state int
+	}{
+		{"permanent", &pq.Error{Code: "23505"}, "permanent", BillingRetryDead},
+		{"unavailable", driver.ErrBadConn, "unavailable", BillingRetryPending},
+		{"unknown", errors.New("unknown"), "unknown", BillingRetryPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &retryQueueStub{}
+			r := &retryApplyStub{first: &pq.Error{Code: "40001"}, atomicErr: tc.err}
+			w := &UsageBillingRetryWorker{Queue: q, raw: r}
+			old := activeBillingRetry.Swap(w)
+			t.Cleanup(func() { activeBillingRetry.Store(old) })
+			rows := &openAIRecordUsageLogRepoStub{}
+			svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(rows, r, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+			err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{Result: &OpenAIForwardResult{RequestID: tc.name, Model: "gpt-5.1", Usage: OpenAIUsage{InputTokens: 10, OutputTokens: 4}}, User: &User{ID: 1}, Account: &Account{ID: 2}, APIKey: openAIRecordUsageAPIKeyWithGroup(svc, 3, false)})
+			require.ErrorIs(t, err, ErrUsageBillingDeferred)
+			require.Len(t, r.cmds, 2)
+			require.Len(t, q.entries, 1)
+			require.Equal(t, tc.class, q.entries[0].Class)
+			require.Equal(t, tc.state, q.entries[0].State)
+		})
+	}
 }

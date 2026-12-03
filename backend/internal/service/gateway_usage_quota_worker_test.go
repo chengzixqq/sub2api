@@ -83,4 +83,5 @@ func TestPostUsageQuotaPersistenceHasIndependentDeadlineAndReportsFailure(t *tes
 	require.True(t, ok)
 	require.InDelta(t, 5, time.Until(deadline).Seconds(), 1)
 	require.Equal(t, before+1, userPlatformQuotaDBIncrErrorTotal.Load())
+	require.Equal(t, float64(before+1), sampleValue(t, runtimeMetrics(billingMetricSources{}), "sub2api_gateway_platform_quota_errors_total", "result", "main_db"))
 }

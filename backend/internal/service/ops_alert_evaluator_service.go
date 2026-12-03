@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -458,7 +459,14 @@ func (s *OpsAlertEvaluatorService) computeRuleMetric(
 	if rule == nil {
 		return 0, false
 	}
-	switch strings.TrimSpace(rule.MetricType) {
+	metric := strings.TrimSpace(rule.MetricType)
+	if slices.Contains(BillingHealthAlertMetrics(), metric) {
+		if platform != "" || groupID != nil || len(rule.Filters) > 0 {
+			return 0, false
+		}
+		return billingRuleMetric(ctx, metric, start, end)
+	}
+	switch metric {
 	case "refusal_disable_count":
 		return s.refusalDisableMetric(ctx, start, end, platform, groupID)
 	case "cpu_usage_percent":

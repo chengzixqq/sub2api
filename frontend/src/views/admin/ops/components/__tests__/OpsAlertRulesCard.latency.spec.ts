@@ -25,6 +25,7 @@ const { presetP99Rule, updateAlertRule } = vi.hoisted(() => ({
     severity: 'P2',
     cooldown_minutes: 30,
     notify_email: true,
+    filters: { group_id: 7 },
   },
   updateAlertRule: vi.fn(),
 }))
@@ -44,7 +45,7 @@ async function openPresetRule() {
   return wrapper
 }
 
-describe('alert rule latency metrics', () => {
+describe('alert rule metric picker', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
   it('offers P95 / P99 latency in the metric picker and describes the preset rule', async () => {
@@ -57,6 +58,22 @@ describe('alert rule latency metrics', () => {
     ]))
     expect(metricSelect.props('modelValue')).toBe('p99_latency_ms')
     expect(wrapper.text()).toContain('admin.ops.alertRules.metricDescriptions.p99')
+  })
+
+  it.each([
+    'billing_failure_count', 'billing_retry_backlog', 'billing_dead_letter_count',
+    'user_rate_fallback_count', 'ssrf_block_count', 'refusal_disable_count',
+  ])('offers and saves the %s metric', async metric => {
+    const wrapper = await openPresetRule()
+    const select = wrapper.findAllComponents(Select)[0]
+    expect(select.props('options')).toEqual(expect.arrayContaining([expect.objectContaining({ value: metric })]))
+    select.vm.$emit('update:modelValue', metric)
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === 'common.save')!.trigger('click')
+    expect(updateAlertRule).toHaveBeenCalledWith(3, expect.objectContaining({ metric_type: metric }))
+    expect(updateAlertRule.mock.calls[0][1].filters).toEqual(
+      metric === 'refusal_disable_count' ? { group_id: 7 } : undefined,
+    )
   })
 
   it('saves the edited preset rule with its latency metric', async () => {

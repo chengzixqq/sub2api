@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/alicebob/miniredis/v2"
@@ -126,4 +127,39 @@ func TestSessionRevocation_DatabaseOutageStillDeletesRefreshSessions(t *testing.
 			require.False(t, server.Exists(refreshTokenKey(fmt.Sprintf("%x", sha256.Sum256([]byte(token))))))
 		})
 	}
+}
+
+func TestSessionRevocationFallbackMetrics(t *testing.T) {
+	server := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	s := newSessionRevocationStore(db, rdb, NewLeaderLockCache(rdb))
+	s.warm.nextRetry.Store(time.Now().Add(time.Hour).UnixNano())
+	check := func(source string) {
+		t.Helper()
+		before := revocationFallbacks[source].Value()
+		mock.ExpectQuery("SELECT EXISTS").WillReturnRows(sqlmock.NewRows([]string{"revoked", "after", "except"}).AddRow(true, nil, nil))
+		rev, err := s.GetSessionRevocation(t.Context(), "sid", 42)
+		require.NoError(t, err)
+		require.True(t, rev.Revoked)
+		require.Equal(t, before+1, revocationFallbacks[source].Value())
+	}
+	check("marker_missing")
+	require.NoError(t, rdb.Set(t.Context(), sessionRevocationWarmKey, "building", time.Minute).Err())
+	check("rebuilding")
+	require.NoError(t, rdb.Set(t.Context(), sessionRevocationWarmKey, warmCacheReady, time.Minute).Err())
+	s.warm.dirty.Add(1)
+	check("dirty")
+	s.warm.repaired.Store(s.warm.dirty.Load())
+	before := revocationFallbacks["dirty"].Value()
+	rev, err := s.GetSessionRevocation(t.Context(), "sid", 42)
+	require.NoError(t, err)
+	require.False(t, rev.Revoked)
+	require.Equal(t, before, revocationFallbacks["dirty"].Value())
+	require.NoError(t, rdb.LPush(t.Context(), revokedSessionKey("sid"), "bad value").Err())
+	check("redis_error")
+	require.NoError(t, mock.ExpectationsWereMet())
 }

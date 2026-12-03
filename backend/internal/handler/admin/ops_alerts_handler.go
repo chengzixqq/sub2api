@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +17,9 @@ import (
 	"github.com/gin-gonic/gin/binding"
 )
 
-var validOpsAlertMetricTypes = []string{
+var validOpsAlertMetricTypes = append([]string{
 	"refusal_disable_count",
+
 	"success_rate",
 	"error_rate",
 	"upstream_error_rate",
@@ -37,7 +39,7 @@ var validOpsAlertMetricTypes = []string{
 	"overload_account_count",
 	"proxy_expired_count",
 	"proxy_expiring_soon_count",
-}
+}, service.BillingHealthAlertMetrics()...)
 
 var validOpsAlertMetricTypeSet = func() map[string]struct{} {
 	set := make(map[string]struct{}, len(validOpsAlertMetricTypes))
@@ -131,6 +133,13 @@ func validateOpsAlertRulePayload(raw map[string]json.RawMessage) (*opsAlertRuleV
 	metricType = strings.TrimSpace(metricType)
 	if _, ok := validOpsAlertMetricTypeSet[metricType]; !ok {
 		return nil, fmt.Errorf("metric_type must be one of: %s", strings.Join(validOpsAlertMetricTypes, ", "))
+	}
+
+	if filters, ok := raw["filters"]; ok && slices.Contains(service.BillingHealthAlertMetrics(), metricType) {
+		var scope map[string]json.RawMessage
+		if err := json.Unmarshal(filters, &scope); err != nil || len(scope) > 0 {
+			return nil, fmt.Errorf("metric_type %s only supports site-wide rules", metricType)
+		}
 	}
 
 	var operator string

@@ -130,6 +130,7 @@ func (s *sessionRevocationStore) GetSessionRevocation(ctx context.Context, sid s
 	marker := s.warm.marker(ctx, pipe)
 	cached, cacheErr := readSessionRevocation(ctx, pipe, sid, userID)
 	return readWarmCache(&s.warm, cached, marker, cacheErr, func() (service.SessionRevocation, error) {
+		recordRevocationFallback(marker, cacheErr)
 		return s.getDurable(ctx, sid, userID)
 	}, mergeSessionRevocations, s.rebuild)
 }

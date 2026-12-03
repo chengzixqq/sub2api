@@ -517,6 +517,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		// Keep the image cache split in the existing usage_logs JSONB payload.
 		imageSizeBreakdown["image_cache_read_tokens"] = result.Usage.ImageCacheReadTokens
 	}
+	recordFailedSettlement(input.BillingProvenance)
 	usageLog := &UsageLog{
 		UserID:                   user.ID,
 		APIKeyID:                 apiKey.ID,
@@ -685,8 +686,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, billingParams, s.billingDeps(), s.usageBillingRepo)
 
 	if billingErr != nil {
+		billingClass := recordBillingFailure(billingErr)
 		if w := ActiveUsageBillingRetry(); w != nil && billingParams.billingCommand != nil {
-			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr)
+			return recoverFailedUsageBilling(ctx, usageLog, billingParams, s.billingDeps(), w, billingErr, billingClass)
 		}
 		if requireUsageLogPersistence {
 			return billingErr

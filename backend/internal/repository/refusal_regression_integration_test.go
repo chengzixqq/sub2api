@@ -64,6 +64,8 @@ func TestRefusalObservationRetriesMinimalEvent(t *testing.T) {
 		require.NoError(t, err)
 	})
 	s := service.NewRefusalPenaltyService(newRefusalPenaltyRepository(integrationDB), NewSettingRepository(testEntClient(t)), nil)
+	before, err := s.Metrics(ctx)
+	require.NoError(t, err)
 	for range 2 {
 		s.Observe(ctx, key, &service.Account{ID: 1}, "refusal", &service.ClaudeStopDetails{Category: "bio", Explanation: "detail"}, "same-id", "model", "anthropic", "/v1/messages", "127.0.0.1", "agent", time.Time{})
 	}
@@ -74,6 +76,9 @@ func TestRefusalObservationRetriesMinimalEvent(t *testing.T) {
 	require.Equal(t, 1, events)
 	m, err := s.Metrics(ctx)
 	require.NoError(t, err)
+	require.Equal(t, before.ByCategory["bio"].Refusals+1, m.ByCategory["bio"].Refusals)
+	require.Equal(t, before.ByCategory["bio"].Blocks+1, m.ByCategory["bio"].Blocks)
+	require.Equal(t, before.ActiveBlocks+1, m.ActiveBlocks)
 	require.Equal(t, uint64(2), m.ObserveRetries)
 	require.Zero(t, m.ObserveFailures)
 	// A missing user fails both transactions and is visible to collectors.

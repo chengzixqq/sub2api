@@ -114,7 +114,7 @@ func (t *Tracker) Draining() bool { return t != nil && t.draining.Load() }
 // during a drain and therefore cannot themselves keep the process alive.
 func (t *Tracker) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if t == nil || c.Request.URL.Path == "/health" || c.Request.URL.Path == "/readyz" {
+		if t == nil || c.Request.URL.Path == "/health" || c.Request.URL.Path == "/readyz" || c.Request.URL.Path == "/metrics" {
 			c.Next()
 			return
 		}

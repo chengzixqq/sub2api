@@ -118,6 +118,10 @@ func TestFlusher_PopSnapshotUpsert(t *testing.T) {
 
 	f.flush()
 
+	snapshot := runtimeMetrics(billingMetricSources{flusher: f})
+	if got := sampleValue(t, snapshot, "sub2api_platform_quota_flusher_batch_items_total", "", ""); got != 2 {
+		t.Errorf("flushed items = %v, want 2", got)
+	}
 	if len(writer.receivedSnaps) != 2 {
 		t.Fatalf("expected 2 snaps, got %d", len(writer.receivedSnaps))
 	}

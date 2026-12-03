@@ -36,11 +36,14 @@ func TestAttemptSettlementRespectsResolvedPricingMode(t *testing.T) {
 						require.NoError(t, openai.RecordUsage(t.Context(), &OpenAIRecordUsageInput{BillingProvenance: provenance, APIKey: key, User: key.User, Account: account, Result: &OpenAIForwardResult{RequestID: id, Model: "claude-sonnet-4", Usage: OpenAIUsage{InputTokens: 100, OutputTokens: 10}}}))
 					}
 				}
+				counter := settlementCounts[string(BillingProvenanceFailedUpstream)]
+				before := counter.Value()
 				record(FailureBillingAttemptID("client:pricing", 1), true)
 				wantAttempts := 1
 				if mode != BillingModeToken {
 					wantAttempts = 0
 				}
+				require.Equal(t, before+uint64(wantAttempts), counter.Value())
 				require.Equal(t, wantAttempts, ledger.calls)
 				require.Equal(t, wantAttempts, logs.calls)
 				record("final", false)
@@ -49,6 +52,7 @@ func TestAttemptSettlementRespectsResolvedPricingMode(t *testing.T) {
 				record("attempt:provider-id", false)
 				require.Equal(t, wantAttempts+2, logs.calls)
 				require.Equal(t, wantAttempts+2, ledger.calls)
+				require.Equal(t, before+uint64(wantAttempts), counter.Value())
 				if mode == BillingModePerRequest {
 					require.InDelta(t, .25, ledger.lastCmd.BalanceCost, 1e-12)
 				}

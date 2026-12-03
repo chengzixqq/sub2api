@@ -96,8 +96,9 @@ func (r *billingRetryRepository) Stats(ctx context.Context) (service.BillingRetr
 	err := r.db.QueryRowContext(ctx, `
  SELECT count(*) FILTER (WHERE state=0),COALESCE(sum(actual_cost) FILTER (WHERE state=0),0),
  COALESCE(EXTRACT(EPOCH FROM now()-min(created_at) FILTER (WHERE state=0)),0),
- count(*) FILTER (WHERE state=1),COALESCE((SELECT last_error FROM usage_billing_retry_queue WHERE state IN (0,1) ORDER BY id DESC LIMIT 1),'')
- FROM usage_billing_retry_queue WHERE state IN (0,1)`).Scan(&h.Pending, &h.PendingUSD, &h.OldestSeconds, &h.Dead, &h.LastError)
+ count(*) FILTER (WHERE state=1),COALESCE((SELECT last_error FROM usage_billing_retry_queue WHERE state IN (0,1) ORDER BY id DESC LIMIT 1),''),
+ COALESCE((SELECT error_class FROM usage_billing_retry_queue WHERE state IN (0,1) ORDER BY id DESC LIMIT 1),'')
+ FROM usage_billing_retry_queue WHERE state IN (0,1)`).Scan(&h.Pending, &h.PendingUSD, &h.OldestSeconds, &h.Dead, &h.LastError, &h.LastErrorClass)
 	return h, err
 }
 

@@ -803,6 +803,10 @@ func ProvideOpsService(
 	settingService *SettingService,
 	authCacheInvalidationWorker *AuthCacheInvalidationWorker,
 	apiKeyService *APIKeyService,
+	pool *UsageRecordWorkerPool,
+	lane *UsageBillingLaneCombiner,
+	flusher *UserPlatformQuotaUsageFlusher,
+	refusal *RefusalPenaltyService,
 ) *OpsService {
 	svc := NewOpsService(
 		opsRepo,
@@ -825,6 +829,7 @@ func ProvideOpsService(
 	}
 	svc.authCacheInvalidationWorker = authCacheInvalidationWorker
 	svc.apiKeyService = apiKeyService
+	svc.billingMetrics = billingMetricSources{pool: pool, lane: lane, flusher: flusher, refusal: refusal}
 	svc.StartRuntimeSettingsRefresh(context.Background())
 	return svc
 }

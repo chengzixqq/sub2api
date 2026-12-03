@@ -123,6 +123,7 @@ func registerRoutes(
 	// 通用路由（健康检查、状态等）
 	routes.RegisterCommonRoutes(r)
 	routes.RegisterReadinessRoutes(r, lifecycle.Default())
+	routes.RegisterMetricsRoute(r, cfg.Metrics, opsService.BillingHealth)
 
 	// API v1
 	v1 := r.Group("/api/v1")

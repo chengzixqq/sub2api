@@ -517,6 +517,12 @@ export default {
           account: '账号级别指标'
         },
         metrics: {
+          billingFailureCount: '计费失败数',
+          billingRetryBacklog: '待重试计费数',
+          billingDeadLetterCount: '新增计费死信数',
+          userRateFallbackCount: '用户倍率回落次数',
+          ssrfBlockCount: 'SSRF 拦截数',
+          refusalDisableCount: '拒绝惩罚禁用用户次数',
           successRate: '成功率 (%)',
           errorRate: '错误率 (%)',
           upstreamErrorRate: '上游错误率 (%)',
@@ -535,6 +541,12 @@ export default {
           overloadAccountCount: '过载账号数'
         },
         metricDescriptions: {
+          billingFailureCount: '窗口内告警评估实例首次计费失败的次数，包含后续重试成功的请求。',
+          billingRetryBacklog: '共享数据库计费重试队列当前待处理的条数。',
+          billingDeadLetterCount: '窗口内由告警评估实例转入死信的条数。',
+          userRateFallbackCount: '窗口内告警评估实例回落到分组默认倍率的次数。',
+          ssrfBlockCount: '窗口内告警评估实例拦截出站网络请求的次数。',
+          refusalDisableCount: '窗口内因拒绝惩罚禁用用户的事件数，由共享数据库汇总各实例记录。',
           successRate: '统计窗口内成功请求占比（0~100）。',
           errorRate: '统计窗口内失败请求占比（0~100）。',
           upstreamErrorRate: '统计窗口内上游错误占比（0~100）。',

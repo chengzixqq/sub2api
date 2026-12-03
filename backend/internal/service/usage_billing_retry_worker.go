@@ -72,9 +72,11 @@ type BillingRetryHealth struct {
 	OldestSeconds     float64 `json:"oldest_age_seconds"`
 	Dead              int64   `json:"dead"`
 	BufferLen         int     `json:"buffer_len"`
+	SpoolRecords      int64   `json:"spool_records"`
 	SpoolBytes        int64   `json:"spool_bytes"`
 	SpoolInvalidFiles int     `json:"spool_invalid_files"`
 	LastError         string  `json:"last_error,omitempty"`
+	LastErrorClass    string  `json:"-"`
 }
 type BillingRetryQueue interface {
 	FinalizePlatform(ctx context.Context, cmd UsageBillingCommand, apply func(context.Context) error) error
@@ -89,17 +91,18 @@ type BillingRetryQueue interface {
 
 type BillingSpoolDirectory string
 type UsageBillingRetryWorker struct {
-	Queue     BillingRetryQueue
-	raw       UsageBillingWithUsageLogRepository
-	cache     *BillingCacheService
-	instance  string
-	spool     *billingSpool
-	flushMu   sync.Mutex // only one importer may consume the memory buffer
-	mu        sync.Mutex
-	buffer    []bufferedBillingRetry
-	lastError string
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	Queue          BillingRetryQueue
+	raw            UsageBillingWithUsageLogRepository
+	cache          *BillingCacheService
+	instance       string
+	spool          *billingSpool
+	flushMu        sync.Mutex // only one importer may consume the memory buffer
+	mu             sync.Mutex
+	buffer         []bufferedBillingRetry
+	lastError      string
+	lastErrorClass string
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
 }
 type bufferedBillingRetry struct {
 	entry  BillingRetryEntry
@@ -265,6 +268,7 @@ func (w *UsageBillingRetryWorker) report(message string, err error, attrs ...any
 	slog.Error(message, attrs...)
 	w.mu.Lock()
 	w.lastError = message + ": " + safeBillingError(err)
+	w.lastErrorClass = billingErrorClass(err)
 	w.mu.Unlock()
 }
 
@@ -286,7 +290,7 @@ func (w *UsageBillingRetryWorker) enqueue(payload BillingRetryPayload, cause err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	inserted, err := w.Queue.Enqueue(ctx, entry)
+	inserted, err := w.insertRetry(ctx, entry)
 	if err == nil {
 		return inserted, nil
 	}
@@ -315,19 +319,8 @@ func (w *UsageBillingRetryWorker) enqueue(payload BillingRetryPayload, cause err
 }
 
 func (w *UsageBillingRetryWorker) Health(ctx context.Context) (BillingRetryHealth, error) {
-	h, err := w.Queue.Stats(ctx)
-	w.mu.Lock()
-	h.BufferLen = len(w.buffer)
-	if w.lastError != "" {
-		h.LastError = w.lastError
-	}
-	w.mu.Unlock()
-	if w.spool != nil {
-		var sizeErr error
-		h.SpoolBytes, h.SpoolInvalidFiles, sizeErr = w.spool.stats()
-		err = errors.Join(err, sizeErr)
-	}
-	return h, err
+	h, queueErr, spoolErr := w.readHealth(ctx)
+	return h, errors.Join(queueErr, spoolErr)
 }
 
 var errBillingRetryPanic = errors.New("panic in billing retry")
@@ -385,7 +378,7 @@ func (w *UsageBillingRetryWorker) replay(parent context.Context, item BillingRet
 	delay := min(5*time.Second<<min(priorAttempts, 7), 10*time.Minute)
 	updateCtx, cancelUpdate := context.WithTimeout(parent, 2*time.Second)
 	defer cancelUpdate()
-	return w.Queue.Reschedule(updateCtx, item, owner, delay+time.Duration(rand.Int64N(int64(time.Second))))
+	return w.rescheduleRetry(updateCtx, item, owner, delay+time.Duration(rand.Int64N(int64(time.Second))))
 }
 
 func (w *UsageBillingRetryWorker) applyAndFinish(ctx context.Context, item *BillingRetryItem, owner string) (err error) {
@@ -433,7 +426,7 @@ func (w *UsageBillingRetryWorker) applyAndFinish(ctx context.Context, item *Bill
 		}
 	}
 	if err == nil {
-		return w.Queue.Finish(ctx, item.ID, owner)
+		return w.finishRetry(ctx, item.ID, owner)
 	}
 	return err
 }
