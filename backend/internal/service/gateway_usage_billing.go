@@ -1003,6 +1003,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	user := input.User
 	account := input.Account
 	subscription := input.Subscription
+	defer s.refusalPenalty.Observe(ctx, input.APIKey, input.Account, result.Usage.StopReason, result.Usage.StopDetails, result.RequestID, result.Model, input.QuotaPlatform, input.InboundEndpoint, input.IPAddress, input.UserAgent, input.PricingAt)
 	ApplyForwardImageBillingResolution(result)
 	logServiceTierBillingDowngrade("service.gateway", account, result.RequestID, ApplyForwardServiceTierBillingResolution(result))
 	result = result.withCompactionUsage(ctx)

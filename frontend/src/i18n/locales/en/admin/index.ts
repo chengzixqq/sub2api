@@ -8,6 +8,7 @@ import audit from './audit'
 import promptAudit from './promptAudit'
 import workspaces from './workspaces'
 import plugins from './plugins'
+import riskCenter from './riskCenter'
 
 export default {
   ...overview,
@@ -20,4 +21,5 @@ export default {
   ...promptAudit,
   ...workspaces,
   ...plugins,
+  ...riskCenter,
 }

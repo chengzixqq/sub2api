@@ -694,6 +694,19 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/risk-center',
+    name: 'AdminRiskCenter',
+    component: () => import('@/views/admin/riskCenter/RiskCenterView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      requiresOwner: true,
+      title: 'Risk Center',
+      titleKey: 'admin.riskCenter.title',
+      descriptionKey: 'admin.riskCenter.description'
+    }
+  },
+  {
     path: '/admin/prompt-audit',
     name: 'AdminPromptAudit',
     component: () => import('@/features/prompt-audit/PromptAuditView.vue'),

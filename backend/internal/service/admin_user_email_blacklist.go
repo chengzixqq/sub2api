@@ -16,7 +16,7 @@ type UserEmailBlacklistRepository interface {
 	// 命中任一 EmailAliasProbeKey 的用户。结果会过度匹配，调用方需按收件箱身份复核。
 	ListActiveUsersByEmailAliasProbeKeys(ctx context.Context, keys []string) ([]User, error)
 	// BatchDisableUsers 把未删除、非管理员且尚未禁用的用户置为 disabled，并在同一事务内吊销这些用户的
-	// 全部 MCP 授权，返回实际变更的用户 ID。
+	// 全部 MCP 授权。已被拒绝处置禁用的普通用户由本次禁用接管。仅返回实际变更状态的用户 ID。
 	BatchDisableUsers(ctx context.Context, userIDs []int64) ([]int64, error)
 }
 
@@ -70,7 +70,7 @@ func (s *adminServiceImpl) FindActiveUsersByBlacklistedEmails(ctx context.Contex
 	return matched, nil
 }
 
-// BatchDisableUsers 批量禁用普通用户（管理员与已禁用用户跳过），返回实际禁用的人数。
+// BatchDisableUsers 批量禁用普通用户并接管拒绝禁用的归属，返回实际变更状态的人数。
 func (s *adminServiceImpl) BatchDisableUsers(ctx context.Context, userIDs []int64) (int, error) {
 	cleaned := make([]int64, 0, len(userIDs))
 	seen := make(map[int64]struct{}, len(userIDs))

@@ -256,6 +256,7 @@ func ProvideHandlers(
 	asyncImageHandler *AsyncImageHandler,
 	imageTaskService *service.ImageTaskService,
 	batchImageHandler *BatchImageHandler,
+	refusalPenalty *service.RefusalPenaltyService,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
@@ -266,7 +267,10 @@ func ProvideHandlers(
 	openaiGatewayHandler.SetChannelMonitorCollector(channelMonitorV2Handler.collector)
 	imageTaskService.SetObservationSink(channelMonitorV2Handler.collector)
 	channelMonitorProbeService.Start()
+	gatewayHandler.gatewayService.SetRefusalPenaltyService(refusalPenalty)
+	openaiGatewayHandler.gatewayService.SetRefusalPenaltyService(refusalPenalty)
 	return &Handlers{
+		RefusalPenalty:      refusalPenalty,
 		Auth:                authHandler,
 		User:                userHandler,
 		APIKey:              apiKeyHandler,

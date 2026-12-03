@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -91,9 +90,12 @@ func (r *userRepository) BatchDisableUsers(ctx context.Context, userIDs []int64)
 		return nil, fmt.Errorf("sql executor is not configured")
 	}
 
-	disabled, err := batchDisableUserRows(txCtx, exec, userIDs)
+	locked, disabled, err := batchDisableUserRows(txCtx, exec, userIDs)
 	if err != nil {
 		return nil, err
+	}
+	if err := overrideRefusalDisables(txCtx, exec, locked); err != nil {
+		return nil, fmt.Errorf("override refusal disables: %w", err)
 	}
 	if len(disabled) > 0 {
 		if _, err := exec.ExecContext(txCtx,
@@ -111,27 +113,34 @@ func (r *userRepository) BatchDisableUsers(ctx context.Context, userIDs []int64)
 	return disabled, nil
 }
 
-func batchDisableUserRows(ctx context.Context, exec sqlQueryExecutor, userIDs []int64) ([]int64, error) {
-	rows, err := exec.QueryContext(ctx, `
-UPDATE users SET status = $1, updated_at = NOW()
-WHERE id = ANY($2) AND deleted_at IS NULL AND role <> $3 AND status <> $1
-RETURNING id`, service.StatusDisabled, pq.Array(userIDs), service.RoleAdmin)
+// Lock all eligible accounts in a stable order, including those already disabled.
+// Only status transitions are reported to callers and require grant revocation.
+func batchDisableUserRows(ctx context.Context, exec sqlQueryExecutor, userIDs []int64) (locked, disabled []int64, err error) {
+	rows, err := exec.QueryContext(ctx, `WITH targets AS MATERIALIZED (
+		SELECT id,status FROM users WHERE id=ANY($2) AND deleted_at IS NULL AND role<>$3 ORDER BY id FOR UPDATE
+	), changed AS (
+		UPDATE users SET status = $1, updated_at = NOW() FROM targets WHERE users.id=targets.id AND targets.status<>$1
+		RETURNING users.id
+	) SELECT t.id, c.id IS NOT NULL FROM targets t LEFT JOIN changed c ON c.id=t.id ORDER BY t.id`,
+		service.StatusDisabled, pq.Array(userIDs), service.RoleAdmin)
 	if err != nil {
-		return nil, fmt.Errorf("batch disable users: %w", err)
+		return nil, nil, fmt.Errorf("batch disable users: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-
-	disabled := make([]int64, 0, len(userIDs))
+	disabled = make([]int64, 0, len(userIDs))
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan disabled user id: %w", err)
+		var changed bool
+		if err := rows.Scan(&id, &changed); err != nil {
+			return nil, nil, fmt.Errorf("scan batch disable result: %w", err)
 		}
-		disabled = append(disabled, id)
+		locked = append(locked, id)
+		if changed {
+			disabled = append(disabled, id)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate disabled user ids: %w", err)
+		return nil, nil, fmt.Errorf("iterate batch disable results: %w", err)
 	}
-	slices.Sort(disabled)
-	return disabled, nil
+	return locked, disabled, nil
 }

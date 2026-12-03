@@ -318,6 +318,14 @@ export default {
       "label": "Change alert rules, status, and silences",
       "category": "Monitoring"
     },
+    "risk_dread": {
+      "label": "Read the risk center",
+      "category": "Risk control"
+    },
+    "risk_dwrite": {
+      "label": "Change refusal penalty settings and actions",
+      "category": "Risk control"
+    },
     "system_dread": {
       "label": "Read current and available system versions",
       "category": "System"

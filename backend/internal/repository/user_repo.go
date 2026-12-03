@@ -359,6 +359,11 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		return translatePersistenceError(err, service.ErrUserNotFound, service.ErrEmailExists)
 	}
 
+	if fields.Status {
+		if err := overrideRefusalDisables(txCtx, txClient, []int64{updated.ID}); err != nil {
+			return err
+		}
+	}
 	if fields.AllowedGroups {
 		if err := r.syncUserAllowedGroupsWithClient(txCtx, txClient, updated.ID, userIn.AllowedGroups); err != nil {
 			return err

@@ -54,6 +54,7 @@ func SkipAudit(c *gin.Context) {
 var auditExtraAllowedKeys = map[string]struct{}{
 	"admin_key_id": {}, "full_access": {}, "full_access_before": {},
 	"mcp_grant_id": {}, "mcp_tool": {},
+	"penalty_kind": {}, "strikes_reset": {},
 	"result": {}, "error_code": {}, "enabled": {}, "blocking_enabled": {},
 	"config_version": {}, "endpoint_count": {}, "scanner_count": {},
 	"all_groups": {}, "group_count": {}, "guard_endpoint_id": {},
@@ -126,6 +127,9 @@ var auditSensitiveReads = map[string]string{
 
 // auditActionOverrides 变更类请求的动作名精确映射（未命中时自动推导）。
 var auditActionOverrides = map[string]string{
+	"PUT /api/v1/admin/risk-center/config":                    "admin.risk_center.config.update",
+	"POST /api/v1/admin/risk-center/penalties/:id/lift":       "admin.risk_center.penalty.lift",
+	"POST /api/v1/admin/risk-center/users/:id/reset-strikes":  "admin.risk_center.strikes.reset",
 	"POST /api/v1/auth/login":                                 service.AuditActionLogin,
 	"POST /api/v1/auth/login/2fa":                             service.AuditActionLogin2FA,
 	"POST /api/v1/auth/passkey/login/finish":                  service.AuditActionLogin,
@@ -219,7 +223,7 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 		start := time.Now()
 		c.Next()
 
-		if c.GetBool(auditCtxKeySkip) {
+		if c.GetBool(auditCtxKeySkip) && !riskCenterWriteAudit(c, action) {
 			return
 		}
 

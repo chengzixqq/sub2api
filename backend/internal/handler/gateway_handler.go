@@ -674,7 +674,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 				}
 			} else {
-				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+				h.submitForwardUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
 					if err := recordUsage(ctx); err != nil {
 						logger.L().With(
 							zap.String("component", "handler.gateway.messages"),
@@ -1072,7 +1072,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						).Log(usageBillingLogLevel(err), "gateway.record_usage_failed", zap.Error(err))
 					}
 				} else {
-					h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+					h.submitForwardUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
 						if err := recordUsage(ctx); err != nil {
 							logger.L().With(
 								zap.String("component", "handler.gateway.messages"),

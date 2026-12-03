@@ -462,7 +462,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				)
 			}
 		} else {
-			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+			h.submitForwardUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
 				if err := recordUsage(ctx); err != nil {
 					reqLog.Log(usageBillingLogLevel(err), "gateway.responses.record_usage_failed",
 						zap.Int64("account_id", account.ID),

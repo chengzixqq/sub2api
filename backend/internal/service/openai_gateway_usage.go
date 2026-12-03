@@ -265,6 +265,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if result == nil {
 		return errors.New("openai usage result is nil")
 	}
+	defer s.refusalPenalty.Observe(ctx, input.APIKey, input.Account, result.Usage.StopReason, result.Usage.StopDetails, result.RequestID, result.Model, input.QuotaPlatform, input.InboundEndpoint, input.IPAddress, input.UserAgent, input.PricingAt)
 	if result.Usage.HasCompactionUsage() {
 		native := &ForwardResult{RequestID: result.RequestID, Usage: openAIUsageToClaudeUsage(result.Usage)}
 		if settled := native.withCompactionUsage(ctx); settled != native {

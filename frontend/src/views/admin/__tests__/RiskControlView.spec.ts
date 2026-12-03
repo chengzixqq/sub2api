@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 
 import RiskControlView from '../RiskControlView.vue'
@@ -193,6 +193,14 @@ function findButtonByText(wrapper: VueWrapper, text: string): DOMWrapper<HTMLBut
 }
 
 describe('admin RiskControlView', () => {
+  const originalComponents = config.global.components
+  beforeAll(() => {
+    config.global.components = { ...originalComponents, RouterLink: RouterLinkStub }
+  })
+  afterAll(() => {
+    config.global.components = originalComponents
+  })
+
   beforeEach(() => {
     getConfig.mockReset()
     updateConfig.mockReset()
@@ -218,6 +226,13 @@ describe('admin RiskControlView', () => {
       api_key_masks: [],
       api_key_statuses: [],
     }))
+  })
+
+  it('links to the risk center from the moderation toolbar', async () => {
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub } } })
+    await flushPromises()
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toBe('/admin/risk-center')
+    wrapper.unmount()
   })
 
   it.each(['openai', 'typesafe'] as const)('shows the selected draft engine keys while %s remains active', async (activeEngine) => {

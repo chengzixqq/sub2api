@@ -318,6 +318,14 @@ export default {
       "label": "修改告警规则、状态与静默",
       "category": "监控"
     },
+    "risk_dread": {
+      "label": "读取风控中心",
+      "category": "风控"
+    },
+    "risk_dwrite": {
+      "label": "修改拒绝惩罚设置与处置",
+      "category": "风控"
+    },
     "system_dread": {
       "label": "读取系统版本与可更新版本",
       "category": "系统"

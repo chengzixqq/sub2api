@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -95,7 +96,7 @@ func TestSessionBindingContextBoundsPersistedUserAgent(t *testing.T) {
 	r.Use(SessionBindingContext(cfg))
 	r.GET("/t", func(c *gin.Context) {
 		binding := service.SessionBindingFromContext(c.Request.Context())
-		require.Len(t, binding.UserAgent, maxPersistentUserAgentBytes)
+		require.Len(t, binding.UserAgent, httputil.MaxPersistentUserAgentBytes)
 		require.Equal(t, binding.UserAgent, c.Request.UserAgent())
 		c.Status(200)
 	})

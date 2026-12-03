@@ -522,7 +522,7 @@ func isSubmitUsageRecordTaskCall(call *ast.CallExpr) bool {
 		return false
 	}
 	switch sel.Sel.Name {
-	case "submitUsageRecordTask", "submitOpenAIUsageRecordTask", "submitMandatoryUsageRecordTask":
+	case "submitForwardUsageRecordTask", "submitUsageRecordTask", "submitOpenAIUsageRecordTask", "submitMandatoryUsageRecordTask":
 		return true
 	}
 	return false

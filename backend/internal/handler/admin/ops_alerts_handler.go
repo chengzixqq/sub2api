@@ -17,6 +17,7 @@ import (
 )
 
 var validOpsAlertMetricTypes = []string{
+	"refusal_disable_count",
 	"success_rate",
 	"error_rate",
 	"upstream_error_rate",
