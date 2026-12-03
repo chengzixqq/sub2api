@@ -140,8 +140,18 @@ apiClient.interceptors.response.use(
 
     // Handle common errors
     if (error.response) {
-      const { status, data } = error.response
+      const { status } = error.response
+      let { data } = error.response
       const url = String(error.config?.url || '')
+
+      // Download endpoints use responseType: 'blob' for JSON errors too.
+      if (data instanceof Blob) {
+        try {
+          data = JSON.parse(await data.text())
+        } catch {
+          // Keep the HTTP status and Axios message for non-JSON error bodies.
+        }
+      }
 
       // Validate `data` shape to avoid HTML error pages breaking our error handling.
       const apiData = (typeof data === 'object' && data !== null ? data : {}) as Record<string, any>

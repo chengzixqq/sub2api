@@ -8,11 +8,76 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRedeemHandler_ReadOnlyMachineCredentialsMaskCodes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stub := newStubAdminService()
+	stub.redeems = []service.RedeemCode{
+		{ID: 1, Code: "ABC-secret-1234"},
+		{ID: 2, Code: "__deleted__-custom-5678"},
+		{ID: 3, Code: "ABCDEFGH"},
+	}
+	h := NewRedeemHandler(stub, nil)
+
+	for _, tc := range []struct {
+		method   string
+		readOnly bool
+		listCode string
+		getCode  string
+	}{
+		{"jwt", false, "ABC-secret-1234", "R-TEST"},
+		{"admin_access_token", false, "ABC-secret-1234", "R-TEST"},
+		{"admin_access_token", true, "ABC…1234", "…"},
+		{"mcp_oauth", true, "ABC…1234", "…"},
+	} {
+		name := tc.method
+		if tc.readOnly {
+			name += "_read_only"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := gin.New()
+			r.Use(func(c *gin.Context) {
+				c.Set("auth_method", tc.method)
+				c.Request = c.Request.WithContext(adminaccess.WithReadOnlyMachineCredential(c.Request.Context(), tc.readOnly))
+			})
+			r.GET("/redeem-codes", h.List)
+			r.GET("/redeem-codes/:id", h.GetByID)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/redeem-codes?key_view=full", nil))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var list struct {
+				Data struct {
+					Items []struct{ Code string }
+				}
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+			require.Len(t, list.Data.Items, 3)
+			require.Equal(t, tc.listCode, list.Data.Items[0].Code)
+			if tc.readOnly {
+				require.Equal(t, "__d…5678", list.Data.Items[1].Code)
+				require.Equal(t, "…", list.Data.Items[2].Code)
+			} else {
+				require.Equal(t, "__deleted__-custom-5678", list.Data.Items[1].Code)
+				require.Equal(t, "ABCDEFGH", list.Data.Items[2].Code)
+			}
+
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/redeem-codes/1", nil))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var detail struct{ Data struct{ Code string } }
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+			require.Equal(t, tc.getCode, detail.Data.Code)
+		})
+	}
+	require.Equal(t, "ABC-secret-1234", stub.redeems[0].Code)
+}
 
 // newCreateAndRedeemHandler creates a RedeemHandler with a non-nil (but minimal)
 // RedeemService so that CreateAndRedeem's nil guard passes and we can test the

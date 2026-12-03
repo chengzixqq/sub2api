@@ -5,6 +5,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,80 @@ type sessionsTestEnv struct {
 	handler *AuthHandler
 	auth    *service.AuthService
 	user    *service.User
+}
+
+func TestLogoutDuringDatabaseOutageRevokesInRedisAndReturns503(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	server := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, rdb.Close()) })
+	db, err := sql.Open("postgres", "")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	wheel, err := service.NewTimingWheelService()
+	require.NoError(t, err)
+	t.Cleanup(wheel.Stop)
+	store := repository.ProvideSessionRevocationStore(db, rdb, repository.NewLeaderLockCache(rdb), wheel)
+	refresh := repository.NewRefreshTokenCache(rdb)
+	user := &service.User{ID: 31, Email: "s@example.com", Role: service.RoleUser, Status: service.StatusActive}
+	cfg := &config.Config{JWT: config.JWTConfig{Secret: "sessions-secret", ExpireHour: 1, RefreshTokenExpireDays: 30}}
+	users := &userHandlerRepoStub{user: user}
+	auth := service.ProvideAuthService(nil, users, nil, refresh,
+		cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, store)
+	redisAuth := service.NewAuthService(nil, users, nil, refresh, cfg, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := &AuthHandler{authService: auth}
+
+	for _, mode := range []string{"access-only", "refresh-only", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			pair, err := auth.GenerateTokenPair(ctx, user, "")
+			require.NoError(t, err)
+			claims, err := auth.ValidateToken(pair.AccessToken)
+			require.NoError(t, err)
+
+			var body []byte
+			if mode != "access-only" {
+				body, err = json.Marshal(LogoutRequest{RefreshToken: pair.RefreshToken})
+				require.NoError(t, err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if mode != "refresh-only" {
+				req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+			}
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = req
+			h.Logout(c)
+
+			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "SERVICE_UNAVAILABLE")
+			require.ErrorIs(t, redisAuth.CheckAccessTokenRevocation(ctx, claims), service.ErrTokenRevoked)
+			_, err = redisAuth.RefreshTokenPair(ctx, pair.RefreshToken)
+			require.ErrorIs(t, err, service.ErrRefreshTokenInvalid)
+			if mode != "access-only" {
+				hashes, err := refresh.GetFamilyTokenHashes(ctx, claims.SessionID)
+				require.NoError(t, err)
+				require.Empty(t, hashes)
+			}
+		})
+	}
+}
+
+func TestLogoutReturns503WhenRefreshStoreIsUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rdb := redis.NewClient(&redis.Options{})
+	require.NoError(t, rdb.Close())
+	auth := service.NewAuthService(nil, nil, nil, repository.NewRefreshTokenCache(rdb), nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := &AuthHandler{authService: auth}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	body, err := json.Marshal(LogoutRequest{RefreshToken: "rt_unavailable"})
+	require.NoError(t, err)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.Logout(c)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
 }
 
 func newSessionsTestEnv(t *testing.T) *sessionsTestEnv {

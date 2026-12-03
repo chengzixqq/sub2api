@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -81,6 +82,7 @@ func TestAdminAccessToken_ActsAsItsOwner(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int64(42), subject.UserID, "the token's owner, not the first admin")
 	require.False(t, env.seen.GetBool(ContextKeyAdminAccessTokenReadOnly))
+	require.False(t, adminaccess.IsReadOnlyMachineCredential(env.seen.Request.Context()))
 	require.Equal(t, service.AuditAuthMethodAdminAccessToken, env.seen.GetString("auth_method"))
 	require.Equal(t, "second-admin@example.com", env.seen.GetString(ContextKeyAuthEmail))
 	require.Equal(t, int64(7), env.seen.GetInt64(ContextKeyAdminAccessTokenID))
@@ -108,6 +110,7 @@ func TestAdminAccessToken_ReadOnlyBlocksWrites(t *testing.T) {
 	})
 
 	require.Equal(t, http.StatusOK, env.do(http.MethodGet, "/api/v1/admin/dashboard/stats", "sat_read").Code)
+	require.True(t, adminaccess.IsReadOnlyMachineCredential(env.seen.Request.Context()))
 	w := env.do(http.MethodPut, "/api/v1/admin/users/1", "sat_read")
 	require.Equal(t, http.StatusForbidden, w.Code)
 	require.Equal(t, "ACCESS_TOKEN_READ_ONLY", decodeErrorBody(t, w)["reason"])

@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/group"
 	"github.com/Wei-Shaw/sub2api/ent/schema/mixins"
 	"github.com/Wei-Shaw/sub2api/ent/user"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 
@@ -436,14 +437,15 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 	return nil
 }
 
-func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
+func (r *apiKeyRepository) apiKeyListByUserIDQuery(ctx context.Context, userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
 	q := r.activeQuery().Where(apikey.UserIDEQ(userID))
 
 	if filters.Search != "" {
-		q = q.Where(apikey.Or(
-			apikey.NameContainsFold(filters.Search),
-			apikey.KeyContainsFold(filters.Search),
-		))
+		search := apikey.NameContainsFold(filters.Search)
+		if !adminaccess.IsReadOnlyMachineCredential(ctx) {
+			search = apikey.Or(search, apikey.KeyContainsFold(filters.Search))
+		}
+		q = q.Where(search)
 	}
 	if filters.Status != "" {
 		q = q.Where(apikey.StatusEQ(filters.Status))
@@ -460,7 +462,7 @@ func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service
 }
 
 func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, params pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error) {
-	q := r.apiKeyListByUserIDQuery(userID, filters)
+	q := r.apiKeyListByUserIDQuery(ctx, userID, filters)
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -492,7 +494,7 @@ func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, param
 }
 
 func (r *apiKeyRepository) ListAllByUserID(ctx context.Context, userID int64, filters service.APIKeyListFilters) ([]service.APIKey, error) {
-	keys, err := r.apiKeyListByUserIDQuery(userID, filters).
+	keys, err := r.apiKeyListByUserIDQuery(ctx, userID, filters).
 		WithGroup().
 		Order(dbent.Asc(apikey.FieldID)).
 		All(ctx)

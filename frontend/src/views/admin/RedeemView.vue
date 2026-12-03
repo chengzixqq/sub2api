@@ -36,7 +36,7 @@
             >
               <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
             </button>
-            <button @click="handleExportCodes" class="btn btn-secondary">
+            <button @click="handleExportCodes" :disabled="exportingCodes" class="btn btn-secondary">
               {{ t('admin.redeem.exportCsv') }}
             </button>
             <button
@@ -409,7 +409,6 @@
         </div>
       </div>
     </Teleport>
-
     <!-- Batch Update Dialog -->
     <Teleport to="body">
       <div
@@ -608,6 +607,7 @@
         </div>
       </div>
     </Teleport>
+    <TotpStepUpDialog :controller="stepUp" />
   </AppLayout>
 </template>
 
@@ -616,6 +616,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { adminAPI } from '@/api/admin'
@@ -642,6 +643,7 @@ import Select from '@/components/common/Select.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
 import Icon from '@/components/icons/Icon.vue'
+import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -1076,9 +1078,14 @@ const copyToClipboard = async (text: string) => {
   }
 }
 
+const stepUp = useStepUp()
+const exportingCodes = ref(false)
 const handleExportCodes = async () => {
+  if (exportingCodes.value) return
+  exportingCodes.value = true
   try {
-    const blob = await adminAPI.redeem.exportCodes(buildRedeemQueryFilters())
+    const filters = buildRedeemQueryFilters()
+    const blob = await stepUp.run(() => adminAPI.redeem.exportCodes(filters))
 
     // Create download link
     const url = window.URL.createObjectURL(blob)
@@ -1092,8 +1099,19 @@ const handleExportCodes = async () => {
 
     appStore.showSuccess(t('admin.redeem.codesExported'))
   } catch (error: any) {
-    appStore.showError(error.response?.data?.detail || t('admin.redeem.failedToExport'))
+    if (isStepUpCancelled(error)) return
+    if (isStepUpBlocked(error)) {
+      appStore.showError(
+        stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
+          ? t('stepUp.adminApiKeyForbidden')
+          : t('stepUp.notEnabled')
+      )
+      return
+    }
+    appStore.showError(error?.message || t('admin.redeem.failedToExport'))
     console.error('Error exporting codes:', error)
+  } finally {
+    exportingCodes.value = false
   }
 }
 

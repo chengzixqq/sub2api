@@ -156,12 +156,16 @@ func (s *AuthService) refreshFromRotated(ctx context.Context, rotator RefreshTok
 	}
 	grace := s.refreshReuseGrace()
 	if grace <= 0 || time.Since(rotated.RotatedAt) > grace {
-		s.revokeReplayedFamily(ctx, rotated)
+		if err := s.revokeReplayedFamily(ctx, rotated); err != nil {
+			return nil, err
+		}
 		return nil, ErrRefreshTokenReused
 	}
 	if s.settingService != nil && s.settingService.IsSessionBindingEnabled(ctx) && rotated.BindingHash != "" {
 		if !sessionBindingMatches(ctx, rotated.BindingHash) {
-			s.revokeReplayedFamily(ctx, rotated)
+			if err := s.revokeReplayedFamily(ctx, rotated); err != nil {
+				return nil, err
+			}
 			return nil, ErrSessionBindingMismatch
 		}
 	}
@@ -175,7 +179,9 @@ func (s *AuthService) refreshFromRotated(ctx context.Context, rotator RefreshTok
 	successorData, err := s.refreshTokenCache.GetRefreshToken(ctx, hashToken(successor))
 	if err != nil {
 		if errors.Is(err, ErrRefreshTokenNotFound) {
-			s.revokeReplayedFamily(ctx, rotated)
+			if err := s.revokeReplayedFamily(ctx, rotated); err != nil {
+				return nil, err
+			}
 			return nil, ErrRefreshTokenReused
 		}
 		return nil, ErrServiceUnavailable
@@ -193,6 +199,9 @@ func (s *AuthService) refreshFromRotated(ctx context.Context, rotator RefreshTok
 	if successorData.TokenVersion != resolvedTokenVersion(user) {
 		return nil, ErrTokenRevoked
 	}
+	if err := s.checkRefreshTokenRevocation(ctx, successorData); err != nil {
+		return nil, err
+	}
 	accessToken, err := s.generateAccessToken(user, successorData.FamilyID, successorData.BindingHash)
 	if err != nil {
 		return nil, fmt.Errorf("generate access token: %w", err)
@@ -203,11 +212,12 @@ func (s *AuthService) refreshFromRotated(ctx context.Context, rotator RefreshTok
 	}, nil
 }
 
-func (s *AuthService) revokeReplayedFamily(ctx context.Context, rotated *RotatedRefreshToken) {
-	if err := s.RevokeSessionFamily(ctx, rotated.FamilyID); err != nil {
-		logger.LegacyPrintf("service.auth", "[Auth] Failed to revoke replayed refresh family: %v", err)
+func (s *AuthService) revokeReplayedFamily(ctx context.Context, rotated *RotatedRefreshToken) error {
+	if err := s.RevokeSessionFamily(ctx, rotated.FamilyID, rotated.UserID); err != nil {
+		return err
 	}
 	logger.LegacyPrintf("service.auth", "[Auth] Refresh token replayed after rotation for user %d, family revoked", rotated.UserID)
+	return nil
 }
 
 func (s *AuthService) discardRefreshToken(ctx context.Context, token string) {

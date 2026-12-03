@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -81,6 +82,7 @@ func validateAdminAccessToken(c *gin.Context, plain string, tokens adminAccessTo
 	c.Set("auth_method", service.AuditAuthMethodAdminAccessToken)
 	c.Set(ContextKeyAdminAccessTokenID, token.ID)
 	c.Set(ContextKeyAdminAccessTokenReadOnly, token.ReadOnly())
+	c.Request = c.Request.WithContext(adminaccess.WithReadOnlyMachineCredential(c.Request.Context(), token.ReadOnly()))
 	return true
 }
 

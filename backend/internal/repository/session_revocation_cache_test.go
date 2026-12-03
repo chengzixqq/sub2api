@@ -37,7 +37,7 @@ func TestSessionRevocation_LogoutWithBearerRevokesSessionWithoutRefreshToken(t *
 	claims, err := svc.ValidateToken(token)
 	require.NoError(t, err)
 
-	svc.RevokeAccessToken(ctx, token)
+	require.NoError(t, svc.RevokeAccessToken(ctx, token))
 	require.ErrorIs(t, svc.CheckAccessTokenRevocation(ctx, claims), service.ErrTokenRevoked)
 }
 
@@ -102,13 +102,13 @@ func TestSessionRevocation_LegacyAccessTokenRefreshRejectsRevoked(t *testing.T) 
 	ctx := context.Background()
 	token, err := svc.GenerateToken(ctx, user)
 	require.NoError(t, err)
-	svc.RevokeAccessToken(ctx, token)
+	require.NoError(t, svc.RevokeAccessToken(ctx, token))
 
 	_, err = svc.RefreshToken(ctx, token)
 	require.ErrorIs(t, err, service.ErrTokenRevoked)
 }
 
-func TestSessionRevocation_RedisDownFailsOpen(t *testing.T) {
+func TestSessionRevocation_RedisDownWithoutDurableStoreFailsClosed(t *testing.T) {
 	svc, server, user := newRotationAuthService(t, 30)
 	ctx := context.Background()
 	pair, err := svc.GenerateTokenPair(ctx, user, "")
@@ -117,7 +117,7 @@ func TestSessionRevocation_RedisDownFailsOpen(t *testing.T) {
 	require.NoError(t, err)
 
 	server.Close()
-	require.NoError(t, svc.CheckAccessTokenRevocation(ctx, claims))
+	require.ErrorIs(t, svc.CheckAccessTokenRevocation(ctx, claims), service.ErrServiceUnavailable)
 }
 
 func TestSessionRevocation_KeysOutliveTheAccessToken(t *testing.T) {

@@ -2,18 +2,16 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"sync/atomic"
 	"time"
-
-	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 )
 
-// SessionRevocationCache makes access tokens stop working before they expire:
+// SessionRevocationStore makes access tokens stop working before they expire:
 // a revoked session id (logout, a revoked refresh family) and a per-user
-// "valid after" point (revoke all sessions). The Redis refresh token cache
-// implements it.
-type SessionRevocationCache interface {
-	RevokeSession(ctx context.Context, sessionID string, ttl time.Duration) error
+// "valid after" point (revoke all sessions).
+type SessionRevocationStore interface {
+	RevokeSession(ctx context.Context, sessionID string, userID int64, ttl time.Duration) error
 	// SetUserTokensValidAfter revokes the user's tokens issued before
 	// validAfter, except those of exceptSessionID ("" = none).
 	SetUserTokensValidAfter(ctx context.Context, userID int64, validAfter time.Time, exceptSessionID string, ttl time.Duration) error
@@ -35,82 +33,89 @@ const revocationCheckFailLogInterval = 30 * time.Second
 
 var lastRevocationCheckFailLog atomic.Int64
 
-func (s *AuthService) sessionRevocation() (SessionRevocationCache, bool) {
-	if s.refreshTokenCache == nil {
-		return nil, false
+func (s *AuthService) sessionRevocation() SessionRevocationStore {
+	if s.revocationStore != nil {
+		return s.revocationStore
 	}
-	cache, ok := s.refreshTokenCache.(SessionRevocationCache)
-	return cache, ok
+	store, _ := s.refreshTokenCache.(SessionRevocationStore)
+	return store
 }
 
-// revocationTTL covers the longest access token that may still be live: the
-// configured lifetime, or the expire_hour one for tokens issued before the
-// lifetime was shortened.
+// revocationTTL covers existing access tokens and any refresh tokens whose
+// Redis deletion could not complete.
 func (s *AuthService) revocationTTL() time.Duration {
-	ttl := time.Duration(s.GetAccessTokenExpiresIn()) * time.Second
-	if legacy := time.Duration(s.cfg.JWT.ExpireHour) * time.Hour; legacy > ttl {
-		ttl = legacy
-	}
-	return ttl + time.Minute
+	return max(
+		time.Duration(s.GetAccessTokenExpiresIn())*time.Second,
+		time.Duration(s.cfg.JWT.ExpireHour)*time.Hour,
+		time.Duration(s.cfg.JWT.RefreshTokenExpireDays)*24*time.Hour,
+	) + time.Minute
 }
 
-func (s *AuthService) revokeSessionAccess(ctx context.Context, sessionID string) {
-	cache, ok := s.sessionRevocation()
-	if !ok || sessionID == "" {
-		return
+func (s *AuthService) revokeSessionAccess(ctx context.Context, sessionID string, userID int64) error {
+	store := s.sessionRevocation()
+	if store == nil || sessionID == "" {
+		return nil
 	}
-	if err := cache.RevokeSession(ctx, sessionID, s.revocationTTL()); err != nil {
-		logger.LegacyPrintf("service.auth", "[Auth] Failed to revoke access tokens of session %s: %v", sessionID, err)
+	if err := store.RevokeSession(ctx, sessionID, userID, s.revocationTTL()); err != nil {
+		slog.Error("Failed to persist session revocation", "user_id", userID, "error", err)
+		return ErrServiceUnavailable
 	}
+	return nil
 }
 
-func (s *AuthService) revokeUserAccessBefore(ctx context.Context, userID int64, at time.Time) {
-	s.revokeUserAccessBeforeExcept(ctx, userID, at, "")
-}
-
-func (s *AuthService) revokeUserAccessBeforeExcept(ctx context.Context, userID int64, at time.Time, exceptSessionID string) {
-	cache, ok := s.sessionRevocation()
-	if !ok {
-		return
+func (s *AuthService) revokeUserAccessBeforeExcept(ctx context.Context, userID int64, at time.Time, exceptSessionID string) error {
+	store := s.sessionRevocation()
+	if store == nil {
+		return nil
 	}
-	if err := cache.SetUserTokensValidAfter(ctx, userID, at, exceptSessionID, s.revocationTTL()); err != nil {
-		logger.LegacyPrintf("service.auth", "[Auth] Failed to revoke access tokens of user %d: %v", userID, err)
+	if err := store.SetUserTokensValidAfter(ctx, userID, at, exceptSessionID, s.revocationTTL()); err != nil {
+		slog.Error("Failed to persist user token cutoff", "user_id", userID, "error", err)
+		return ErrServiceUnavailable
 	}
+	return nil
 }
 
 // RevokeAccessToken ends the session of a still-valid access token (logout
 // carrying the bearer token; covers sessions without a refresh token).
-func (s *AuthService) RevokeAccessToken(ctx context.Context, tokenString string) {
+func (s *AuthService) RevokeAccessToken(ctx context.Context, tokenString string) error {
 	claims, err := s.ValidateToken(tokenString)
 	if err != nil || claims == nil {
-		return
+		return nil
 	}
-	s.revokeSessionAccess(ctx, claims.SessionID)
+	return s.revokeSessionAccess(ctx, claims.SessionID, claims.UserID)
 }
 
-// CheckAccessTokenRevocation returns ErrTokenRevoked when the token's session
-// was revoked or the token predates the user's last revoke-all. Redis failures
-// fail open (the token still expires on its own) and are logged.
+// CheckAccessTokenRevocation rejects prior revocations and unavailable storage.
 func (s *AuthService) CheckAccessTokenRevocation(ctx context.Context, claims *JWTClaims) error {
-	cache, ok := s.sessionRevocation()
-	if !ok || claims == nil {
+	if claims == nil {
 		return nil
 	}
-	rev, err := cache.GetSessionRevocation(ctx, claims.SessionID, claims.UserID)
+	return s.checkSessionRevocation(ctx, claims.SessionID, claims.UserID, claims.issuedAt())
+}
+
+func (s *AuthService) checkRefreshTokenRevocation(ctx context.Context, data *RefreshTokenData) error {
+	err := s.checkSessionRevocation(ctx, data.FamilyID, data.UserID, data.CreatedAt)
+	if err == ErrTokenRevoked {
+		return ErrRefreshTokenInvalid
+	}
+	return err
+}
+
+func (s *AuthService) checkSessionRevocation(ctx context.Context, sid string, userID int64, issuedAt time.Time) error {
+	store := s.sessionRevocation()
+	if store == nil {
+		return nil
+	}
+	rev, err := store.GetSessionRevocation(ctx, sid, userID)
 	if err != nil {
 		logRevocationCheckFailure(err)
-		return nil
+		return ErrServiceUnavailable
 	}
-	if rev.Revoked {
+	if rev.Revoked || (!rev.ValidAfter.IsZero() && issuedAt.Before(rev.ValidAfter) &&
+		(rev.ExceptSessionID == "" || rev.ExceptSessionID != sid)) {
 		return ErrTokenRevoked
 	}
-	if rev.ValidAfter.IsZero() || !claims.issuedAt().Before(rev.ValidAfter) {
-		return nil
-	}
-	if rev.ExceptSessionID != "" && rev.ExceptSessionID == claims.SessionID {
-		return nil
-	}
-	return ErrTokenRevoked
+	return nil
 }
 
 // issuedAt prefers the millisecond issue time; tokens issued before it existed
@@ -131,5 +136,5 @@ func logRevocationCheckFailure(err error) {
 	if now-last < int64(revocationCheckFailLogInterval) || !lastRevocationCheckFailLog.CompareAndSwap(last, now) {
 		return
 	}
-	logger.LegacyPrintf("service.auth", "[Auth] Session revocation check failed, allowing request: %v", err)
+	slog.Error("Session revocation check failed", "error", err)
 }

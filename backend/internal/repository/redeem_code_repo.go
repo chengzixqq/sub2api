@@ -11,6 +11,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/predicate"
 	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
 	"github.com/Wei-Shaw/sub2api/ent/user"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
@@ -265,7 +266,7 @@ func (r *redeemCodeRepository) List(ctx context.Context, params pagination.Pagin
 
 // redeemCodeFilterPredicates turns every list filter except status (see redeemCodeStatusPredicate) into conditions, so
 // the list, export and stats select the same codes.
-func redeemCodeFilterPredicates(filter service.RedeemCodeListFilter) []predicate.RedeemCode {
+func redeemCodeFilterPredicates(ctx context.Context, filter service.RedeemCodeListFilter) []predicate.RedeemCode {
 	var preds []predicate.RedeemCode
 	if filter.Type != "" {
 		preds = append(preds, redeemcode.TypeEQ(filter.Type))
@@ -292,10 +293,11 @@ func redeemCodeFilterPredicates(filter service.RedeemCodeListFilter) []predicate
 		preds = append(preds, redeemcode.NotesContainsFold(filter.Notes))
 	}
 	if filter.Search != "" {
-		preds = append(preds, redeemcode.Or(
-			redeemcode.CodeContainsFold(filter.Search),
-			redeemcode.HasUserWith(user.EmailContainsFold(filter.Search)),
-		))
+		search := redeemcode.HasUserWith(user.EmailContainsFold(filter.Search))
+		if !adminaccess.IsReadOnlyMachineCredential(ctx) {
+			search = redeemcode.Or(redeemcode.CodeContainsFold(filter.Search), search)
+		}
+		preds = append(preds, search)
 	}
 	return preds
 }
@@ -326,7 +328,7 @@ func redeemCodeStatusPredicate(status string, now time.Time) predicate.RedeemCod
 }
 
 func (r *redeemCodeRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, filter service.RedeemCodeListFilter) ([]service.RedeemCode, *pagination.PaginationResult, error) {
-	q := r.client.RedeemCode.Query().Where(redeemCodeFilterPredicates(filter)...)
+	q := r.client.RedeemCode.Query().Where(redeemCodeFilterPredicates(ctx, filter)...)
 	if filter.Status != "" {
 		q = q.Where(redeemCodeStatusPredicate(filter.Status, time.Now()))
 	}

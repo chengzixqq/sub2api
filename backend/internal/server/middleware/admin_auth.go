@@ -202,9 +202,9 @@ func validateJWTForAdmin(
 		return false
 	}
 
-	// 退出、撤销会话后已签发的 token 立即失效（Redis 故障时放行）
+	// 退出、撤销会话后已签发的 token 立即失效
 	if err := authService.CheckAccessTokenRevocation(c.Request.Context(), claims); err != nil {
-		AbortWithError(c, 401, "TOKEN_REVOKED", "Token has been revoked")
+		abortRevocationError(c, err)
 		return false
 	}
 

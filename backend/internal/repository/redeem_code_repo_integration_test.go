@@ -10,6 +10,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/suite"
@@ -201,6 +202,39 @@ func (s *RedeemCodeRepoSuite) TestListWithFilters_Search() {
 	s.Require().NoError(err)
 	s.Require().Len(codes, 1)
 	s.Require().Contains(codes[0].Code, "ALPHA")
+}
+
+func (s *RedeemCodeRepoSuite) TestSearchOmitsRedeemCodeForReadOnlyMachineCredential() {
+	user := s.createUser("redeem-search@example.com")
+	secretMatch := &service.RedeemCode{Code: "CODE-REDEEM-SEARCH", Type: service.RedeemTypeBalance, Status: service.StatusUnused}
+	emailMatch := &service.RedeemCode{Code: "UNRELATED-CODE", Type: service.RedeemTypeBalance, Status: service.StatusUnused}
+	s.Require().NoError(s.repo.Create(s.ctx, secretMatch))
+	s.Require().NoError(s.repo.Create(s.ctx, emailMatch))
+	s.Require().NoError(s.repo.Use(s.ctx, emailMatch.ID, user.ID))
+	params := pagination.PaginationParams{Page: 1, PageSize: 10}
+	filter := service.RedeemCodeListFilter{Search: "redeem-search"}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want int
+	}{
+		{"jwt", s.ctx, 2},
+		{"machine_write", adminaccess.WithReadOnlyMachineCredential(s.ctx, false), 2},
+		{"machine_read", adminaccess.WithReadOnlyMachineCredential(s.ctx, true), 1},
+	} {
+		s.Run(tc.name, func() {
+			codes, page, err := s.repo.ListWithFilters(tc.ctx, params, filter)
+			s.Require().NoError(err)
+			s.Require().Len(codes, tc.want)
+			s.Require().Equal(int64(tc.want), page.Total)
+			if tc.want == 1 {
+				s.Equal(emailMatch.ID, codes[0].ID)
+			}
+			stats, err := s.repo.StatsWithFilters(tc.ctx, filter)
+			s.Require().NoError(err)
+			s.Equal(int64(tc.want), stats.Total)
+		})
+	}
 }
 
 func (s *RedeemCodeRepoSuite) TestListWithFilters_GroupPreload() {

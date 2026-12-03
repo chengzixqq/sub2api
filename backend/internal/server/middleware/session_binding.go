@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -59,7 +60,7 @@ func SecurityClientIP(c *gin.Context) string {
 }
 
 // enforceSessionBinding 校验 access token 的会话指纹（IP/UA 绑定）。
-// 指纹不匹配时：撤销该会话家族的所有 refresh token、写入审计安全事件、返回 401。
+// 指纹不匹配时：撤销会话家族、写入审计安全事件并拒绝请求。
 // 返回 false 表示请求已被中断。
 //
 // 兼容性：claims.BindingHash 为空（功能上线前签发的旧 token）时放行，
@@ -82,10 +83,15 @@ func enforceSessionBinding(
 		return true
 	}
 
+	var revokeErr error
 	if authService != nil {
-		_ = authService.RevokeSessionFamily(c.Request.Context(), claims.SessionID)
+		revokeErr = authService.RevokeSessionFamily(c.Request.Context(), claims.SessionID, claims.UserID)
 	}
 	if auditService != nil {
+		status := http.StatusUnauthorized
+		if revokeErr != nil {
+			status = http.StatusServiceUnavailable
+		}
 		uid := claims.UserID
 		path := c.FullPath()
 		if path == "" {
@@ -101,8 +107,12 @@ func enforceSessionBinding(
 			Path:        path,
 			ClientIP:    binding.IP,
 			UserAgent:   normalizePersistentText(c.Request.UserAgent(), maxPersistentUserAgentBytes),
-			StatusCode:  401,
+			StatusCode:  status,
 		})
+	}
+	if revokeErr != nil {
+		abortRevocationError(c, revokeErr)
+		return false
 	}
 	AbortWithError(c, 401, "SESSION_BINDING_MISMATCH", "Session network fingerprint changed, please login again")
 	return false

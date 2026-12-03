@@ -73,6 +73,7 @@ func ProvideAuthService(
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
 	adjustmentRepo AdminUserAdjustmentRepository,
 	mcpOAuthService *MCPOAuthService,
+	revocationStore SessionRevocationStore,
 ) *AuthService {
 	svc := NewAuthService(
 		entClient,
@@ -92,6 +93,7 @@ func ProvideAuthService(
 	svc.SetTencentCaptchaService(tencentCaptchaService)
 	svc.SetAliyunCaptchaService(aliyunCaptchaService)
 	svc.SetAdminUserAdjustmentRepository(adjustmentRepo)
+	svc.revocationStore = revocationStore
 	if mcpOAuthService != nil {
 		svc.SetMCPGrantRevoker(mcpOAuthService)
 	}

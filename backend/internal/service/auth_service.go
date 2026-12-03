@@ -81,6 +81,7 @@ type AuthService struct {
 	userRepo              UserRepository
 	redeemRepo            RedeemCodeRepository
 	refreshTokenCache     RefreshTokenCache
+	revocationStore       SessionRevocationStore
 	cfg                   *config.Config
 	settingService        *SettingService
 	emailService          *EmailService
@@ -1569,7 +1570,9 @@ func (s *AuthService) RefreshToken(ctx context.Context, oldTokenString string) (
 	// 会话绑定检查：指纹变化的旧 token 不允许换发新 token。
 	if s.settingService != nil && s.settingService.IsSessionBindingEnabled(ctx) && claims.BindingHash != "" {
 		if !sessionBindingMatches(ctx, claims.BindingHash) {
-			_ = s.RevokeSessionFamily(ctx, claims.SessionID)
+			if err := s.RevokeSessionFamily(ctx, claims.SessionID, claims.UserID); err != nil {
+				return "", err
+			}
 			return "", ErrSessionBindingMismatch
 		}
 	}
@@ -1886,7 +1889,9 @@ func (s *AuthService) RefreshTokenPair(ctx context.Context, refreshToken string)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			// 用户已删除，撤销整个Token家族
-			_ = s.RevokeSessionFamily(ctx, data.FamilyID)
+			if err := s.RevokeSessionFamily(ctx, data.FamilyID, data.UserID); err != nil {
+				return nil, err
+			}
 			return nil, ErrRefreshTokenInvalid
 		}
 		logger.LegacyPrintf("service.auth", "[Auth] Database error getting user for token refresh: %v", err)
@@ -1896,14 +1901,18 @@ func (s *AuthService) RefreshTokenPair(ctx context.Context, refreshToken string)
 	// 检查用户状态
 	if !user.IsActive() {
 		// 用户被禁用，撤销整个Token家族
-		_ = s.RevokeSessionFamily(ctx, data.FamilyID)
+		if err := s.RevokeSessionFamily(ctx, data.FamilyID, data.UserID); err != nil {
+			return nil, err
+		}
 		return nil, ErrUserNotActive
 	}
 
 	// 检查TokenVersion（密码更改后所有Token失效）
 	if data.TokenVersion != resolvedTokenVersion(user) {
 		// TokenVersion不匹配，撤销整个Token家族
-		_ = s.RevokeSessionFamily(ctx, data.FamilyID)
+		if err := s.RevokeSessionFamily(ctx, data.FamilyID, data.UserID); err != nil {
+			return nil, err
+		}
 		return nil, ErrTokenRevoked
 	}
 
@@ -1911,10 +1920,15 @@ func (s *AuthService) RefreshTokenPair(ctx context.Context, refreshToken string)
 	// data.BindingHash 为空表示功能开启前签发的旧会话，放行并在轮转时补齐绑定。
 	if s.settingService != nil && s.settingService.IsSessionBindingEnabled(ctx) && data.BindingHash != "" {
 		if !sessionBindingMatches(ctx, data.BindingHash) {
-			_ = s.RevokeSessionFamily(ctx, data.FamilyID)
+			if err := s.RevokeSessionFamily(ctx, data.FamilyID, data.UserID); err != nil {
+				return nil, err
+			}
 			logger.LegacyPrintf("service.auth", "[Auth] Session binding mismatch on refresh for user %d, family revoked", data.UserID)
 			return nil, ErrSessionBindingMismatch
 		}
+	}
+	if err := s.checkRefreshTokenRevocation(ctx, data); err != nil {
+		return nil, err
 	}
 	// The successor keeps the session's binding mode (a native device session
 	// stays bound to its device, a Web session to IP + UA).
@@ -1960,36 +1974,50 @@ func (s *AuthService) RevokeRefreshToken(ctx context.Context, refreshToken strin
 	}
 
 	tokenHash := hashToken(refreshToken)
-	if familyID := s.refreshTokenFamily(ctx, tokenHash); familyID != "" {
-		if err := s.RevokeSessionFamily(ctx, familyID); err != nil {
-			return err
-		}
+	familyID, userID, err := s.refreshTokenFamily(ctx, tokenHash)
+	var revokeErr error
+	if err != nil {
+		revokeErr = ErrServiceUnavailable.WithCause(err)
+	} else if familyID != "" {
+		revokeErr = s.RevokeSessionFamily(ctx, familyID, userID)
 	}
-	return s.refreshTokenCache.DeleteRefreshToken(ctx, tokenHash)
+	if err := s.refreshTokenCache.DeleteRefreshToken(ctx, tokenHash); err != nil {
+		return errors.Join(revokeErr, ErrServiceUnavailable.WithCause(err))
+	}
+	return revokeErr
 }
 
 // refreshTokenFamily finds the session of a live or just-rotated refresh token.
-func (s *AuthService) refreshTokenFamily(ctx context.Context, tokenHash string) string {
+func (s *AuthService) refreshTokenFamily(ctx context.Context, tokenHash string) (string, int64, error) {
 	if data, err := s.refreshTokenCache.GetRefreshToken(ctx, tokenHash); err == nil && data != nil {
-		return data.FamilyID
+		return data.FamilyID, data.UserID, nil
+	} else if err != nil && !errors.Is(err, ErrRefreshTokenNotFound) {
+		return "", 0, err
 	}
 	if rotator, ok := s.refreshRotator(); ok {
 		if rotated, err := rotator.GetRotatedRefreshToken(ctx, tokenHash); err == nil && rotated != nil {
-			return rotated.FamilyID
+			return rotated.FamilyID, rotated.UserID, nil
+		} else if err != nil && !errors.Is(err, ErrRefreshTokenNotFound) {
+			return "", 0, err
 		}
 	}
-	return ""
+	return "", 0, nil
 }
 
 // RevokeSessionFamily 撤销单个会话家族（该会话的所有 refresh token），
 // 并让该会话（sid 即 family_id）已签发的 access token 立即失效。
 // 用于会话绑定失效等单会话级撤销场景，不影响用户的其他设备会话。
-func (s *AuthService) RevokeSessionFamily(ctx context.Context, familyID string) error {
-	if s.refreshTokenCache == nil || familyID == "" {
+func (s *AuthService) RevokeSessionFamily(ctx context.Context, familyID string, userID int64) error {
+	if familyID == "" {
 		return nil
 	}
-	s.revokeSessionAccess(ctx, familyID)
-	return s.refreshTokenCache.DeleteTokenFamily(ctx, familyID)
+	revokeErr := s.revokeSessionAccess(ctx, familyID, userID)
+	if s.refreshTokenCache != nil {
+		if err := s.refreshTokenCache.DeleteTokenFamily(ctx, familyID); err != nil {
+			return errors.Join(revokeErr, ErrServiceUnavailable.WithCause(err))
+		}
+	}
+	return revokeErr
 }
 
 // RevokeAllUserSessions 撤销用户的所有会话（所有Refresh Token）
@@ -2013,8 +2041,7 @@ func (s *AuthService) RevokeAllUserTokens(ctx context.Context, userID int64) err
 		return fmt.Errorf("get user: %w", err)
 	}
 
-	// 此刻之前签发的 access token 立即失效（Redis 记录 valid_after）。
-	s.revokeUserAccessBefore(ctx, userID, time.Now())
+	revokeErr := s.revokeUserAccessBeforeExcept(ctx, userID, time.Now(), "")
 	if err := s.RevokeAllUserSessions(ctx, userID); err != nil {
 		logger.LegacyPrintf("service.auth", "[Auth] Failed to revoke refresh sessions after token invalidation for user %d: %v", userID, err)
 	}
@@ -2022,10 +2049,10 @@ func (s *AuthService) RevokeAllUserTokens(ctx context.Context, userID int64) err
 	// must also revoke those grants. Fail loudly: the caller can retry.
 	if s.mcpGrantRevoker != nil {
 		if err := s.mcpGrantRevoker.RevokeAllGrants(ctx, userID); err != nil {
-			return fmt.Errorf("revoke MCP grants: %w", err)
+			return errors.Join(revokeErr, fmt.Errorf("revoke MCP grants: %w", err))
 		}
 	}
-	return nil
+	return revokeErr
 }
 
 // hashToken 计算Token的SHA256哈希

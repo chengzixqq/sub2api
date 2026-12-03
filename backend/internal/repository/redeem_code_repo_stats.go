@@ -27,7 +27,7 @@ type redeemCodeStatsRow struct {
 // code between buckets, but the move is clamped so the buckets still add up to Total.
 func (r *redeemCodeRepository) StatsWithFilters(ctx context.Context, filter service.RedeemCodeListFilter) (*service.RedeemCodeStats, error) {
 	now := time.Now()
-	preds := redeemCodeFilterPredicates(filter)
+	preds := redeemCodeFilterPredicates(ctx, filter)
 
 	var rows []redeemCodeStatsRow
 	err := r.client.RedeemCode.Query().

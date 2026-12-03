@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -217,6 +218,7 @@ func TestMCPAccountStatusFiltersMatchManagementAPI(t *testing.T) {
 	var observed []string
 	inner := gin.New()
 	inner.GET("/api/v1/admin/accounts", DispatchAuth(true), func(c *gin.Context) {
+		require.True(t, adminaccess.IsReadOnlyMachineCredential(c.Request.Context()))
 		observed = append(observed, c.Query("status"))
 		c.JSON(http.StatusOK, gin.H{"data": []any{}})
 	})

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -154,8 +155,9 @@ func (h *RedeemHandler) List(c *gin.Context) {
 	}
 
 	out := make([]dto.AdminRedeemCode, 0, len(codes))
+	maskCodes := adminaccess.IsReadOnlyMachineCredential(c.Request.Context())
 	for i := range codes {
-		out = append(out, *dto.RedeemCodeFromServiceAdmin(&codes[i]))
+		out = append(out, *redeemCodeForView(&codes[i], maskCodes))
 	}
 	response.Paginated(c, out, total, page, pageSize)
 }
@@ -175,7 +177,15 @@ func (h *RedeemHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.RedeemCodeFromServiceAdmin(code))
+	response.Success(c, redeemCodeForView(code, adminaccess.IsReadOnlyMachineCredential(c.Request.Context())))
+}
+
+func redeemCodeForView(code *service.RedeemCode, masked bool) *dto.AdminRedeemCode {
+	out := dto.RedeemCodeFromServiceAdmin(code)
+	if out != nil && masked {
+		out.Code = dto.MaskRedeemCode(out.Code)
+	}
+	return out
 }
 
 // Generate handles generating new redeem codes

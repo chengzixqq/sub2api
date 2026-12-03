@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Blob } from 'node:buffer'
+import { AxiosError } from 'axios'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { apiClient } from '@/api/client'
 
 import RedeemView from '../RedeemView.vue'
 
@@ -13,7 +16,7 @@ const { listRedeemCodes, batchUpdateRedeemCodes, getAllGroups, showSuccess, show
     showInfo: vi.fn()
   }))
 
-vi.mock('@/api/admin', () => ({
+vi.mock('@/api/admin', async () => ({
   adminAPI: {
     redeem: {
       list: listRedeemCodes,
@@ -21,7 +24,7 @@ vi.mock('@/api/admin', () => ({
       delete: vi.fn(),
       batchDelete: vi.fn(),
       batchUpdate: batchUpdateRedeemCodes,
-      exportCodes: vi.fn()
+      exportCodes: (await vi.importActual<typeof import('@/api/admin/redeem')>('@/api/admin/redeem')).exportCodes
     },
     groups: {
       getAll: getAllGroups
@@ -99,7 +102,8 @@ const SelectStub = {
   `
 }
 
-describe('admin RedeemView batch update', () => {
+describe('admin RedeemView', () => {
+  const originalAdapter = apiClient.defaults.adapter
   beforeEach(() => {
     localStorage.clear()
     document.body.innerHTML = ''
@@ -143,6 +147,79 @@ describe('admin RedeemView batch update', () => {
     })
     batchUpdateRedeemCodes.mockResolvedValue({ updated: 1, message: 'ok' })
     getAllGroups.mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    apiClient.defaults.adapter = originalAdapter
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('prompts after a Blob step-up error and retries the CSV download after verification', async () => {
+    vi.stubGlobal('Blob', Blob)
+    const csv = new Blob(['code\nCODE-1\n'], { type: 'text/csv' })
+    const createObjectURL = vi.fn().mockReturnValue('blob:redeem-codes')
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createObjectURL
+      static revokeObjectURL = vi.fn()
+    })
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let verified = false
+    const paths: string[] = []
+    apiClient.defaults.adapter = async (config) => {
+      paths.push(config.url ?? '')
+      const response = { status: 200, data: csv, statusText: 'OK', headers: {}, config }
+      if (config.url === '/user/totp/step-up') {
+        expect(JSON.parse(config.data)).toEqual({ code: '123456' })
+        verified = true
+        return { ...response, data: { code: 0, data: { verified: true, expires_in: 300 } } }
+      }
+      expect(config.url).toBe('/admin/redeem-codes/export')
+      expect(config.responseType).toBe('blob')
+      if (!verified) {
+        throw new AxiosError('Forbidden', 'ERR_BAD_REQUEST', config, undefined, {
+          ...response,
+          status: 403,
+          statusText: 'Forbidden',
+          data: new Blob([JSON.stringify({ code: 403, reason: 'STEP_UP_REQUIRED', message: 'Verify' })], {
+            type: 'application/json'
+          })
+        })
+      }
+      return response
+    }
+
+    const wrapper = mount(RedeemView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          TablePageLayout: { template: '<div><slot name="filters" /></div>' },
+          Select: true,
+          Icon: true,
+          ConfirmDialog: true,
+          Teleport: true
+        }
+      }
+    })
+    try {
+      const exportButton = wrapper.findAll('button').find((button) => button.text() === 'admin.redeem.exportCsv')
+      expect(exportButton).toBeDefined()
+      await exportButton!.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('stepUp.title')
+      expect(createObjectURL).not.toHaveBeenCalled()
+      await wrapper.get('input[autocomplete="one-time-code"]').setValue('123456')
+      await flushPromises()
+
+      expect(paths).toEqual(['/admin/redeem-codes/export', '/user/totp/step-up', '/admin/redeem-codes/export'])
+      expect(wrapper.text()).not.toContain('stepUp.title')
+      expect(createObjectURL).toHaveBeenCalledWith(csv)
+      expect(download).toHaveBeenCalledOnce()
+      expect(showSuccess).toHaveBeenCalledWith('admin.redeem.codesExported')
+      expect(showError).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('submits only checked fields for selected redeem codes', async () => {

@@ -23,7 +23,7 @@ type stubRevocationCache struct {
 	err     error
 }
 
-func (s *stubRevocationCache) RevokeSession(_ context.Context, sid string, _ time.Duration) error {
+func (s *stubRevocationCache) RevokeSession(_ context.Context, sid string, _ int64, _ time.Duration) error {
 	s.revoked[sid] = true
 	return nil
 }
@@ -77,13 +77,13 @@ func TestJWTAuth_RevokedSessionReturnsTokenRevoked(t *testing.T) {
 	}
 	require.Equal(t, http.StatusOK, call().Code)
 
-	authSvc.RevokeAccessToken(context.Background(), token)
+	require.NoError(t, authSvc.RevokeAccessToken(context.Background(), token))
 	w := call()
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 	require.Equal(t, "TOKEN_REVOKED", revocationErrorCode(t, w))
 }
 
-func TestJWTAuth_RevocationCheckFailureFailsOpen(t *testing.T) {
+func TestJWTAuth_RevocationCheckFailureReturnsServiceUnavailable(t *testing.T) {
 	cache := &stubRevocationCache{revoked: map[string]bool{}, err: errors.New("redis down")}
 	authSvc, userSvc, user := newRevocationTestEnv(t, cache)
 	r := gin.New()
@@ -96,7 +96,8 @@ func TestJWTAuth_RevocationCheckFailureFailsOpen(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	r.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Equal(t, "SESSION_REVOCATION_UNAVAILABLE", revocationErrorCode(t, w))
 }
 
 func TestAdminJWT_RevokedSessionReturnsTokenRevoked(t *testing.T) {
@@ -104,7 +105,7 @@ func TestAdminJWT_RevokedSessionReturnsTokenRevoked(t *testing.T) {
 	authSvc, userSvc, user := newRevocationTestEnv(t, cache)
 	token, err := authSvc.GenerateToken(context.Background(), user)
 	require.NoError(t, err)
-	authSvc.RevokeAccessToken(context.Background(), token)
+	require.NoError(t, authSvc.RevokeAccessToken(context.Background(), token))
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)

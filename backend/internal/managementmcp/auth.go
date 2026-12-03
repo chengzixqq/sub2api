@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -92,6 +93,7 @@ func setSubject(c *gin.Context, principal *service.MCPPrincipal) {
 	c.Set(string(middleware.ContextKeyUserRole), principal.Role)
 	c.Set(middleware.ContextKeyAuthEmail, principal.Email)
 	c.Set("auth_method", AuthMethod)
+	c.Request = c.Request.WithContext(adminaccess.WithReadOnlyMachineCredential(c.Request.Context(), principal.ReadOnly))
 	// Never share a legacy user's step-up grant with a machine credential.
 	c.Set(middleware.ContextKeySessionID, "mcp:"+principal.GrantID)
 }

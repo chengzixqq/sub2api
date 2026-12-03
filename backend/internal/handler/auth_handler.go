@@ -814,20 +814,27 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	// 允许空请求体（向后兼容）
 	_ = c.ShouldBindJSON(&req)
 
+	var revokeErr error
 	// 携带的 access token 所在会话立即失效（覆盖没有 refresh token 的会话）
 	if token := bearerToken(c.GetHeader("Authorization")); token != "" {
-		h.authService.RevokeAccessToken(c.Request.Context(), token)
+		revokeErr = h.authService.RevokeAccessToken(c.Request.Context(), token)
 	}
 	// 如果提供了Refresh Token，撤销它
 	if req.RefreshToken != "" {
 		if err := h.authService.RevokeRefreshToken(c.Request.Context(), req.RefreshToken); err != nil {
-			slog.Debug("failed to revoke refresh token", "error", err)
-			// 不影响登出流程
+			if errors.Is(err, service.ErrServiceUnavailable) {
+				revokeErr = errors.Join(revokeErr, err)
+			} else {
+				slog.Debug("failed to revoke refresh token", "error", err)
+			}
 		}
 	}
 	h.consumePendingOAuthSessionOnLogout(c)
 	clearOAuthLogoutCookies(c)
 
+	if response.ErrorFrom(c, revokeErr) {
+		return
+	}
 	response.Success(c, LogoutResponse{
 		Message: "Logged out successfully",
 	})

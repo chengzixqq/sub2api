@@ -13,6 +13,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/authidentity"
 	"github.com/Wei-Shaw/sub2api/ent/authidentitychannel"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/suite"
@@ -372,6 +373,26 @@ func (s *UserRepoSuite) TestListWithFilters_SearchByUsername() {
 	s.Require().NoError(err)
 	s.Require().Len(users, 1)
 	s.Require().Equal("JohnDoe", users[0].Username)
+}
+
+func (s *UserRepoSuite) TestSearchOmitsAPIKeyForReadOnlyMachineCredential() {
+	keyMatch := s.mustCreateUser(&service.User{Email: "key-owner@example.com"})
+	emailMatch := s.mustCreateUser(&service.User{Email: "user-search@example.com"})
+	_, err := s.client.APIKey.Create().SetUserID(keyMatch.ID).SetKey("sk-user-search-secret").SetName("Test key").Save(s.ctx)
+	s.Require().NoError(err)
+	params := pagination.PaginationParams{Page: 1, PageSize: 10}
+	filters := service.UserListFilters{Search: "user-search"}
+	users, page, err := s.repo.ListWithFilters(s.ctx, params, filters)
+	s.Require().NoError(err)
+	s.Require().Len(users, 2)
+	s.Equal(int64(2), page.Total)
+
+	ctx := adminaccess.WithReadOnlyMachineCredential(s.ctx, true)
+	users, page, err = s.repo.ListWithFilters(ctx, params, filters)
+	s.Require().NoError(err)
+	s.Require().Len(users, 1)
+	s.Equal(emailMatch.ID, users[0].ID)
+	s.Equal(int64(1), page.Total)
 }
 
 func (s *UserRepoSuite) TestListWithFilters_LoadsActiveSubscriptions() {

@@ -3,6 +3,7 @@ package admin
 import (
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/gin-gonic/gin"
 )
@@ -13,7 +14,7 @@ import (
 func parseAPIKeyMaskedView(c *gin.Context) (masked bool, ok bool) {
 	switch strings.TrimSpace(c.Query("key_view")) {
 	case "", "full":
-		return false, true
+		return adminaccess.IsReadOnlyMachineCredential(c.Request.Context()), true
 	case "masked":
 		return true, true
 	default:

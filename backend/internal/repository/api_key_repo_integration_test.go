@@ -9,6 +9,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
@@ -216,6 +217,36 @@ func (s *APIKeyRepoSuite) TestCreate_AfterSoftDelete_AllowsSameKey() {
 }
 
 // --- ListByUserID / CountByUserID ---
+
+func (s *APIKeyRepoSuite) TestSearchOmitsKeyForReadOnlyMachineCredential() {
+	user := s.mustCreateUser("api-key-search@example.com")
+	s.mustCreateApiKey(user.ID, "sk-key-search-secret", "Unrelated name", nil)
+	nameMatch := s.mustCreateApiKey(user.ID, "sk-another-secret", "Key Search Name", nil)
+	params := pagination.PaginationParams{Page: 1, PageSize: 10}
+	filters := service.APIKeyListFilters{Search: "search"}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want int
+	}{
+		{"jwt", s.ctx, 2},
+		{"machine_write", adminaccess.WithReadOnlyMachineCredential(s.ctx, false), 2},
+		{"machine_read", adminaccess.WithReadOnlyMachineCredential(s.ctx, true), 1},
+	} {
+		s.Run(tc.name, func() {
+			keys, page, err := s.repo.ListByUserID(tc.ctx, user.ID, params, filters)
+			s.Require().NoError(err)
+			s.Require().Len(keys, tc.want)
+			s.Equal(int64(tc.want), page.Total)
+			if tc.want == 1 {
+				s.Equal(nameMatch.ID, keys[0].ID)
+			}
+			allKeys, err := s.repo.ListAllByUserID(tc.ctx, user.ID, filters)
+			s.Require().NoError(err)
+			s.Len(allKeys, tc.want)
+		})
+	}
+}
 
 func (s *APIKeyRepoSuite) TestListByUserID() {
 	user := s.mustCreateUser("listbyuser@test.com")

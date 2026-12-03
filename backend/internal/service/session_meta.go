@@ -128,7 +128,7 @@ func (s *AuthService) RevokeUserSession(ctx context.Context, userID int64, sessi
 	if meta.UserID != userID {
 		return ErrSessionNotFound
 	}
-	return s.RevokeSessionFamily(ctx, sessionID)
+	return s.RevokeSessionFamily(ctx, sessionID, userID)
 }
 
 // RevokeOtherUserSessions signs the user out everywhere except keepSessionID:
@@ -141,9 +141,9 @@ func (s *AuthService) RevokeOtherUserSessions(ctx context.Context, userID int64,
 	if _, err := s.userRepo.GetByID(ctx, userID); err != nil {
 		return err
 	}
-	s.revokeUserAccessBeforeExcept(ctx, userID, time.Now(), keepSessionID)
+	revokeErr := s.revokeUserAccessBeforeExcept(ctx, userID, time.Now(), keepSessionID)
 	if s.refreshTokenCache == nil {
-		return nil
+		return revokeErr
 	}
 	hashes, err := s.refreshTokenCache.GetUserTokenHashes(ctx, userID)
 	if err != nil {
@@ -156,9 +156,9 @@ func (s *AuthService) RevokeOtherUserSessions(ctx context.Context, userID int64,
 			continue
 		}
 		revoked[data.FamilyID] = true
-		if err := s.RevokeSessionFamily(ctx, data.FamilyID); err != nil {
-			logger.LegacyPrintf("service.auth", "[Auth] Failed to revoke session %s of user %d: %v", data.FamilyID, userID, err)
+		if err := s.RevokeSessionFamily(ctx, data.FamilyID, userID); err != nil {
+			revokeErr = err
 		}
 	}
-	return nil
+	return revokeErr
 }
