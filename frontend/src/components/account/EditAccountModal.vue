@@ -42,63 +42,18 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
-      <fieldset v-if="account.platform === 'anthropic'" :disabled="claudeCustomizationState !== 'ready' || submitting" class="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-dark-600">
-        <div>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.customization.accountTitle') }}</h3>
-          <p class="input-hint">{{ t('admin.customization.accountHint') }}</p>
-          <p v-if="claudeCustomizationState === 'loading'" class="input-hint">{{ t('common.loading') }}</p>
-          <p v-else-if="claudeCustomizationState === 'error'" class="input-hint text-amber-600">{{ t('admin.customization.accountLoadFailed') }}</p>
-        </div>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <label>
-            <span class="input-label">{{ t('admin.customization.fields.fallback_policy.label') }}</span>
-            <select v-model="claudeOverrides.fallback_policy" class="input mt-1 w-full">
-              <option :value="null">{{ t('admin.customization.inherit') }}</option>
-              <option value="native_passthrough">{{ t('admin.customization.options.native_passthrough') }}</option>
-              <option value="strict">{{ t('admin.customization.options.strict') }}</option>
-              <option value="fable_native_passthrough">{{ t('admin.customization.options.fable_native_passthrough') }}</option>
-            </select>
-            <span class="mt-0.5 block text-xs text-gray-500">{{ t('admin.customization.fields.fallback_policy.hint') }}</span>
-          </label>
-          <label>
-            <span class="input-label">{{ t('admin.customization.fields.beta_policy_mode.label') }}</span>
-            <select v-model="claudeOverrides.beta_policy_mode" class="input mt-1 w-full">
-              <option :value="null">{{ t('admin.customization.inherit') }}</option>
-              <option value="capability_aware">{{ t('admin.customization.options.capability_aware') }}</option>
-              <option value="official_strict">{{ t('admin.customization.options.official_strict') }}</option>
-              <option value="client_passthrough">{{ t('admin.customization.options.client_passthrough') }}</option>
-            </select>
-            <span class="mt-0.5 block text-xs text-gray-500">{{ t('admin.customization.fields.beta_policy_mode.hint') }}</span>
-          </label>
-          <label>
-            <span class="input-label">{{ t('admin.customization.fields.unknown_beta_action.label') }}</span>
-            <select v-model="claudeOverrides.unknown_beta_action" class="input mt-1 w-full">
-              <option :value="null">{{ t('admin.customization.inherit') }}</option>
-              <option value="pass_on_native_only">{{ t('admin.customization.options.pass_on_native_only') }}</option>
-              <option value="filter">{{ t('admin.customization.options.filter') }}</option>
-              <option value="pass">{{ t('admin.customization.options.pass') }}</option>
-            </select>
-            <span class="mt-0.5 block text-xs text-gray-500">{{ t('admin.customization.fields.unknown_beta_action.hint') }}</span>
-          </label>
-        </div>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label v-for="key in claudeBooleanOverrideKeys" :key="key">
-            <span class="input-label">{{ t(`admin.customization.fields.${key}.label`) }}</span>
-            <select v-model="claudeOverrides[key]" class="input mt-1 w-full">
-              <option :value="null">{{ t('admin.customization.inherit') }}</option>
-              <option :value="true">{{ t('common.enabled') }}</option>
-              <option :value="false">{{ t('common.disabled') }}</option>
-            </select>
-            <span class="mt-0.5 block text-xs text-gray-500">{{ t(`admin.customization.fields.${key}.hint`) }}</span>
-          </label>
-        </div>
-        <OfficialAlignmentCard
-          v-if="alignmentFields.length && claudeCustomizationState === 'ready'" mode="account"
-          class="border-t border-gray-200 pt-4 dark:border-dark-600"
-          :fields="alignmentFields" :account-type="account.type" :ignored-overrides="ignoredOverrides" :model-value="alignmentOverrides" :global-values="alignmentGlobal"
-          :hits="alignmentHits" :disabled="submitting" @update:model-value="Object.assign(claudeOverrides, $event)"
-        />
-      </fieldset>
+      <ClaudeAccountCustomizationFields
+        v-if="account.platform === 'anthropic'"
+        :account-type="account.type"
+        :submitting="submitting"
+        :claude-customization-state="claudeCustomizationState"
+        :overrides="claudeOverrides"
+        :alignment-fields="alignmentFields"
+        :ignored-overrides="ignoredOverrides"
+        :alignment-global="alignmentGlobal"
+        :alignment-hits="alignmentHits"
+        @update-overrides="Object.assign(claudeOverrides, $event)"
+      />
 
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
@@ -3437,13 +3392,7 @@
         :mixed-scheduling="mixedScheduling"
         data-tour="account-form-groups"
       />
-      <div v-if="isOwner" class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600">
-        <div>
-          <label class="input-label mb-0">{{ t('admin.accounts.authorizedOnly') }}</label>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.authorizedOnlyHint') }}</p>
-        </div>
-        <Toggle v-model="authorizedOnly" data-testid="account-dispatch-scope" :aria-label="t('admin.accounts.authorizedOnly')" />
-      </div>
+      <AccountDispatchScopeField v-if="isOwner" v-model="authorizedOnly" />
 
     </form>
 
@@ -3504,10 +3453,14 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 
 import { adminAPI } from '@/api/admin'
-import type { AlignmentHitCounts, ClaudeCustomizationField } from '@/api/admin/settings'
-import OfficialAlignmentCard from '@/components/admin/customization/OfficialAlignmentCard.vue'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import { useWorkspacePerms } from '@/composables/useWorkspacePerms'
+import AccountDispatchScopeField from '@/components/account/fork/AccountDispatchScopeField.vue'
+import { useAccountDispatchScope } from '@/components/account/fork/useAccountDispatchScope'
+import ClaudeAccountCustomizationFields from '@/components/account/fork/ClaudeAccountCustomizationFields.vue'
+import { useClaudeAccountCustomization } from '@/components/account/fork/useClaudeAccountCustomization'
+import { useEditAccountHeaderOverride } from '@/components/account/fork/useEditAccountHeaderOverride'
+import { buildAccountEditPatch } from '@/components/account/fork/accountEditPatch'
 import type {
   Account,
   Proxy,
@@ -3558,7 +3511,6 @@ import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import OllamaCloudUsageSettings from '@/components/account/OllamaCloudUsageSettings.vue'
 import {
   applyAntigravityProjectID,
-  applyHeaderOverride,
   applyInterceptWarmup,
   applyOpenCodeGoProtocolRules,
   applyPlanType,
@@ -3577,16 +3529,11 @@ import {
   resolveOpenCodeAccountMode,
   isCustomGrokBaseUrl,
   isHeaderOverrideCapable,
-  headerOverrideHasVariable,
-  splitHeaderOverridesObject,
-  validateHeaderOverrideRows,
   cnSupportsNativeResponses,
   defaultCNAdaptiveBaseUrls,
   defaultCNBaseUrl,
   isCNProviderPlatform,
   HEADER_OVERRIDE_ENABLED_CREDENTIAL_KEY,
-  HEADER_OVERRIDES_CREDENTIAL_KEY,
-  OPENCODE_GO_PROTOCOL_RULES_KEY,
   type CnAccountMode,
   type CnApiProtocol,
   type CnNativeApiProtocol,
@@ -3602,7 +3549,6 @@ import {
   parseDateTimeLocalInput
 } from '@/utils/format'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
-import { buildAccountMapPatch } from '@/components/account/accountMapPatch'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 import { getAccountExpiryTimestamp } from '@/components/account/accountExpiry'
@@ -4015,58 +3961,18 @@ const headerOverrideAllowVariables = computed(() => props.account?.type === 'api
 const headerOverrideCapable = computed(
   () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
 )
-const savedHeaderOverrideRows = computed(() =>
-  splitHeaderOverridesObject(props.account?.credentials?.[HEADER_OVERRIDES_CREDENTIAL_KEY])
-)
-const lockedHeaderOverrideRows = computed(() =>
-  isOwner.value ? [] : savedHeaderOverrideRows.value.filter((row) => headerOverrideHasVariable(row.value))
-)
-const identityHeaderSettingsLocked = computed(() => lockedHeaderOverrideRows.value.length > 0)
-const savedEditableHeaderOverrideRows = computed(() => identityHeaderSettingsLocked.value
-  ? savedHeaderOverrideRows.value.filter((row) => !headerOverrideHasVariable(row.value))
-  : savedHeaderOverrideRows.value)
-
-// 与后端 ValidateIdentityHeaderChange 的目标凭据字段保持一致。
-const identityHeaderDestinationKeys = [
-  'base_url', 'api_base_urls', 'api_protocol', 'account_mode', OPENCODE_GO_PROTOCOL_RULES_KEY, 'api_key'
-]
-
-const applyEditableHeaderOverride = (credentials: Record<string, unknown>): boolean => {
-  if (!headerOverrideCapable.value) return true
-  if (identityHeaderSettingsLocked.value) {
-    const savedRows = savedEditableHeaderOverrideRows.value
-    const rows = headerOverrideRows.value.filter(({ name, value }) => name.trim() || value.trim())
-    if (rows.length === savedRows.length && rows.every((row, index) =>
-      row.name === savedRows[index].name && row.value === savedRows[index].value
-    )) return true
-
-    // 保留模板名称参与重名和条目数校验。
-    const reservedRows = lockedHeaderOverrideRows.value.map(({ name }) => ({ name, value: '' }))
-    const error = validateHeaderOverrideRows([...reservedRows, ...rows], { allowVariables: false })
-    if (error) {
-      appStore.showError(t(`admin.accounts.headerOverride.${error}`))
-      return false
-    }
-
-    // PATCH 会替换整个映射。模板沿用原始键和值，启停状态留在已有凭据中。
-    credentials[HEADER_OVERRIDES_CREDENTIAL_KEY] = Object.fromEntries([
-      ...lockedHeaderOverrideRows.value.map(({ name, value }) => [name, value]),
-      ...rows.map(({ name, value }) => [name.trim().toLowerCase(), value.trim()])
-    ])
-    return true
-  }
-  if (headerOverrideEnabled.value) {
-    const error = validateHeaderOverrideRows(headerOverrideRows.value, {
-      allowVariables: headerOverrideAllowVariables.value
-    })
-    if (error) {
-      appStore.showError(t(`admin.accounts.headerOverride.${error}`))
-      return false
-    }
-  }
-  applyHeaderOverride(credentials, headerOverrideEnabled.value, headerOverrideRows.value, 'edit')
-  return true
-}
+const {
+  lockedHeaderOverrideRows,
+  identityHeaderSettingsLocked,
+  savedEditableHeaderOverrideRows,
+  applyEditableHeaderOverride
+} = useEditAccountHeaderOverride(() => props.account, {
+  isOwner,
+  headerOverrideEnabled,
+  headerOverrideRows,
+  headerOverrideAllowVariables,
+  headerOverrideCapable
+})
 
 // Grok OAuth 自定义上游地址（仅转发端点；OAuth 授权/令牌刷新不受影响）
 const grokOAuthCustomBaseUrlEnabled = ref(false)
@@ -4694,109 +4600,20 @@ const form = reactive({
   group_ids: [] as number[],
   expires_at: null as number | null
 })
-const authorizedOnly = ref(false)
+const { authorizedOnly, changedDispatchScope } = useAccountDispatchScope(isOwner)
 
-const claudeBooleanOverrideKeys = [
-  'thinking_prefilter_enabled',
-  'thinking_signature_retry_enabled',
-  'thinking_tool_downgrade_retry_enabled',
-  'fingerprint_unification',
-  'metadata_passthrough',
-  'url_redaction_enabled'
-] as const
-const claudeOverrides = reactive<Record<string, boolean | string | null>>({
-  fallback_policy: null,
-  beta_policy_mode: null,
-  unknown_beta_action: null,
-  thinking_prefilter_enabled: null,
-  thinking_signature_retry_enabled: null,
-  thinking_tool_downgrade_retry_enabled: null,
-  fingerprint_unification: null,
-  metadata_passthrough: null,
-  url_redaction_enabled: null
-})
-const claudeCustomizationState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
-const claudeCustomizationSchema = ref<ClaudeCustomizationField[]>([])
-const alignmentFields = computed(() => claudeCustomizationSchema.value.filter(field => field.group === 'official_alignment'))
-const alignmentHits = ref<Record<string, AlignmentHitCounts> | null>()
-const ignoredOverrides = ref<string[]>([])
+const {
+  claudeOverrides,
+  claudeCustomizationState,
+  alignmentFields,
+  alignmentHits,
+  ignoredOverrides,
+  alignmentGlobal,
+  resetClaudeCustomization,
+  loadClaudeCustomization,
+  pendingClaudeCustomization
+} = useClaudeAccountCustomization(props)
 let savedAccountVersion: { id: number; etag: string } | null = null
-const alignmentGlobal = ref<Record<string, string>>({})
-const alignmentOverrides = computed<Record<string, string | null>>(() => Object.fromEntries(
-  alignmentFields.value.map(({ key }) => {
-    const value = claudeOverrides[key]
-    return [key, typeof value === 'string' ? value : null]
-  })
-))
-
-watch([() => props.show, () => props.account?.platform === 'anthropic'], async ([show, anthropic], _, onCleanup) => {
-  claudeCustomizationSchema.value = []
-  if (!show || !anthropic) return
-  let current = true
-  onCleanup(() => { current = false })
-  try {
-    const schema = await adminAPI.settings.getClaudeCustomizationSchema()
-    if (current) claudeCustomizationSchema.value = schema
-  } catch {
-    // Schema failure only hides this card. The other sparse overrides remain editable.
-  }
-}, { immediate: true })
-
-let claudeCustomizationSequence = 0
-let claudeCustomizationAccountID: number | null = null
-let initialClaudeOverrides: Record<string, boolean | string | null> = {}
-
-const resetClaudeCustomization = () => {
-  claudeCustomizationSequence++
-  claudeCustomizationAccountID = null
-  claudeCustomizationState.value = 'idle'
-  ignoredOverrides.value = []
-  savedAccountVersion = null
-  alignmentGlobal.value = {}
-  alignmentHits.value = null
-  initialClaudeOverrides = {}
-  for (const key of Object.keys(claudeOverrides)) claudeOverrides[key] = null
-}
-
-const loadClaudeCustomization = async (accountID: number) => {
-  resetClaudeCustomization()
-  if (props.account?.platform !== 'anthropic') return
-  const sequence = claudeCustomizationSequence
-  claudeCustomizationState.value = 'loading'
-  try {
-    const response = await adminAPI.accounts.getClaudeCustomization(accountID)
-    if (sequence !== claudeCustomizationSequence || !props.show || props.account?.id !== accountID) return
-    const overrides = response.overrides || {}
-    for (const key of new Set([...Object.keys(claudeOverrides), ...Object.keys(overrides), ...alignmentFields.value.map(field => field.key)])) {
-      claudeOverrides[key] = Object.prototype.hasOwnProperty.call(overrides, key)
-        ? (overrides[key] as boolean | string | null)
-        : null
-    }
-    alignmentGlobal.value = Object.fromEntries(
-      Object.entries(response.global ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-    )
-    ignoredOverrides.value = response.ignored_overrides ?? []
-    alignmentHits.value = response.hits
-    initialClaudeOverrides = { ...claudeOverrides }
-    claudeCustomizationAccountID = accountID
-    claudeCustomizationState.value = 'ready'
-  } catch {
-    // Account editing remains usable if the optional compatibility endpoint is unavailable.
-    if (sequence === claudeCustomizationSequence) claudeCustomizationState.value = 'error'
-  }
-}
-
-const pendingClaudeCustomization = (accountID: number) => {
-  if (claudeCustomizationState.value !== 'ready' || claudeCustomizationAccountID !== accountID) return null
-  const changes = Object.entries(claudeOverrides).filter(([key, value]) => {
-    const field = claudeCustomizationSchema.value.find(field => field.key === key)
-    if (value === (initialClaudeOverrides[key] ?? null)) return false
-    if (value === null && ignoredOverrides.value.includes(key)) return true
-    return field?.account_overridable !== false && field?.global_only !== true &&
-      (!field?.account_types?.length || (props.account && field.account_types.includes(props.account.type)))
-  })
-  return changes.length ? Object.fromEntries(changes.map(([key, value]) => [key, value ?? null])) : null
-}
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   upstreamBillingRateSyncEnabled.value = enabled
@@ -4928,6 +4745,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.group_ids = newAccount.group_ids || []
   authorizedOnly.value = newAccount.dispatch_scope === 'authorized_only'
   form.expires_at = newAccount.expires_at ?? null
+  savedAccountVersion = null
   void loadClaudeCustomization(newAccount.id)
 
   // Load intercept warmup requests setting (applies to all account types)
@@ -5363,6 +5181,7 @@ watch(
   [() => props.show, () => props.account],
   ([show, newAccount], [wasShow, previousAccount]) => {
     if (!show || !newAccount) {
+      savedAccountVersion = null
       resetClaudeCustomization()
       return
     }
@@ -5936,26 +5755,7 @@ const submitUpdateAccount = async (
   // accounts or a late policy response must not change the pending payload.
   const customization = pendingClaudeCustomization(accountID)
   const accountETag = savedAccountVersion?.id === accountID ? savedAccountVersion.etag : props.accountEtag
-  const account = props.account
-  const patchPayload = { ...updatePayload }
-  const credentialsPatch = buildAccountMapPatch(
-    (account?.credentials as Record<string, unknown> | undefined) ?? {},
-    patchPayload.credentials as Record<string, unknown> | undefined
-  )
-  if (identityHeaderSettingsLocked.value) {
-    // 默认值回填也可能生成 PATCH。保留上报目标的原始凭据和代理。
-    for (const key of identityHeaderDestinationKeys) delete credentialsPatch[key]
-    delete patchPayload.proxy_id
-  }
-  const extraPatch = buildAccountMapPatch(
-    (account?.extra as Record<string, unknown> | undefined) ?? {},
-    patchPayload.extra as Record<string, unknown> | undefined
-  )
-  delete patchPayload.credentials
-  delete patchPayload.extra
-  if (Object.keys(credentialsPatch).length > 0) patchPayload.credentials_patch = credentialsPatch
-  if (Object.keys(extraPatch).length > 0) patchPayload.extra_patch = extraPatch
-  if (dispatchScope) patchPayload.dispatch_scope = dispatchScope
+  const patchPayload = buildAccountEditPatch(props.account, updatePayload, identityHeaderSettingsLocked.value, dispatchScope)
   submitting.value = true
   try {
     if (!accountETag) throw new Error(t('admin.accounts.accountVersionMissing'))
@@ -6012,9 +5812,7 @@ const handleSubmit = async () => {
 	}
 
   const updatePayload: Record<string, unknown> = { ...form }
-  const dispatchScope = isOwner.value && authorizedOnly.value !== (props.account.dispatch_scope === 'authorized_only')
-    ? (authorizedOnly.value ? 'authorized_only' : 'shared')
-    : null
+  const dispatchScope = changedDispatchScope(props.account.dispatch_scope)
   try {
     // 后端期望 proxy_id: 0 表示清除代理，而不是 null
     if (updatePayload.proxy_id === null) {

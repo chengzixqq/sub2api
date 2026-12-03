@@ -387,6 +387,7 @@ type configuredCodexModelMessages struct {
 // requires them to be present.
 type configuredCodexModelDescriptor struct {
 	officialMetadata                  json.RawMessage
+	officialFields                    *codexDescriptorMetadata
 	Slug                              string                          `json:"slug"`
 	DisplayName                       string                          `json:"display_name"`
 	Description                       string                          `json:"description"`
@@ -563,11 +564,10 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 	}
 
 	if openai.IsGPT61SolModelSpelling(modelID) {
-		if err := json.Unmarshal(openai.CodexGPT61SolMetadata, &descriptor); err != nil {
-			panic(err)
-		}
+		codexGPT61SolMetadata.apply(&descriptor)
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = openai.CodexGPT61SolMetadata
+		descriptor.officialFields = codexGPT61SolMetadata
 		// The October 12, 2026 Codex/Work default increased to 500k after
 		// the bundled official snapshot. Explicit upstream metadata still wins.
 		descriptor.ContextWindow = 500_000
@@ -575,27 +575,28 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.Priority = 3
 	}
 	var metadata json.RawMessage
+	var parsedMetadata *codexDescriptorMetadata
 	switch openai.GPT62ModelID(modelID) {
 	case "gpt-6.2-sol":
 		metadata = openai.CodexGPT62SolMetadata
+		parsedMetadata = codexGPT62SolMetadata
 	case "gpt-6.2-astra":
 		metadata = openai.CodexGPT62AstraMetadata
+		parsedMetadata = codexGPT62AstraMetadata
 	}
 	if len(metadata) > 0 {
-		if err := json.Unmarshal(metadata, &descriptor); err != nil {
-			panic(err)
-		}
+		parsedMetadata.apply(&descriptor)
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = metadata
+		descriptor.officialFields = parsedMetadata
 	}
 	if openai.IsGPT61TerraModelSpelling(modelID) {
 		// The Codex descriptor differs from the API model page: Codex offers
 		// low through ultra with a 500k default window. API requests keep none.
-		if err := json.Unmarshal(openai.CodexGPT61TerraMetadata, &descriptor); err != nil {
-			panic(err)
-		}
+		codexGPT61TerraMetadata.apply(&descriptor)
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = openai.CodexGPT61TerraMetadata
+		descriptor.officialFields = codexGPT61TerraMetadata
 	}
 	return descriptor
 }
@@ -2802,26 +2803,20 @@ func (d configuredCodexModelDescriptor) MarshalJSON() ([]byte, error) {
 	if err != nil || len(d.officialMetadata) == 0 {
 		return encoded, err
 	}
-	var fields, official map[string]json.RawMessage
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &fields); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(d.officialMetadata, &official); err != nil {
-		return nil, err
-	}
-	for key, value := range official {
+	for key, value := range d.officialFields.fields {
 		if _, exists := fields[key]; !exists {
 			fields[key] = value
 		}
 	}
-	var messages, officialMessages map[string]json.RawMessage
+	var messages map[string]json.RawMessage
 	if err := json.Unmarshal(fields["model_messages"], &messages); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(official["model_messages"], &officialMessages); err != nil {
-		return nil, err
-	}
-	for key, value := range officialMessages {
+	for key, value := range d.officialFields.messages {
 		if _, exists := messages[key]; !exists {
 			messages[key] = value
 		}

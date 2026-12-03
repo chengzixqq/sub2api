@@ -747,6 +747,10 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  afterEach(() => {
+    authStoreMock.isOwner = true;
+  });
+
   it("loads and saves the open button visibility for each custom menu", async () => {
     const menuItems = [
       { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "user", sort_order: 0 },
@@ -809,6 +813,10 @@ describe("admin SettingsView payment visible method controls", () => {
 
     await wrapper.get("#settings-tab-features").trigger("click");
     const card = wrapper.get('[data-testid="probe-coalescing-settings"]');
+    expect(card.get<HTMLSelectElement>("select").element.value).toBe("shadow");
+    expect(card.findAll<HTMLInputElement>('input[type="number"]').map(({ element }) => [
+      element.value, element.min, element.max,
+    ])).toEqual([["60", "1", "3600"], ["8", "1", "60"], ["8", "1", "64"]]);
     await card.get("select").setValue("active");
     await card.findAll('input[type="number"]')[0].setValue(10);
     await card.findAll('input[type="number"]')[1].setValue(5);
@@ -824,6 +832,70 @@ describe("admin SettingsView payment visible method controls", () => {
         probe_coalescing_attempt_budget: 12,
       }),
     );
+  });
+
+  it("normalizes cleared and out-of-range probe coalescing inputs before saving", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-features").trigger("click");
+    const inputs = wrapper.get('[data-testid="probe-coalescing-settings"]').findAll('input[type="number"]');
+    await inputs[0].setValue("");
+    await inputs[1].setValue(100);
+    await inputs[2].setValue(3.9);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      probe_coalescing_window_seconds: 60,
+      probe_coalescing_leader_timeout_seconds: 60,
+      probe_coalescing_attempt_budget: 3,
+    }));
+    wrapper.unmount();
+  });
+
+  it("loads and saves the owner's failure billing preference", async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      failure_billing_upstream_usage_only: true,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-gateway").trigger("click");
+
+    const card = wrapper.get('[data-testid="failure-billing-settings"]');
+    const toggle = card.get<HTMLInputElement>('[data-testid="failure-billing-upstream-usage-only"]');
+    expect(card.get("h2").text()).toBe("admin.settings.failureBilling.title");
+    expect(toggle.element.checked).toBe(true);
+    expect(toggle.element.disabled).toBe(false);
+    await toggle.setValue(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      failure_billing_upstream_usage_only: false,
+    }));
+    wrapper.unmount();
+  });
+
+  it("shows the failure billing preference read-only and omits owner-only fields for vendors", async () => {
+    authStoreMock.isOwner = false;
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-gateway").trigger("click");
+
+    const card = wrapper.get('[data-testid="failure-billing-settings"]');
+    expect(card.text()).toContain("admin.settings.failureBilling.ownerOnly");
+    expect(card.get<HTMLInputElement>('[data-testid="failure-billing-upstream-usage-only"]').element.disabled).toBe(true);
+    await wrapper.get("#settings-tab-features").trigger("click");
+    expect(wrapper.find('[data-testid="probe-coalescing-settings"]').exists()).toBe(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const payload = updateSettings.mock.lastCall?.[0];
+    expect(payload).not.toHaveProperty("failure_billing_upstream_usage_only");
+    expect(payload).not.toHaveProperty("probe_coalescing_mode");
+    wrapper.unmount();
   });
 
   it("renders panel rate limit card and saves settings", async () => {

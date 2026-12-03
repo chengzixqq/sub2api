@@ -301,6 +301,27 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     }))
   })
 
+  it('keeps explicit group bindings for an authorized-only account', async () => {
+    authIsOwner.value = true
+    authIsSimpleMode.value = false
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Private account with groups')
+    await wrapper.get('form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
+    await wrapper.get('[data-testid="account-dispatch-scope"]').trigger('click')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).toHaveBeenCalledWith(expect.objectContaining({
+      dispatch_scope: 'authorized_only',
+      skip_default_group_bind: false,
+      group_ids: [1, 2]
+    }))
+    wrapper.unmount()
+  })
+
   it('creates an authorized-only OAuth account through the ordinary POST flow', async () => {
     authIsOwner.value = true
     const wrapper = mountModal()

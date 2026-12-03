@@ -4,6 +4,8 @@ import { createPinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminGroup } from "@/types";
+import Select from "@/components/common/Select.vue";
+import GroupAccountPoliciesModal from "@/components/admin/group/GroupAccountPoliciesModal.vue";
 import GroupsView from "@/views/admin/GroupsView.vue";
 
 const {
@@ -22,6 +24,12 @@ const {
   getLiveCapability: vi.fn(),
   createGroup: vi.fn(),
   updateGroup: vi.fn(),
+}));
+
+const authState = vi.hoisted(() => ({ isOwner: false, isVendor: false, isSimpleMode: false }));
+
+vi.mock("@/stores/auth", () => ({
+  useAuthStore: () => authState,
 }));
 
 vi.mock("@/api/admin", () => ({
@@ -185,6 +193,7 @@ const mountView = () =>
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
+        GroupAccountPoliciesModal: true,
         ReasoningEffortPolicyFields: ValidatingFieldStub,
         CodexManifestAccountsField: ValidatingFieldStub,
         PricingEntryCard: true,
@@ -231,6 +240,7 @@ const submit = async (wrapper: ReturnType<typeof mountView>) => {
 describe("GroupsView OpenAI forced service tier", () => {
   beforeEach(() => {
     localStorage.clear();
+    Object.assign(authState, { isOwner: false, isVendor: false, isSimpleMode: false });
     listGroups.mockReset();
     getModelAllowlistCandidates.mockReset();
     getUsageSummary.mockReset();
@@ -250,6 +260,68 @@ describe("GroupsView OpenAI forced service tier", () => {
     const wrapper = await openEditDialog(sourceGroup);
     await wrapper.get('[data-testid="edit-openai-search-price"]').setValue("10");
     expect(await submit(wrapper)).toMatchObject({ search_price_per_1k: 10 });
+    wrapper.unmount();
+  });
+
+  it("clears the stored native search price when the edit field is emptied", async () => {
+    const wrapper = await openEditDialog({ ...sourceGroup, search_price_per_1k: 10 });
+    const input = wrapper.get<HTMLInputElement>("#edit-openai-search-price");
+    expect(input.element.value).toBe("10");
+    await input.setValue("");
+    expect(await submit(wrapper)).toMatchObject({ search_price_per_1k: -1 });
+    wrapper.unmount();
+  });
+
+  it("creates an OpenAI group with the native web search price", async () => {
+    authState.isOwner = true;
+    listGroups.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
+    const form = wrapper.get("#create-group-form");
+    expect(form.find("#create-openai-search-price").exists()).toBe(false);
+    await form.get('[data-tour="group-form-name"]').setValue("Search group");
+    form.getComponent<typeof Select>('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "openai");
+    await flushPromises();
+
+    const input = form.get<HTMLInputElement>("#create-openai-search-price");
+    expect(form.get('label[for="create-openai-search-price"]').text()).toBe("admin.groups.explicitPricing.nativeSearchPrice");
+    expect(input.element.step).toBe("0.000001");
+    await input.setValue("0.123456");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({ platform: "openai", search_price_per_1k: 0.123456 }));
+    wrapper.unmount();
+  });
+
+  it("opens the owner account policies dialog for the clicked group and reloads after success", async () => {
+    authState.isOwner = true;
+    listGroups.mockResolvedValue({ items: [sourceGroup], total: 1, page: 1, page_size: 20, pages: 1 });
+    const wrapper = mountView();
+    await flushPromises();
+    const dialog = wrapper.getComponent(GroupAccountPoliciesModal);
+    expect(dialog.props("show")).toBe(false);
+    await wrapper.get('[data-testid="group-account-policies"]').trigger("click");
+    expect(dialog.props()).toMatchObject({ show: true, group: { id: sourceGroup.id } });
+    dialog.vm.$emit("success");
+    await flushPromises();
+    expect(listGroups).toHaveBeenCalledTimes(2);
+    dialog.vm.$emit("close");
+    await flushPromises();
+    expect(dialog.props("show")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each([
+    { isOwner: false, isVendor: true, isSimpleMode: false },
+    { isOwner: true, isVendor: false, isSimpleMode: true },
+  ])("hides the account policies action for %o", async (auth) => {
+    Object.assign(authState, auth);
+    listGroups.mockResolvedValue({ items: [sourceGroup], total: 1, page: 1, page_size: 20, pages: 1 });
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="group-account-policies"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

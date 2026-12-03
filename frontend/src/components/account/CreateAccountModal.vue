@@ -3787,13 +3787,7 @@
           :mixed-scheduling="mixedScheduling"
           data-tour="account-form-groups"
         />
-        <div v-if="isOwner" class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.authorizedOnly') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.authorizedOnlyHint') }}</p>
-          </div>
-          <Toggle v-model="authorizedOnly" data-testid="account-dispatch-scope" :aria-label="t('admin.accounts.authorizedOnly')" />
-        </div>
+        <AccountDispatchScopeField v-if="isOwner" v-model="authorizedOnly" />
       </div>
 
     </form>
@@ -4166,6 +4160,8 @@ import {
 import { adminAPI } from '@/api/admin'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import { useWorkspacePerms } from '@/composables/useWorkspacePerms'
+import AccountDispatchScopeField from '@/components/account/fork/AccountDispatchScopeField.vue'
+import { useAccountDispatchScope } from '@/components/account/fork/useAccountDispatchScope'
 import {
   useAccountOAuth,
   type AddMethod,
@@ -5106,7 +5102,8 @@ const form = reactive({
   group_ids: [] as number[],
   expires_at: null as number | null
 })
-const authorizedOnly = ref(false)
+const { authorizedOnly, accountDispatchOptions, createAccountWithDispatchScope } =
+  useAccountDispatchScope(isOwner)
 
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
@@ -5597,18 +5594,6 @@ const withAntigravityConfirmFlag = (payload: CreateAccountRequest): CreateAccoun
   const cloned = { ...payload }
   delete cloned.confirm_mixed_channel_risk
   return cloned
-}
-
-const accountDispatchOptions = (groupIDs: number[] | undefined) => {
-  if (!isOwner.value || !authorizedOnly.value) return {}
-  return {
-    dispatch_scope: 'authorized_only',
-    skip_default_group_bind: (groupIDs?.length ?? 0) === 0
-  } as const
-}
-
-const createAccountWithDispatchScope = (payload: CreateAccountRequest) => {
-  return adminAPI.accounts.create({ ...payload, ...accountDispatchOptions(payload.group_ids) })
 }
 
 const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<void>): Promise<boolean> => {

@@ -3,7 +3,6 @@ package openai
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -112,20 +111,6 @@ var CodexGPT61SolMetadata []byte
 //go:embed codex_gpt61_terra.json
 var CodexGPT61TerraMetadata []byte
 
-// codexInstructionsTemplate returns the base prompt bundled in an official
-// Codex model descriptor.
-func codexInstructionsTemplate(descriptor []byte) string {
-	var metadata struct {
-		ModelMessages struct {
-			InstructionsTemplate string `json:"instructions_template"`
-		} `json:"model_messages"`
-	}
-	if err := json.Unmarshal(descriptor, &metadata); err != nil {
-		panic(err)
-	}
-	return metadata.ModelMessages.InstructionsTemplate
-}
-
 // latestCodexInstructions 返回当前已知最新版本的 Codex base instructions，
 // 当前为 GPT-5.5；若 5.5 prompt 意外为空则回退到 DefaultInstructions 保证非空。
 func latestCodexInstructions() string {
@@ -191,13 +176,13 @@ func CodexBaseInstructionsForModel(model string) string {
 	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
 	switch {
 	case GPT62ModelID(canonical) == "gpt-6.2-sol":
-		return codexInstructionsTemplate(CodexGPT62SolMetadata)
+		return CodexGPT62SolParsed.Instructions
 	case GPT62ModelID(canonical) == "gpt-6.2-astra":
-		return codexInstructionsTemplate(CodexGPT62AstraMetadata)
+		return CodexGPT62AstraParsed.Instructions
 	case IsGPT61SolModelSpelling(canonical):
-		return codexInstructionsTemplate(CodexGPT61SolMetadata)
+		return CodexGPT61SolParsed.Instructions
 	case IsGPT61TerraModelSpelling(canonical):
-		return codexInstructionsTemplate(CodexGPT61TerraMetadata)
+		return CodexGPT61TerraParsed.Instructions
 	case IsGPT6SolOrLunaModelSpelling(canonical):
 		if canonical == "gpt-6-sol" || strings.HasPrefix(canonical, "gpt-6-sol-") {
 			if v := strings.TrimSpace(instructionsGPT6Sol); v != "" {

@@ -12,7 +12,7 @@ Format: `NNN_description.sql`
 
 Example: `017_add_gemini_tier_id.sql`
 
-New fork migrations use `fork_NNNN_description.sql`, starting at `fork_0001` with consecutive four-digit numbers. Filename ordering places these after all numeric migrations. Keep existing filenames for applied migrations.
+New fork migrations use `fork_NNNN_description.sql`, starting at `fork_0001` with consecutive four-digit numbers. Filename ordering places these after all numeric migrations. Keep existing filenames for applied migrations. The `_notx.sql` rules below also apply to fork migrations. Before merging upstream, check numbering, dependencies, execution order, and applied checksums, then run `go run ./cmd/migration-preflight` from the backend directory against the target database.
 
 ### `_notx.sql` 命名与执行语义（并发索引专用）
 

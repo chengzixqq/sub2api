@@ -449,15 +449,10 @@
                   t("admin.groups.rpmOverrides")
                 }}</span>
               </button>
-              <button
+              <GroupAccountPoliciesButton
                 v-if="authStore.isOwner && !authStore.isSimpleMode"
-                data-testid="group-account-policies"
-                @click="handleAccountPolicies(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-emerald-600 dark:hover:bg-dark-700 dark:hover:text-emerald-400"
-              >
-                <Icon name="shield" size="sm" />
-                <span class="text-xs">{{ t("admin.groups.accountPolicies") }}</span>
-              </button>
+                @open="handleAccountPolicies(row)"
+              />
               <!-- 删分组同为站长专属：DELETE 不在 vendor 白名单内 -->
               <button
                 v-if="canDeleteGroups"
@@ -1454,19 +1449,10 @@
               }}
             </div>
           </div>
-          <div class="mt-3">
-            <label for="create-openai-search-price" class="input-label">{{ t("admin.groups.explicitPricing.nativeSearchPrice") }}</label>
-            <input
-              id="create-openai-search-price"
-              v-model.number="createForm.search_price_per_1k"
-              type="number"
-              step="0.000001"
-              min="0"
-              class="input"
-              data-testid="create-openai-search-price"
-            />
-            <p class="input-hint">{{ t("admin.groups.explicitPricing.nativeSearchHint") }}</p>
-          </div>
+          <NativeSearchPriceField
+            v-model="createForm.search_price_per_1k"
+            input-id="create-openai-search-price"
+          />
         </div>
 
 
@@ -3066,19 +3052,10 @@
               }}
             </div>
           </div>
-          <div class="mt-3">
-            <label for="edit-openai-search-price" class="input-label">{{ t("admin.groups.explicitPricing.nativeSearchPrice") }}</label>
-            <input
-              id="edit-openai-search-price"
-              v-model.number="editForm.search_price_per_1k"
-              type="number"
-              step="0.000001"
-              min="0"
-              class="input"
-              data-testid="edit-openai-search-price"
-            />
-            <p class="input-hint">{{ t("admin.groups.explicitPricing.nativeSearchHint") }}</p>
-          </div>
+          <NativeSearchPriceField
+            v-model="editForm.search_price_per_1k"
+            input-id="edit-openai-search-price"
+          />
         </div>
 
         <!-- 固定账号获取 Codex Model Manifest（仅 openai 平台，仅编辑对话框） -->
@@ -4281,6 +4258,9 @@ import GroupI18nField from "@/components/admin/group/GroupI18nField.vue";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
 import GroupAccountPoliciesModal from "@/components/admin/group/GroupAccountPoliciesModal.vue";
+import GroupAccountPoliciesButton from "@/components/admin/group/fork/GroupAccountPoliciesButton.vue";
+import NativeSearchPriceField from "@/components/admin/group/fork/NativeSearchPriceField.vue";
+import { useGroupActions } from "@/components/admin/group/fork/useGroupActions";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
@@ -4302,7 +4282,6 @@ import { createStableObjectKeyResolver } from "@/utils/stableObjectKey";
 import { extractApiErrorMessage } from "@/utils/apiError";
 import { useKeyedDebouncedSearch } from "@/composables/useKeyedDebouncedSearch";
 import { getPersistedPageSize } from "@/composables/usePersistedPageSize";
-import { useWorkspacePerms } from "@/composables/useWorkspacePerms";
 import {
   createDefaultMessagesDispatchFormState,
   messagesDispatchConfigToFormState,
@@ -4439,13 +4418,15 @@ const appStore = useAppStore();
 const authStore = useAuthStore();
 const onboardingStore = useOnboardingStore();
 
-// 工作区权限档：只用于藏掉 vendor 点了必然 403 的入口，
-// 真正的拦截在后端路由白名单与 service 层。
-const { canCreateGroups, canDeleteGroups, canBillGroups } =
-  useWorkspacePerms();
-const showRateMultipliersAction = computed(
-  () => canBillGroups.value && !authStore.isSimpleMode,
-);
+const {
+  canCreateGroups,
+  canDeleteGroups,
+  canBillGroups,
+  showRateMultipliersAction,
+  showAccountPoliciesModal,
+  accountPoliciesGroup,
+  handleAccountPolicies,
+} = useGroupActions(authStore);
 
 const ALWAYS_VISIBLE_COLUMNS = new Set(["name", "actions"]);
 // Default hidden columns (hidden on first load / after schema bumps).
@@ -4836,8 +4817,6 @@ const showRateMultipliersModal = ref(false);
 const rateMultipliersGroup = ref<AdminGroup | null>(null);
 const showRPMOverridesModal = ref(false);
 const rpmOverridesGroup = ref<AdminGroup | null>(null);
-const showAccountPoliciesModal = ref(false);
-const accountPoliciesGroup = ref<AdminGroup | null>(null);
 const sortableGroups = ref<AdminGroup[]>([]);
 type ConcreteGroupPlatform = Exclude<GroupPlatform, "composite">;
 type CompositeRouteFormState = {
@@ -6457,11 +6436,6 @@ const handleRateMultipliers = (group: AdminGroup) => {
 const handleRPMOverrides = (group: AdminGroup) => {
   rpmOverridesGroup.value = group;
   showRPMOverridesModal.value = true;
-};
-
-const handleAccountPolicies = (group: AdminGroup) => {
-  accountPoliciesGroup.value = group;
-  showAccountPoliciesModal.value = true;
 };
 
 const handleDuplicate = async (group: AdminGroup) => {

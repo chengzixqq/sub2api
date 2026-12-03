@@ -908,15 +908,6 @@ type URLAllowlistConfig struct {
 	AllowInsecureHTTP bool `mapstructure:"allow_insecure_http"`
 }
 
-// PushTargetsConfig is the outbound policy for admin-registered Bark / ntfy / webhook push targets (A11). It is kept
-// apart from url_allowlist, whose permissive defaults suit upstream accounts: push URLs are chosen per admin and
-// receive every subscribed event, so loopback / private / link-local hosts and plain http stay refused unless the
-// operator opts in (for example a LAN ntfy server).
-type PushTargetsConfig struct {
-	AllowPrivateHosts bool `mapstructure:"allow_private_hosts"`
-	AllowInsecureHTTP bool `mapstructure:"allow_insecure_http"`
-}
-
 type ResponseHeaderConfig struct {
 	Enabled           bool     `mapstructure:"enabled"`
 	AdditionalAllowed []string `mapstructure:"additional_allowed"`
@@ -1317,16 +1308,6 @@ type GatewayOpenAIProxyStreamCircuitConfig struct {
 	WindowSeconds int `mapstructure:"window_seconds"`
 	// TTLSeconds: 代理隔离持续时间（秒）。
 	TTLSeconds int `mapstructure:"ttl_seconds"`
-}
-
-// GatewayUpstreamHealthConfig controls the optional shared HTTP health
-// quarantine. The state is keyed by account, upstream host, proxy and
-// transport profile so one unhealthy route does not evict a global pool.
-type GatewayUpstreamHealthConfig struct {
-	Enabled          bool `mapstructure:"enabled"`
-	FailureThreshold int  `mapstructure:"failure_threshold"`
-	WindowSeconds    int  `mapstructure:"window_seconds"`
-	TTLSeconds       int  `mapstructure:"ttl_seconds"`
 }
 
 // UserMessageQueueConfig 用户消息串行队列配置
@@ -2180,8 +2161,6 @@ func setDefaults() {
 	viper.SetDefault("server.max_header_bytes", 64*1024)
 	viper.SetDefault("server.idle_timeout", 120) // 120秒空闲超时
 	viper.SetDefault("server.max_request_body_size", int64(256*1024*1024))
-	setShutdownDefaults()
-	setMetricsDefaults()
 	// H2C 默认配置
 	viper.SetDefault("server.h2c.enabled", false)
 	viper.SetDefault("server.h2c.max_concurrent_streams", uint32(50))      // 50 个并发流
@@ -2244,8 +2223,6 @@ func setDefaults() {
 	viper.SetDefault("security.url_allowlist.crs_hosts", []string{})
 	viper.SetDefault("security.url_allowlist.allow_private_hosts", true)
 	viper.SetDefault("security.url_allowlist.allow_insecure_http", true)
-	viper.SetDefault("security.push_targets.allow_private_hosts", false)
-	viper.SetDefault("security.push_targets.allow_insecure_http", false)
 	viper.SetDefault("security.response_headers.enabled", true)
 	viper.SetDefault("security.response_headers.additional_allowed", []string{})
 	viper.SetDefault("security.response_headers.force_remove", []string{})
@@ -2457,12 +2434,9 @@ func setDefaults() {
 	// JWT
 	viper.SetDefault("jwt.secret", "")
 	viper.SetDefault("jwt.expire_hour", 24)
-	// 默认 60 分钟：退出 / 踢下线已即时生效（按会话吊销），短有效期再收紧 Redis 故障时的窗口；
-	// 设为 0 回退到 expire_hour。
-	viper.SetDefault("jwt.access_token_expire_minutes", 60)
-	viper.SetDefault("jwt.refresh_token_expire_days", 30) // 30天Refresh Token有效期
-	viper.SetDefault("jwt.refresh_window_minutes", 2)     // 过期前2分钟开始允许刷新
-	viper.SetDefault("jwt.refresh_reuse_grace_seconds", 30)
+	viper.SetDefault("jwt.access_token_expire_minutes", 0) // 0 表示回退到 expire_hour
+	viper.SetDefault("jwt.refresh_token_expire_days", 30)  // 30天Refresh Token有效期
+	viper.SetDefault("jwt.refresh_window_minutes", 2)      // 过期前2分钟开始允许刷新
 
 	// TOTP
 	viper.SetDefault("totp.encryption_key", "")
@@ -2646,11 +2620,6 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_proxy_stream_circuit.failure_threshold", 2)
 	viper.SetDefault("gateway.openai_proxy_stream_circuit.window_seconds", 60)
 	viper.SetDefault("gateway.openai_proxy_stream_circuit.ttl_seconds", 600)
-	// Shared upstream health quarantine is deliberately opt-in.
-	viper.SetDefault("gateway.upstream_health.enabled", false)
-	viper.SetDefault("gateway.upstream_health.failure_threshold", 3)
-	viper.SetDefault("gateway.upstream_health.window_seconds", 60)
-	viper.SetDefault("gateway.upstream_health.ttl_seconds", 30)
 	// Grok free-tier local soft gate (scheduler-only; admin QueryQuota does not use this).
 	// Enabled by default because free detection requires an explicit free tier marker.
 	viper.SetDefault("gateway.grok.free_quota_soft_gate_enabled", true)
@@ -2678,8 +2647,6 @@ func setDefaults() {
 	viper.SetDefault("gateway.request_body_memory_budget_bytes", defaultRequestBodyMemoryBudgetBytes)
 	viper.SetDefault("gateway.request_body_read_timeout_seconds", 120)
 	viper.SetDefault("gateway.downstream_write_timeout_seconds", 120)
-	viper.SetDefault("gateway.upstream_drain_timeout_seconds", 180)
-	viper.SetDefault("gateway.image_upstream_drain_timeout_seconds", 900)
 	viper.SetDefault("gateway.text_max_body_size", int64(32*1024*1024))
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.models_list_read_max_bytes", DefaultModelsListReadMaxBytes)
@@ -2781,6 +2748,7 @@ func setDefaults() {
 	viper.SetDefault("subscription_maintenance.queue_size", 1024)
 
 	setEnvReachableDefaults()
+	setForkDefaults()
 }
 
 // setEnvReachableDefaults registers zero-valued defaults for keys that are
@@ -2900,10 +2868,7 @@ func (c *Config) Validate() error {
 	if c.Server.MaxRequestBodySize < 0 {
 		return fmt.Errorf("server.max_request_body_size must be non-negative")
 	}
-	if err := c.Metrics.Validate(); err != nil {
-		return err
-	}
-	if err := c.Server.Shutdown.Validate(); err != nil {
+	if err := c.validateForkServer(); err != nil {
 		return err
 	}
 	if c.Server.H2C.Enabled {
@@ -3513,15 +3478,8 @@ func (c *Config) Validate() error {
 	if c.Gateway.MaxBodySize <= 0 {
 		return fmt.Errorf("gateway.max_body_size must be positive")
 	}
-	// Keep the seconds-to-duration conversion representable, including on 64-bit hosts.
-	const maxDrainTimeoutSeconds = int64((1<<63 - 1) / time.Second)
-	for key, seconds := range map[string]int{
-		"gateway.upstream_drain_timeout_seconds":       c.Gateway.UpstreamDrainTimeoutSeconds,
-		"gateway.image_upstream_drain_timeout_seconds": c.Gateway.ImageUpstreamDrainTimeoutSeconds,
-	} {
-		if seconds < 0 || int64(seconds) > maxDrainTimeoutSeconds {
-			return fmt.Errorf("%s must be non-negative and fit in a time.Duration", key)
-		}
+	if err := c.validateForkDrainTimeouts(); err != nil {
+		return err
 	}
 	if c.Gateway.RequestBodyMemoryBudgetBytes < 0 {
 		return fmt.Errorf("gateway.request_body_memory_budget_bytes must be non-negative")
@@ -3787,14 +3745,8 @@ func (c *Config) Validate() error {
 	if c.Gateway.OpenAIProxyStreamCircuit.TTLSeconds < 0 {
 		return fmt.Errorf("gateway.openai_proxy_stream_circuit.ttl_seconds must be non-negative")
 	}
-	if c.Gateway.UpstreamHealth.FailureThreshold < 0 {
-		return fmt.Errorf("gateway.upstream_health.failure_threshold must be non-negative")
-	}
-	if c.Gateway.UpstreamHealth.WindowSeconds < 0 {
-		return fmt.Errorf("gateway.upstream_health.window_seconds must be non-negative")
-	}
-	if c.Gateway.UpstreamHealth.TTLSeconds < 0 {
-		return fmt.Errorf("gateway.upstream_health.ttl_seconds must be non-negative")
+	if err := c.validateForkUpstreamHealth(); err != nil {
+		return err
 	}
 	weights := c.Gateway.OpenAIWS.SchedulerScoreWeights
 	for _, weight := range []float64{

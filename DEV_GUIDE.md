@@ -344,3 +344,25 @@ sub2api-bmai/
 - [Ent 文档](https://entgo.io/docs/getting-started)
 - [Vue3 文档](https://vuejs.org/)
 - [pnpm 文档](https://pnpm.io/)
+
+## 合并上游
+
+1. 在 fork 分支上启用冲突复用，然后先查看两侧同时修改的文件。报告按两侧增删行数之和降序排列，二进制文件的行数显示为 `binary`，需要单独检查。
+
+   ```bash
+   git config rerere.enabled true
+   python3 tools/fork_overlap_report.py <old-upstream> <new-upstream>
+   ```
+
+   报告比较旧上游到当前 `HEAD` 的 fork 差异和旧上游到新上游的差异。重命名按删除和新增分别计入，报告是审查线索，具体冲突仍需查看 diff。
+
+2. 合并源码时保留上游实现和 fork 的行为。fork 专有实现优先放在同包的 `*_fork.go` 文件，上游文件仅保留必要的调用或 hook。与上游逻辑紧密交织、抽取会损害行为或可读性的代码，保留在原处并在合并审查中说明。
+3. Ent 和 Wire 生成代码通过生成命令重新生成，审查生成结果。不要手工合并生成文件。
+
+   ```bash
+   cd backend
+   make generate
+   ```
+
+4. 检查迁移文件。新的 fork 迁移使用 `fork_NNNN_description.sql`，在全部数字迁移之后执行。保留已应用迁移的文件名和内容，检查两侧是否有编号、执行顺序、依赖或数据库状态冲突，并对目标数据库运行 `go run ./cmd/migration-preflight`。按输出处理待执行迁移和校验失败，参见 `backend/migrations/README.md`。
+5. 运行后端构建、单元测试、相关集成测试和 lint，审查生成代码以及 fork 与上游的最终差异。

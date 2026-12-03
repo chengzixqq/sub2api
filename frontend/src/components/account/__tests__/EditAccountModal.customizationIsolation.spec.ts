@@ -34,7 +34,13 @@ const wrappers: VueWrapper[] = []
 function mountModal(id = 1, platform: Account['platform'] = 'anthropic', type: Account['type'] = 'apikey') {
   const wrapper = shallowMount(EditAccountModal, {
     props: { show: true, account: { ...account(id), platform, type }, accountEtag: `etag-${id}`, proxies: [], groups: [] },
-    global: { stubs: { OfficialAlignmentCard: false, BaseDialog: defineComponent({ template: '<div><slot /><slot name="footer" /></div>' }) } }
+    global: {
+      stubs: {
+        ClaudeAccountCustomizationFields: false,
+        OfficialAlignmentCard: false,
+        BaseDialog: defineComponent({ template: '<div><slot /><slot name="footer" /></div>' })
+      }
+    }
   })
   wrappers.push(wrapper)
   return wrapper
@@ -137,6 +143,22 @@ describe('EditAccountModal Claude policy isolation', () => {
     await fallback(wrapper).setValue('')
     await saveName(wrapper)
     expect(updateCustomization).toHaveBeenCalledWith(1, { fallback_policy: null })
+  })
+
+  it('preserves boolean override values alongside enum edits in the sparse payload', async () => {
+    getCustomization.mockResolvedValueOnce({ overrides: { thinking_prefilter_enabled: true } })
+    const wrapper = mountModal()
+    await flushPromises()
+    const prefilter = wrapper.findAll('label')
+      .find(label => label.text().includes('admin.customization.fields.thinking_prefilter_enabled.label'))
+      ?.get<HTMLSelectElement>('select')
+    expect(prefilter?.element.value).toBe('true')
+    await Promise.all([prefilter?.setValue('false'), fallback(wrapper).setValue('strict')])
+    await saveName(wrapper)
+    expect(updateCustomization).toHaveBeenCalledWith(1, {
+      thinking_prefilter_enabled: false,
+      fallback_policy: 'strict'
+    })
   })
 
   it('uses the card for sparse alignment overrides and preserves the other settings', async () => {

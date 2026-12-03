@@ -4790,42 +4790,10 @@
           </div>
 
           <!-- Failure billing policy -->
-          <div class="card" data-testid="failure-billing-settings">
-            <div
-              class="border-b border-gray-100 px-6 py-4 dark:border-dark-700"
-            >
-              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
-                {{ t("admin.settings.failureBilling.title") }}
-              </h2>
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                {{ t("admin.settings.failureBilling.description") }}
-              </p>
-            </div>
-            <div class="space-y-5 p-6">
-              <div class="flex items-center justify-between gap-4">
-                <div>
-                  <label class="font-medium text-gray-900 dark:text-white">
-                    {{ t("admin.settings.failureBilling.upstreamUsageOnly") }}
-                  </label>
-                  <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ t("admin.settings.failureBilling.upstreamUsageOnlyHint") }}
-                  </p>
-                  <p
-                    v-if="!authStore.isOwner"
-                    class="mt-1 text-xs text-gray-400 dark:text-gray-500"
-                  >
-                    {{ t("admin.settings.failureBilling.ownerOnly") }}
-                  </p>
-                </div>
-                <Toggle
-                  v-model="form.failure_billing_upstream_usage_only"
-                  :disabled="!authStore.isOwner"
-                  :aria-label="t('admin.settings.failureBilling.upstreamUsageOnly')"
-                  data-testid="failure-billing-upstream-usage-only"
-                />
-              </div>
-            </div>
-          </div>
+          <FailureBillingSettingsCard
+            v-model="form.failure_billing_upstream_usage_only"
+            :is-owner="authStore.isOwner"
+          />
 
           <!-- Ollama Cloud Usage Settings -->
           <div class="card" data-testid="ollama-cloud-usage-global-settings">
@@ -7303,40 +7271,14 @@
           :config-enabled="opsMonitoringConfigEnabled"
         />
 
-        <div v-if="authStore.isOwner" class="card" data-testid="probe-coalescing-settings">
-          <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
-            <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
-              {{ localText('探针合并', 'Probe coalescing') }}
-            </h2>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              {{ localText('仅合并严格识别的非流式算术探针；用户请求仍逐笔鉴权和计费。默认影子模式不会改变响应。当前 active 仅适用于单实例或单活部署。', 'Coalesce only strict non-stream arithmetic probes. User authentication and billing remain per request. Shadow mode is the safe default. Active mode currently requires a single active instance.') }}
-            </p>
-          </div>
-          <div class="space-y-5 p-6">
-            <div>
-              <label class="input-label">{{ localText('运行模式', 'Mode') }}</label>
-              <select v-model="form.probe_coalescing_mode" class="input mt-1.5 max-w-md">
-                <option value="shadow">{{ localText('影子：只记录，不合并', 'Shadow: observe only') }}</option>
-                <option value="active">{{ localText('启用：合并上游探针', 'Active: coalesce upstream probes') }}</option>
-                <option value="off">{{ localText('关闭', 'Off') }}</option>
-              </select>
-            </div>
-            <div class="grid gap-4 sm:grid-cols-3">
-              <div>
-                <label class="input-label">{{ localText('窗口（秒）', 'Window (seconds)') }}</label>
-                <input v-model.number="form.probe_coalescing_window_seconds" type="number" min="1" max="3600" class="input mt-1.5" />
-              </div>
-              <div>
-                <label class="input-label">{{ localText('首领超时（秒）', 'Leader timeout (seconds)') }}</label>
-                <input v-model.number="form.probe_coalescing_leader_timeout_seconds" type="number" min="1" max="60" class="input mt-1.5" />
-              </div>
-              <div>
-                <label class="input-label">{{ localText('每窗口尝试次数', 'Attempts per window') }}</label>
-                <input v-model.number="form.probe_coalescing_attempt_budget" type="number" min="1" max="64" class="input mt-1.5" />
-              </div>
-            </div>
-          </div>
-        </div>
+        <ProbeCoalescingSettingsCard
+          v-if="authStore.isOwner"
+          v-model:mode="form.probe_coalescing_mode"
+          v-model:window-seconds="form.probe_coalescing_window_seconds"
+          v-model:leader-timeout-seconds="form.probe_coalescing_leader_timeout_seconds"
+          v-model:attempt-budget="form.probe_coalescing_attempt_budget"
+          :local-text="localText"
+        />
 
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -9037,10 +8979,6 @@ import {
   deriveWeChatConnectStoredMode,
   normalizeDefaultSubscriptionSettings,
   resolveWeChatConnectModeCapabilities,
-  normalizeProbeCoalescingInteger,
-  normalizeProbeCoalescingMode,
-  PROBE_COALESCING_DEFAULTS,
-  PROBE_COALESCING_LIMITS,
 } from "@/api/admin/settings";
 import type {
   AuthSourceDefaultsState,
@@ -9054,7 +8992,6 @@ import type {
   WebSearchEmulationConfig,
   WebSearchProviderConfig,
   WebSearchTestResult,
-  ProbeCoalescingMode,
 } from "@/api/admin/settings";
 import type {
   AdminGroup,
@@ -9084,11 +9021,18 @@ import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import OpsMonitoringSettingsCard from "@/views/admin/settings/OpsMonitoringSettingsCard.vue";
+import FailureBillingSettingsCard from "@/views/admin/settings/fork/FailureBillingSettingsCard.vue";
+import ProbeCoalescingSettingsCard from "@/views/admin/settings/fork/ProbeCoalescingSettingsCard.vue";
 import {
-  buildOpsMonitoringSettingsUpdate,
-  pickOpsMonitoringSettings,
-  type OpsMonitoringSettingsValues,
-} from "@/views/admin/settings/opsMonitoringSettings";
+  getSettingsTabFromLocation,
+  useOpsMonitoringSettings,
+} from "@/views/admin/settings/fork/useOpsMonitoringSettings";
+import {
+  buildOwnerSettingsUpdate,
+  normalizeProbeCoalescingSettings,
+  probeCoalescingDefaults,
+  type ProbeCoalescingSettings,
+} from "@/views/admin/settings/fork/ownerSettings";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import {
   normalizeRechargeBonusMode,
@@ -9174,12 +9118,7 @@ const settingsTabs = [
   { key: "backup" as SettingsTab, icon: "database" as const },
 ];
 
-// ?tab=features deep link (the ops dashboard sends admins here when monitoring is off).
-function settingsTabFromLocation(): SettingsTab | null {
-  const requested = new URLSearchParams(window.location.search).get("tab");
-  return settingsTabs.find((item) => item.key === requested)?.key ?? null;
-}
-activeTab.value = settingsTabFromLocation() ?? activeTab.value;
+activeTab.value = getSettingsTabFromLocation(settingsTabs) ?? activeTab.value;
 
 const settingsTabKeyboardActions = {
   ArrowLeft: -1,
@@ -9235,10 +9174,12 @@ const { copyToClipboard } = useClipboard();
 
 const loading = ref(true);
 const loadFailed = ref(false);
-// Config hard switch from ops/monitoring-status; null while unknown (old server or failure).
-const opsMonitoringConfigEnabled = ref<boolean | null>(null);
-// ops_* settings as last loaded / saved, to send each one only when the admin changes it.
-const loadedOpsMonitoringSettings = ref<OpsMonitoringSettingsValues | null>(null);
+const {
+  opsMonitoringConfigEnabled,
+  captureOpsMonitoringSettings,
+  getOpsMonitoringUpdate,
+  loadOpsMonitoringStatus,
+} = useOpsMonitoringSettings();
 const saving = ref(false);
 const testingSmtp = ref(false);
 const sendingTestEmail = ref(false);
@@ -9792,10 +9733,6 @@ type SettingsForm = Omit<
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
-  probe_coalescing_mode: ProbeCoalescingMode;
-  probe_coalescing_window_seconds: number;
-  probe_coalescing_leader_timeout_seconds: number;
-  probe_coalescing_attempt_budget: number;
   channel_monitor_hide_user_ranking: boolean;
   smtp_password: string;
   turnstile_secret_key: string;
@@ -9839,7 +9776,7 @@ type SettingsForm = Omit<
   // 系统全局平台限额 map；form 内始终归一化为全部平台对象（模板非空绑定依赖此不变量）
   default_platform_quotas: DefaultPlatformQuotasMap;
   account_scheduling_thresholds: ReturnType<typeof normalizeAccountSchedulingThresholdsMap>;
-};
+} & ProbeCoalescingSettings;
 
 const schedulingThresholdPlatforms = SCHEDULING_THRESHOLD_PLATFORMS;
 
@@ -10131,11 +10068,7 @@ const form = reactive<SettingsForm>({
   channel_monitor_default_interval_seconds: 60,
   channel_monitor_hide_throughput: false,
   channel_monitor_show_quota: false,
-  probe_coalescing_mode: PROBE_COALESCING_DEFAULTS.mode,
-  probe_coalescing_window_seconds: PROBE_COALESCING_DEFAULTS.window_seconds,
-  probe_coalescing_leader_timeout_seconds:
-    PROBE_COALESCING_DEFAULTS.leader_timeout_seconds,
-  probe_coalescing_attempt_budget: PROBE_COALESCING_DEFAULTS.attempt_budget,
+  ...probeCoalescingDefaults,
   channel_monitor_hide_user_ranking: false,
   // Available Channels feature switch
   available_channels_enabled: false,
@@ -11145,7 +11078,7 @@ async function loadSettings() {
     if (settings.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
     }
-    loadedOpsMonitoringSettings.value = pickOpsMonitoringSettings(form);
+    captureOpsMonitoringSettings(form);
     syncCaptchaProviderSelection();
     if (!form.claude_oauth_system_prompt_blocks?.trim()) {
       form.claude_oauth_system_prompt_blocks =
@@ -11175,28 +11108,7 @@ async function loadSettings() {
     form.channel_monitor_show_quota = Boolean(
       settings.channel_monitor_show_quota
     );
-	form.probe_coalescing_mode = normalizeProbeCoalescingMode(
-      settings.probe_coalescing_mode,
-    );
-    form.probe_coalescing_window_seconds = normalizeProbeCoalescingInteger(
-      settings.probe_coalescing_window_seconds,
-      PROBE_COALESCING_DEFAULTS.window_seconds,
-      PROBE_COALESCING_LIMITS.window_seconds.min,
-      PROBE_COALESCING_LIMITS.window_seconds.max,
-    );
-    form.probe_coalescing_leader_timeout_seconds =
-      normalizeProbeCoalescingInteger(
-        settings.probe_coalescing_leader_timeout_seconds,
-        PROBE_COALESCING_DEFAULTS.leader_timeout_seconds,
-        PROBE_COALESCING_LIMITS.leader_timeout_seconds.min,
-        PROBE_COALESCING_LIMITS.leader_timeout_seconds.max,
-      );
-	form.probe_coalescing_attempt_budget = normalizeProbeCoalescingInteger(
-      settings.probe_coalescing_attempt_budget,
-      PROBE_COALESCING_DEFAULTS.attempt_budget,
-      PROBE_COALESCING_LIMITS.attempt_budget.min,
-      PROBE_COALESCING_LIMITS.attempt_budget.max,
-	    );
+    Object.assign(form, normalizeProbeCoalescingSettings(settings));
     form.channel_monitor_hide_user_ranking = Boolean(
       settings.channel_monitor_hide_user_ranking
     );
@@ -11576,28 +11488,7 @@ async function saveSettings() {
 
     // Keep the owner-only probe controls within the same bounds as the runtime
     // parser before including them in the all-settings payload.
-    form.probe_coalescing_mode = normalizeProbeCoalescingMode(
-      form.probe_coalescing_mode,
-    );
-    form.probe_coalescing_window_seconds = normalizeProbeCoalescingInteger(
-      form.probe_coalescing_window_seconds,
-      PROBE_COALESCING_DEFAULTS.window_seconds,
-      PROBE_COALESCING_LIMITS.window_seconds.min,
-      PROBE_COALESCING_LIMITS.window_seconds.max,
-    );
-    form.probe_coalescing_leader_timeout_seconds =
-      normalizeProbeCoalescingInteger(
-        form.probe_coalescing_leader_timeout_seconds,
-        PROBE_COALESCING_DEFAULTS.leader_timeout_seconds,
-        PROBE_COALESCING_LIMITS.leader_timeout_seconds.min,
-        PROBE_COALESCING_LIMITS.leader_timeout_seconds.max,
-      );
-    form.probe_coalescing_attempt_budget = normalizeProbeCoalescingInteger(
-      form.probe_coalescing_attempt_budget,
-      PROBE_COALESCING_DEFAULTS.attempt_budget,
-      PROBE_COALESCING_LIMITS.attempt_budget.min,
-      PROBE_COALESCING_LIMITS.attempt_budget.max,
-    );
+    Object.assign(form, normalizeProbeCoalescingSettings(form));
 
     const oauthSchedulingRate = form.openai_oauth_scheduling_rate_multiplier;
     if (
@@ -11939,15 +11830,7 @@ async function saveSettings() {
     };
 
     if (authStore.isOwner) {
-      Object.assign(payload, {
-        probe_coalescing_mode: form.probe_coalescing_mode,
-        probe_coalescing_window_seconds: form.probe_coalescing_window_seconds,
-        probe_coalescing_leader_timeout_seconds:
-          form.probe_coalescing_leader_timeout_seconds,
-        probe_coalescing_attempt_budget: form.probe_coalescing_attempt_budget,
-        failure_billing_upstream_usage_only:
-          form.failure_billing_upstream_usage_only,
-      });
+      Object.assign(payload, buildOwnerSettingsUpdate(form));
     }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
@@ -11987,15 +11870,7 @@ async function saveSettings() {
       form.account_scheduling_thresholds,
     );
     appendAuthSourceDefaultsToUpdateRequest(payload, authSourceDefaults);
-    // Ops monitoring: only the fields changed on this page.
-    Object.assign(
-      payload,
-      buildOpsMonitoringSettingsUpdate(
-        form,
-        loadedOpsMonitoringSettings.value,
-        opsMonitoringConfigEnabled.value,
-      ),
-    );
+    Object.assign(payload, getOpsMonitoringUpdate(form));
 
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
@@ -12009,7 +11884,7 @@ async function saveSettings() {
     if (updated.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
     }
-    loadedOpsMonitoringSettings.value = pickOpsMonitoringSettings(form);
+    captureOpsMonitoringSettings(form);
     void loadOpsMonitoringStatus();
     Object.assign(authSourceDefaults, buildAuthSourceDefaultsState(updated));
     form.default_platform_quotas = normalizePlatformQuotasMap(updated.default_platform_quotas);
@@ -13076,16 +12951,6 @@ async function handleDeleteProvider() {
     loadProviders();
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
-  }
-}
-
-// Optional: older servers lack ops/monitoring-status, so failures only mean "unknown".
-async function loadOpsMonitoringStatus() {
-  try {
-    const status = await adminAPI.ops.getMonitoringStatus();
-    opsMonitoringConfigEnabled.value = status.config_enabled;
-  } catch {
-    opsMonitoringConfigEnabled.value = null;
   }
 }
 
