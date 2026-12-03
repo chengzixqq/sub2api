@@ -60,6 +60,10 @@ func TestUsageLog_UpstreamModelMismatchFilterAndPartialIndex(t *testing.T) {
 	require.Len(t, trend, 1)
 	require.Equal(t, int64(1), trend[0].Requests)
 
+	// Other integration tests commit usage_logs rows to the shared database.
+	// Refresh statistics so the plan assertion does not depend on autovacuum timing.
+	_, err = tx.ExecContext(ctx, "ANALYZE usage_logs")
+	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, "SET LOCAL enable_seqscan = off")
 	require.NoError(t, err)
 	assertPlanUsesIndex := func(query, indexName string, args ...any) {
