@@ -306,6 +306,10 @@ export default {
       "label": "标记请求错误处理状态",
       "category": "监控"
     },
+    "ops_dbilling-retry_dwrite": {
+      "label": "重试或丢弃待处理计费",
+      "category": "监控"
+    },
     "ops_dalerts_dread": {
       "label": "读取全站告警规则与事件",
       "category": "监控"

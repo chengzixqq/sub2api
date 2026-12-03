@@ -306,6 +306,10 @@ export default {
       "label": "Mark request error resolution status",
       "category": "Monitoring"
     },
+    "ops_dbilling-retry_dwrite": {
+      "label": "Retry or discard pending billing",
+      "category": "Monitoring"
+    },
     "ops_dalerts_dread": {
       "label": "Read site-wide alert rules and events",
       "category": "Monitoring"
