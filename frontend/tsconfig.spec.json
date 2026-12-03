@@ -1,0 +1,43 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "vitest/globals", "node"]
+  },
+  "include": [
+    "src/**/*.d.ts",
+    "src/**/*.spec.ts",
+    "src/**/*.test.ts",
+    "src/**/*.spec.tsx",
+    "src/**/*.test.tsx",
+    "src/__tests__/setup.ts"
+  ],
+  // These directories have existing fixture/mock type errors. Vitest still runs them.
+  "exclude": [
+    "src/api/__tests__/**",
+    "src/components/__tests__/**",
+    "src/components/account/__tests__/**",
+    "src/components/admin/account/__tests__/**",
+    "src/components/admin/channel/__tests__/**",
+    "src/components/admin/customization/__tests__/**",
+    "src/components/admin/group/__tests__/**",
+    "src/components/admin/settings/__tests__/**",
+    "src/components/admin/subscription/__tests__/**",
+    "src/components/admin/usage/__tests__/**",
+    "src/components/admin/user/__tests__/**",
+    "src/components/auth/__tests__/**",
+    "src/components/charts/__tests__/**",
+    "src/components/payment/__tests__/**",
+    "src/components/user/profile/__tests__/**",
+    "src/composables/__tests__/**",
+    "src/constants/__tests__/**",
+    "src/features/channel-monitor-v2/__tests__/**",
+    "src/features/prompt-audit/__tests__/**",
+    "src/router/__tests__/**",
+    "src/stores/__tests__/**",
+    "src/views/admin/__tests__/**",
+    "src/views/admin/orders/__tests__/**",
+    "src/views/auth/__tests__/**",
+    "src/views/dev/__tests__/**",
+    "src/views/user/__tests__/**"
+  ]
+}

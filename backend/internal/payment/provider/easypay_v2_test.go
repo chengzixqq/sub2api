@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,11 +258,15 @@ func TestEasyPayV2RefundStableIDAndQuery(t *testing.T) {
 }
 
 func TestEasyPayV2RefundUnknownPreservesPending(t *testing.T) {
+	var mu sync.Mutex
 	mode := ""
 	calls := 0
 	f := newEasyPayV2Fixture(t, func(w http.ResponseWriter, r *http.Request, f *easyPayV2Fixture) {
+		mu.Lock()
 		calls++
-		switch mode {
+		responseMode := mode
+		mu.Unlock()
+		switch responseMode {
 		case "eof":
 			hijacker, ok := w.(http.Hijacker)
 			if !ok {
@@ -284,18 +289,23 @@ func TestEasyPayV2RefundUnknownPreservesPending(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":1,"msg":"unknown result"}`))
 		default:
 			p := map[string]string{"trade_no": "t-1", "out_trade_no": "o-1", "out_refund_no": "refund-1", "refund_no": "platform-refund", "money": "1.00", "status": "1"}
-			p[mode] = "mismatch"
+			p[responseMode] = "mismatch"
 			f.response(w, p)
 		}
 	})
 	for _, v := range []string{"eof", "http", "json", "signature", "rejected", "trade_no", "out_refund_no", "money"} {
+		mu.Lock()
 		mode = v
 		before := calls
+		mu.Unlock()
 		got, err := f.provider.Refund(context.Background(), payment.RefundRequest{OrderID: "o-1", TradeNo: "t-1", RefundID: "refund-1", Amount: "1.00"})
 		if err == nil || got == nil || got.Status != "pending" || got.RefundID != "refund-1" {
 			t.Fatalf("mode=%s got=%+v err=%v", mode, got, err)
 		}
-		if calls != before+1 {
+		mu.Lock()
+		after := calls
+		mu.Unlock()
+		if after != before+1 {
 			t.Fatal("ambiguous refund was retried")
 		}
 		if got, err := f.provider.QueryRefund(context.Background(), payment.RefundQueryRequest{OrderID: "o-1", TradeNo: "t-1", RefundID: "refund-1", Amount: "1.00"}); err == nil || got != nil {

@@ -131,11 +131,6 @@ func readGroupUsageRollupTestState(t *testing.T, ctx context.Context, q sqlQuery
 	return state
 }
 
-func readGroupUsageRollupTestStateTx(t *testing.T, ctx context.Context, tx *sql.Tx) groupUsageRollupTestState {
-	t.Helper()
-	return readGroupUsageRollupTestState(t, ctx, tx)
-}
-
 // openGroupUsageRollupSchemaDB 打开一个 search_path 指向 schema 的连接池，供仓储以 *sql.DB 方式运行。
 func openGroupUsageRollupSchemaDB(t *testing.T, schema, timezoneName string) *sql.DB {
 	t.Helper()

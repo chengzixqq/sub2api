@@ -56,7 +56,8 @@ test-backend:
 test-frontend:
 	@cd frontend && pnpm run lint:check
 	@cd frontend && pnpm run typecheck
-	@$(MAKE) test-frontend-critical
+	@cd frontend && pnpm run typecheck:spec
+	@cd frontend && pnpm exec vitest run
 
 test-frontend-critical:
 	@cd frontend && pnpm exec vitest run $(FRONTEND_CRITICAL_VITEST)

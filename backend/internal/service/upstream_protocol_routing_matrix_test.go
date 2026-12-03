@@ -270,7 +270,7 @@ func routingMatrixCaseDigest(cases []routingMatrixCase) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(keys.String())))
 }
 
-func captureRoutingMatrixGolden() routingMatrixGolden {
+func captureRoutingMatrixGolden() routingMatrixGolden { //nolint:unused // The golden-file recorder calls this helper in its generated test.
 	cases := routingMatrixCases()
 	golden := routingMatrixGolden{SourceRevision: routingMatrixMainRevision, CaseCount: len(cases), CaseKeysSHA256: routingMatrixCaseDigest(cases)}
 	indexByObservation := make(map[string]int)

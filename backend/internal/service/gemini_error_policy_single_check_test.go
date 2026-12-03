@@ -102,38 +102,38 @@ func geminiAccountScoped401Rule() map[string]any {
 	}
 }
 
-// geminiSingleCheckForwarders 以三条转发路径各发一次请求，返回转发错误与 gin.Context。
+// geminiSingleCheckForwarders 以三条转发路径各发一次请求，返回转发错误。
 var geminiSingleCheckForwarders = []struct {
 	name    string
-	forward func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) (error, *gin.Context)
+	forward func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) error
 }{
 	{
 		name: "native",
-		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) (error, *gin.Context) {
+		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) error {
 			c, _ := newGeminiNativeTestContext(t)
 			_, err := svc.ForwardNative(context.Background(), c, account, "gemini-2.5-flash", "generateContent", false,
 				[]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
-			return err, c
+			return err
 		},
 	},
 	{
 		name: "claude_compat",
-		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) (error, *gin.Context) {
+		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) error {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			body := []byte(`{"model":"gemini-2.5-flash","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 			_, err := svc.Forward(context.Background(), c, account, body)
-			return err, c
+			return err
 		},
 	},
 	{
 		name: "chat_completions_compat",
-		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) (error, *gin.Context) {
+		forward: func(t *testing.T, svc *GeminiMessagesCompatService, account *Account) error {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			body := []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 			_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body)
-			return err, c
+			return err
 		},
 	},
 }
@@ -144,7 +144,7 @@ func TestGeminiForward_First401RuleHitOnlyTempUnschedules(t *testing.T) {
 		t.Run(fw.name, func(t *testing.T) {
 			svc, upstream, repo := newGeminiSingleCheckService(geminiSequenceUpstreamResponse{status: http.StatusUnauthorized, body: geminiSingleCheck401Body})
 
-			err, _ := fw.forward(t, svc, geminiAPIKeyAccountWithTempRule(geminiAccountScoped401Rule()))
+			err := fw.forward(t, svc, geminiAPIKeyAccountWithTempRule(geminiAccountScoped401Rule()))
 
 			var failoverErr *UpstreamFailoverError
 			require.True(t, errors.As(err, &failoverErr), "规则命中应换号，got %T: %v", err, err)
@@ -163,7 +163,7 @@ func TestGeminiForward_Repeated401RuleHitEscalatesToError(t *testing.T) {
 			svc, _, repo := newGeminiSingleCheckService(geminiSequenceUpstreamResponse{status: http.StatusUnauthorized, body: geminiSingleCheck401Body})
 			repo.tempReason = `{"until_unix":1,"triggered_at_unix":1,"status_code":401,"matched_keyword":"expired","rule_index":0,"scope":"account"}`
 
-			_, _ = fw.forward(t, svc, geminiAPIKeyAccountWithTempRule(geminiAccountScoped401Rule()))
+			_ = fw.forward(t, svc, geminiAPIKeyAccountWithTempRule(geminiAccountScoped401Rule()))
 
 			require.Zero(t, repo.tempCalls, "已有 401 暂停记录时直接升级，不临时不可调度")
 			require.Equal(t, 1, repo.setErrCalls, "已有 401 暂停记录时应升级为 error")

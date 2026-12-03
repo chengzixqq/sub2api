@@ -70,7 +70,7 @@ func TestRetryFulfillmentRequiresVerifiedUpstreamPayment(t *testing.T) {
 
 func TestVerifyPaidUpstreamOrderRejectsWrongMerchant(t *testing.T) {
 	fx := newPaymentNotificationFixture(t, nil)
-	fx.order.ProviderSnapshot = map[string]interface{}{"merchant_app_id": "expected-app", "provider_key": payment.TypeAlipay}
+	fx.order.ProviderSnapshot = map[string]any{"merchant_app_id": "expected-app", "provider_key": payment.TypeAlipay}
 	_, _, err := fx.service.verifyPaidUpstreamOrder(fx.ctx, fx.order, &payment.QueryOrderResponse{
 		TradeNo: "real-trade", Status: payment.ProviderStatusPaid, Amount: 88,
 		Metadata: map[string]string{"app_id": "different-app"},

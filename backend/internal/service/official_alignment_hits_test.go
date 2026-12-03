@@ -19,6 +19,7 @@ import (
 )
 
 type memoryHitStore struct {
+	mu        sync.Mutex
 	values    map[string]int64
 	writes    int
 	panicNext bool
@@ -206,6 +207,8 @@ func TestAlignmentThinkingPrefilterPreservesRejectPosition(t *testing.T) {
 }
 
 func (m *memoryHitStore) IncrBy(_ context.Context, batch map[string]int64, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.panicNext {
 		m.panicNext = false
 		panic("flush failed")
@@ -218,11 +221,19 @@ func (m *memoryHitStore) IncrBy(_ context.Context, batch map[string]int64, ttl t
 }
 
 func (m *memoryHitStore) Read(_ context.Context, keys []string) ([]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]int64, len(keys))
 	for i, k := range keys {
 		out[i] = m.values[k]
 	}
 	return out, nil
+}
+
+func (m *memoryHitStore) writeCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.writes
 }
 
 func alignmentTestContext(path string) *gin.Context {
@@ -235,7 +246,6 @@ func TestAlignmentHitsFlushAndWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &memoryHitStore{values: map[string]int64{}}
 		r := NewAlignmentHitRecorder(store)
-		r.Start()
 		id := int64(7)
 		field := ClaudeFieldUnknownBetaHeader
 		now := time.Now().UTC()
@@ -245,6 +255,7 @@ func TestAlignmentHitsFlushAndWindow(t *testing.T) {
 				store.values["official_align:hits:"+field+":"+scope+":"+hour] = 1
 			}
 		}
+		r.Start()
 		c := alignmentTestContext("/v1/messages")
 		r.Record(c, field, id, "reject")
 		r.Record(c, field, 8, "passthrough")
@@ -256,18 +267,22 @@ func TestAlignmentHitsFlushAndWindow(t *testing.T) {
 		}
 		time.Sleep(9 * time.Second)
 		synctest.Wait()
-		require.Zero(t, store.writes)
+		require.Zero(t, store.writeCount())
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.Equal(t, 1, store.writes)
-		require.EqualValues(t, 2, store.values["official_align:hits:"+field+":7:"+now.Format("2006010215")])
+		require.Equal(t, 1, store.writeCount())
+		values, err := store.Read(t.Context(), []string{"official_align:hits:" + field + ":7:" + now.Format("2006010215")})
+		require.NoError(t, err)
+		require.Equal(t, []int64{2}, values)
+		store.mu.Lock()
 		store.panicNext = true
+		store.mu.Unlock()
 		r.Record(alignmentTestContext("/v1/messages"), field, id, "reject")
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
 		r.Record(alignmentTestContext("/v1/messages"), field, id, "reject")
 		r.Stop()
-		require.Equal(t, 2, store.writes)
+		require.Equal(t, 2, store.writeCount())
 		got, err := r.Summary(t.Context(), nil)
 		require.NoError(t, err)
 		require.Equal(t, AlignmentHitCounts{Last24h: 4, Last7d: 6}, got[field])

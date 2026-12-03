@@ -89,13 +89,14 @@ func TestScopedAdminCredentialWritesInvalidateAfterCommit(t *testing.T) {
 				}
 				require.Equal(t, want, w.Code, w.Body.String())
 				require.Empty(t, cache.ids, "事务提交前不得使令牌缓存失效")
-				if mode == "rollback" || mode == "write_failure" {
+				switch mode {
+				case "rollback", "write_failure":
 					mock.ExpectRollback()
 					require.NoError(t, tx.Rollback())
-				} else if mode == "commit_failure" {
+				case "commit_failure":
 					mock.ExpectCommit().WillReturnError(errors.New("提交失败"))
 					require.Error(t, tx.Commit())
-				} else {
+				default:
 					mock.ExpectCommit()
 					require.NoError(t, tx.Commit())
 				}
@@ -171,13 +172,14 @@ func TestScopedAdminCodexUpdatesInvalidateOnlyAfterCommit(t *testing.T) {
 			result, err := h.importScopedCodexSessions(dbent.NewTxContext(context.Background(), tx), memory, req, entries)
 			require.NoError(t, err)
 			require.Empty(t, cache.ids)
-			if mode == "rollback" || mode == "identity_changed" {
+			switch mode {
+			case "rollback", "identity_changed":
 				mock.ExpectRollback()
 				require.NoError(t, tx.Rollback())
-			} else if mode == "commit_failure" {
+			case "commit_failure":
 				mock.ExpectCommit().WillReturnError(errors.New("提交失败"))
 				require.Error(t, tx.Commit())
-			} else {
+			default:
 				mock.ExpectCommit()
 				require.NoError(t, tx.Commit())
 			}

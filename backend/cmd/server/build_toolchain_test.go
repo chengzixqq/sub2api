@@ -20,8 +20,7 @@ func TestDockerfilesUseGoModToolchain(t *testing.T) {
 	want := "golang:" + goVersion[1] + "-alpine"
 
 	for path, pattern := range map[string]string{
-		"Dockerfile":         `(?m)^ARG GOLANG_IMAGE=(\S+)\s*$`,
-		"deploy/Dockerfile":  `(?m)^ARG GOLANG_IMAGE=(\S+)\s*$`,
+		"Dockerfile":         `(?m)^FROM (?:--platform=\S+ )?(golang:[^\s@]+)@sha256:[a-f0-9]{64} AS backend-builder$`,
 		"backend/Dockerfile": `(?m)^FROM (golang:\S+)`,
 	} {
 		match := regexp.MustCompile(pattern).FindStringSubmatch(readRepoFile(t, path))
@@ -44,7 +43,7 @@ func TestRootDockerfilePinsCINodeVersion(t *testing.T) {
 		require.Equal(t, ciVersion, match[1], "CI workflows must pin the same Node version")
 	}
 
-	match := regexp.MustCompile(`(?m)^ARG NODE_IMAGE=(\S+)\s*$`).FindStringSubmatch(readRepoFile(t, "Dockerfile"))
+	match := regexp.MustCompile(`(?m)^FROM (?:--platform=\S+ )?(node:[^\s@]+)@sha256:[a-f0-9]{64} AS frontend-builder$`).FindStringSubmatch(readRepoFile(t, "Dockerfile"))
 	require.Len(t, match, 2)
 	require.Equal(t, "node:"+ciVersion+"-alpine", match[1])
 }

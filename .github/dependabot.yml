@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # The pg-client stage must match the PostgreSQL major used by the
+      # compose files, and the runtime base is pinned on purpose. Only take
+      # digest refreshes for these images; bump their tags by hand.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: alpine
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: weekly

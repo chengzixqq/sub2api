@@ -96,7 +96,7 @@ func TestAntigravityStreamErrorWire(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/fill=%t", tc.reason, fill), func(t *testing.T) {
 				cfg := &config.Config{}
 				cfg.Gateway.MaxLineSize = 65536
-				var reader io.Reader = iotest.ErrReader(errors.New("broken upstream"))
+				var reader = iotest.ErrReader(errors.New("broken upstream"))
 				if tc.reason == "response_too_large" {
 					reader = strings.NewReader(strings.Repeat("a", 131072))
 				}

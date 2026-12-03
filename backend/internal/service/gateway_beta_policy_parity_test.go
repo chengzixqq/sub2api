@@ -76,21 +76,22 @@ func TestContextBetaPolicyForwarding(t *testing.T) {
 						}
 						kept := gjson.GetBytes(upstream.lastBody, "context_management").Exists()
 						t.Logf("wire %q %s", headers, upstream.lastBody)
-						if mode == "managed-lines" {
+						switch mode {
+						case "managed-lines":
 							if beta == compact {
 								require.Equal(t, []string{lines[0] + "," + compact}, headers)
 							} else {
 								require.Equal(t, lines[:1], headers)
 							}
 							require.Equal(t, beta == compact, kept)
-						} else if mode == "filter" || mode == "strict" || mode == "official" {
+						case "filter", "strict", "official":
 							require.Equal(t, beta == compact, kept)
 							if beta == compact {
 								require.Equal(t, lines, headers)
 							} else {
 								require.Equal(t, "", getHeaderRaw(upstream.lastReq.Header, "anthropic-beta"))
 							}
-						} else {
+						default:
 							require.Equal(t, lines, headers)
 							require.Equal(t, mode != "empty" && (mode != "direct-lines" || beta == compact), kept)
 						}

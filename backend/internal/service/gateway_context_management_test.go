@@ -673,7 +673,7 @@ func TestNativeContextManagementBeforeDispatch(t *testing.T) {
 							t.Error(err)
 							return
 						}
-						if gjson.GetBytes(b, "context_management").Exists() == (tc.strip && !(tc.filter && pass)) {
+						if gjson.GetBytes(b, "context_management").Exists() == (tc.strip && (!tc.filter || !pass)) {
 							t.Errorf("unexpected outbound body %s", b)
 						}
 						if tc.extra != "" && !gjson.GetBytes(b, "bogus_field_xyz").Exists() {

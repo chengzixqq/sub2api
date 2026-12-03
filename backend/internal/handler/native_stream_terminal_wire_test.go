@@ -70,7 +70,7 @@ func TestNativeStreamTerminalErrorWire(t *testing.T) {
 		{"pipe", "stream_read_error", "upstream stream disconnected: broken pipe", "api_error", "transport_or_stream", syscall.EPIPE},
 		{"aborted", "stream_read_error", "upstream stream disconnected: connection aborted", "api_error", "transport_or_stream", syscall.ECONNABORTED},
 		{"read_timeout", "stream_read_error", "upstream stream disconnected: read timeout", "api_error", "timeout", &net.OpError{Op: "read", Err: timeoutNetError{}}},
-		{"goaway", "stream_read_error", "upstream stream disconnected: upstream connection error", "api_error", "transport_or_stream", http2.GoAwayError{}},
+		{"goaway", "stream_read_error", "upstream stream disconnected: upstream connection error", "api_error", "transport_or_stream", http2.GoAwayError{}}, //nolint:staticcheck // Exercise legacy GOAWAY errors still returned by upstream libraries.
 		{"h2_stream", "stream_read_error", "upstream stream disconnected: upstream connection error", "api_error", "transport_or_stream", http2.StreamError{}},
 		{"generic", "stream_read_error", "upstream stream disconnected: upstream connection error", "api_error", "transport_or_stream", errors.New("upstream failure")},
 		{"EOF", "stream_read_error", "upstream stream disconnected: EOF", "api_error", "transport_or_stream", fmt.Errorf("read failed: %w", io.EOF)},

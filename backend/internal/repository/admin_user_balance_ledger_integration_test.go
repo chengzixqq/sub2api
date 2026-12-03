@@ -116,13 +116,6 @@ func userCountByEmail(t *testing.T, email string) int {
 	return count
 }
 
-func userIDByEmail(t *testing.T, email string) int64 {
-	t.Helper()
-	var id int64
-	require.NoError(t, integrationDB.QueryRowContext(context.Background(), "SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL", email).Scan(&id))
-	return id
-}
-
 // requireInitialBalanceRow checks the single ledger row of a new user and its compatibility redeem code.
 func requireInitialBalanceRow(t *testing.T, row service.AdminUserAdjustment, userID int64, source, amount string) {
 	t.Helper()

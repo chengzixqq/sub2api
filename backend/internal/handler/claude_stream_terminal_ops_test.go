@@ -51,7 +51,7 @@ func TestAntigravityTerminalOpsRecord(t *testing.T) {
 				r.POST("/v1/messages", func(c *gin.Context) {
 					cfg := &config.Config{}
 					cfg.Gateway.MaxLineSize = 65536
-					var fault io.Reader = iotest.ErrReader(errors.New("test stream failure"))
+					var fault = iotest.ErrReader(errors.New("test stream failure"))
 					if tc.reason == "response_too_large" {
 						fault = strings.NewReader(strings.Repeat("a", 131072))
 					}

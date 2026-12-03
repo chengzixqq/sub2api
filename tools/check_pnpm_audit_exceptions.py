@@ -61,6 +61,32 @@ def pick_advisory_id(advisory: dict) -> str | None:
     )
 
 
+def validate_audit(data: object) -> None:
+    if not isinstance(data, dict) or "error" in data:
+        raise ValueError("expected an audit object without an error payload")
+    if not isinstance(data.get("metadata"), dict):
+        raise ValueError("missing or invalid metadata")
+    if "advisories" not in data and "vulnerabilities" not in data:
+        raise ValueError("missing advisories or vulnerabilities")
+    for section in ("advisories", "vulnerabilities"):
+        if section not in data:
+            continue
+        entries = data[section]
+        if not isinstance(entries, dict):
+            raise ValueError(f"{section} must be an object")
+        for key, entry in entries.items():
+            if not isinstance(entry, dict) or not isinstance(entry.get("severity"), str):
+                raise ValueError(f"invalid {section} entry: {key}")
+            if section == "advisories":
+                name = entry.get("module_name") or entry.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError(f"missing package name in advisory: {key}")
+            else:
+                via = entry.get("via")
+                if not via or not isinstance(via, (list, str)):
+                    raise ValueError(f"missing or invalid via in vulnerability: {key}")
+
+
 def iter_vulns(data: dict):
     # 兼容 pnpm audit 的不同输出结构（advisories / vulnerabilities），并提取 advisory 标识。
     advisories = data.get("advisories")
@@ -106,7 +132,9 @@ def iter_vulns(data: dict):
             elif isinstance(via, str):
                 advisories.append(via)
                 titles.append(via)
-            title = "; ".join([t for t in titles if t])
+            title = "; ".join(str(t) for t in titles if t)
+            if not any(advisories):
+                yield name, severity, None, title
             for advisory_id in [a for a in advisories if a]:
                 yield name, severity, advisory_id, title
 
@@ -145,8 +173,13 @@ def main() -> int:
     parser.add_argument("--exceptions", required=True)
     args = parser.parse_args()
 
-    with open(args.audit, "r", encoding="utf-8") as handle:
-        audit = json.load(handle)
+    try:
+        with open(args.audit, "r", encoding="utf-8") as handle:
+            audit = json.load(handle)
+        validate_audit(audit)
+    except (OSError, ValueError) as error:
+        print(f"Invalid audit report: {error}", file=sys.stderr)
+        return 1
 
     # 读取异常清单并建立索引，便于快速匹配包名 + advisory。
     exceptions = parse_exceptions(args.exceptions)
@@ -234,6 +267,10 @@ def main() -> int:
             errors.append(
                 f"- {name} ({sev}) [{advisory_id}] expired on {expires_on}"
             )
+
+    for package, advisory in sorted(exception_index.keys() - seen):
+        original_id = exception_index[package, advisory]["raw"]["advisory"]
+        print(f"Warning: Unused audit exception: {package} [{original_id}]", file=sys.stderr)
 
     if errors:
         sys.stderr.write("\n".join(errors) + "\n")

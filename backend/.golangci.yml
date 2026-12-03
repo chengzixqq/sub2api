@@ -1,5 +1,8 @@
 version: "2"
 
+run:
+  build-tags: [unit, integration]
+
 linters:
   default: none
   enable:
@@ -123,6 +126,18 @@ linters:
 
   exclusions:
     rules:
+      # Test fixtures often discard mock writes, cleanup errors and type assertions.
+      # Keep errcheck enabled for application code.
+      - path: '_test\.go$'
+        linters: [ errcheck ]
+      # These tests exercise real repositories or Redis-backed fixtures.
+      - path: 'internal/(handler/(admin/custom_legacy_admin_key|auth_sessions_handler|auth_wechat_oauth)|service/(api_key_service_cache|auth_service_email_bind|auth_service_identity_sync|batch_image_worker_runtime_redis))_test\.go$'
+        linters: [ depguard ]
+        text: '(internal/repository|redis/go-redis/v9)'
+      # These assertions inspect raw, case-sensitive upstream header keys.
+      - path: 'internal/(server/middleware/api_key_auth|service/(account_header_override(_vars)?|gateway_beta_(header_matrix|policy_parity)|gateway_context_(filter|management)|gateway_count_tokens_raw_headers|gateway_passthrough_beta_routes|openai_gateway_grok))_test\.go$'
+        linters: [ staticcheck ]
+        text: '^SA1008:'
       # x/net v0.60 deprecated the HTTP/2 compatibility adapters. Keep their
       # existing per-protocol idle timeout and PING configuration in this CI fix.
       - path: 'internal/(repository/http_upstream(_http2_keepalive_test)?|server/http)\.go$'

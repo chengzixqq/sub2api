@@ -180,7 +180,11 @@ class ReleaseMatrixTest(unittest.TestCase):
                 subprocess.run(['bash', str(ROOT / '.github/release-tools/release-images.sh')], env=env, check=True)
                 log = log_path.read_text()
                 self.assertIn('--push', log)
-                self.assertEqual(log.count('buildx build'), 1 if simple else 2)
+                builds = [line for line in log.splitlines() if line.startswith('buildx build ')]
+                self.assertEqual(len(builds), 1 if simple else 2)
+                for build in builds:
+                    self.assertIn('--provenance=mode=max', build.split())
+                    self.assertIn('--sbom=true', build.split())
                 if simple:
                     self.assertNotIn('fixturehub', log)
                     self.assertNotIn('imagetools', log)

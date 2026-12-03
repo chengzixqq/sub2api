@@ -36,12 +36,45 @@ jobs:
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
+      - name: Vet without build tags
+        working-directory: backend
+        run: go vet ./...
       - name: Unit tests
         working-directory: backend
-        run: make test-unit
+        run: go test -tags=unit -count=1 -coverprofile=coverage-unit.out ./...
+      - name: Upload unit test coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-unit-coverage
+          path: backend/coverage-unit.out
       - name: Integration tests
         working-directory: backend
-        run: make test-integration
+        run: |
+          # Limit the second test run to packages with integration-tagged tests.
+          files=$(git grep -l -E '^//go:build ([^[:alnum:]_]*|.*[^[:alnum:]_])integration([^[:alnum:]_]|$)' -- '*_test.go')
+          mapfile -t packages < <(printf '%s\n' "$files" | sed -E 's@(^|/)[^/]+$@@; s@^@./@; s@^\./$@.@' | sort -u)
+          go test -tags=integration -count=1 "${packages[@]}"
+
+  test-race:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: Verify Go version
+        run: |
+          go version | grep -q 'go1.27.4'
+      - name: Unit tests with race detector
+        working-directory: backend
+        # The service suite can approach Go's default ten-minute timeout under -race.
+        run: go test -race -tags=unit -count=1 -timeout=20m ./...
 
   frontend:
     runs-on: ubuntu-latest
@@ -60,7 +93,7 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
-      - name: Frontend typecheck and critical vitest
+      - name: Frontend lint, typechecks and tests
         run: make test-frontend
       - name: Build frontend with verified dependencies
         working-directory: frontend

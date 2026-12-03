@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"regexp"
 	"testing"
 	"time"
 
@@ -115,9 +118,9 @@ func TestRuntimeLogConfig_RequestRetentionCompatibility(t *testing.T) {
 }
 
 func TestRequestLogRetention_CutoffAlignsToConfiguredDayStart(t *testing.T) {
-	previous := timezone.Name()
-	require.NoError(t, timezone.Init("Asia/Shanghai"))
-	t.Cleanup(func() { require.NoError(t, timezone.Init(previous)) })
+	if runRequestLogRetentionTestInChild(t, "Asia/Shanghai") {
+		return
+	}
 
 	for _, tt := range []struct {
 		name      string
@@ -145,9 +148,9 @@ func TestRequestLogRetention_CutoffAlignsToConfiguredDayStart(t *testing.T) {
 
 // 夏令时在零点跳变的日期没有 00:00：日界取该日期实际开始的时刻，而不是前一天的 23:00。
 func TestGroupUsageDayBoundariesSkipMidnightDSTGap(t *testing.T) {
-	previous := timezone.Name()
-	require.NoError(t, timezone.Init("America/Santiago"))
-	t.Cleanup(func() { require.NoError(t, timezone.Init(previous)) })
+	if runRequestLogRetentionTestInChild(t, "America/Santiago") {
+		return
+	}
 	loc := timezone.Location()
 
 	noon := time.Date(2026, 9, 6, 12, 0, 0, 0, loc)
@@ -170,13 +173,33 @@ func TestGroupUsageDayBoundariesSkipMidnightDSTGap(t *testing.T) {
 
 // 零点出现两次的日期（Asia/Gaza 2020-10-24 在 01:00 回拨到 00:00）：日界取第一次出现的 00:00。
 func TestGroupUsageDayBoundariesUseFirstOfRepeatedMidnight(t *testing.T) {
-	previous := timezone.Name()
-	require.NoError(t, timezone.Init("Asia/Gaza"))
-	t.Cleanup(func() { require.NoError(t, timezone.Init(previous)) })
+	if runRequestLogRetentionTestInChild(t, "Asia/Gaza") {
+		return
+	}
 
 	start, err := ParseGroupUsageDate("2020-10-24")
 	require.NoError(t, err)
 	require.Equal(t, "2020-10-24", GroupUsageDate(start))
 	require.Equal(t, "2020-10-23", GroupUsageDate(start.Add(-time.Nanosecond)))
 	require.True(t, GroupUsageTodayStart(start.Add(90*time.Minute)).Equal(start))
+}
+
+// The child initializes its timezone in TestMain before any test starts workers
+// that read time.Local.
+func runRequestLogRetentionTestInChild(t *testing.T, zone string) bool {
+	t.Helper()
+	const childEnv = "SUB2API_REQUEST_LOG_RETENTION_TEST_CHILD"
+	if os.Getenv(childEnv) == "1" {
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), childEnv+"=1", serviceTestTimezoneEnv+"="+zone)
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "isolated timezone test in %s failed:\n%s", zone, output)
+	return true
 }

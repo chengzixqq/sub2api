@@ -165,8 +165,8 @@ func TestWriteAnthropicErrorAfterCommittedSSE(t *testing.T) {
 }
 
 func TestForwardAsAnthropic_OpenCodeUnsupportedModelAfterCommittedSSEIsSSEError(t *testing.T) {
-	rec, c, body := newPreContentContext()
-	body = []byte(`{"model":"gemini-3-pro","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	rec, c, _ := newPreContentContext()
+	body := []byte(`{"model":"gemini-3-pro","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":true}`)
 	setSSEHeaders(c)
 	_, err := io.WriteString(c.Writer, "event: ping\ndata: {\"type\":\"ping\"}\n\n")
 	require.NoError(t, err)

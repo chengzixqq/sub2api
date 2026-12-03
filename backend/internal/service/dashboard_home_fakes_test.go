@@ -91,6 +91,9 @@ func (f *homeOpsFake) GetDashboardOverview(ctx context.Context, filter *OpsDashb
 	if hook != nil {
 		hook(ctx)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return f.overview, f.overviewErr
 }
 
