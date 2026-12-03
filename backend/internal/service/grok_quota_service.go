@@ -159,7 +159,7 @@ func (s *GrokQuotaService) probeUsage(ctx context.Context, accountID int64) (*Gr
 		return nil, infraerrors.Newf(http.StatusBadRequest, "GROK_QUOTA_BASE_URL_INVALID", "invalid Grok base_url: %v", err)
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, grokQuotaUpstreamTimeout)
+	callCtx, cancel := context.WithTimeout(withAccountNetworkPolicy(ctx, account), grokQuotaUpstreamTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *GrokQuotaService) probeBilling(ctx context.Context, accountID int64) (*
 		return nil, err
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, grokQuotaUpstreamTimeout)
+	probeCtx, cancel := context.WithTimeout(withAccountNetworkPolicy(ctx, account), grokQuotaUpstreamTimeout)
 	defer cancel()
 	type billingResult struct {
 		summary *xai.BillingSummary

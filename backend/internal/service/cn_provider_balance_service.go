@@ -123,6 +123,7 @@ func (s *CNProviderBalanceService) QueryBalanceForAccount(ctx context.Context, a
 }
 
 func (s *CNProviderBalanceService) queryBalanceForAccount(ctx context.Context, account *Account) (*CNProviderBalanceResult, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	if account.IsCommandCode() {
 		return s.queryCommandCodeBalance(ctx, account)
 	}

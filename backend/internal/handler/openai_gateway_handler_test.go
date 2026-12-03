@@ -2628,6 +2628,7 @@ func runOpenAIResponsesWebSocketUsageLimitCase(t *testing.T, mode string, follow
 	accounts := []service.Account{
 		{
 			ID:          9902,
+			WorkspaceID: 1,
 			Name:        "openai-ws-rate-limited",
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeAPIKey,
@@ -2646,6 +2647,7 @@ func runOpenAIResponsesWebSocketUsageLimitCase(t *testing.T, mode string, follow
 		},
 		{
 			ID:          9903,
+			WorkspaceID: 1,
 			Name:        "openai-ws-healthy",
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeAPIKey,
@@ -2876,6 +2878,7 @@ func TestOpenAIResponsesWebSocket_FirstOutputTimeoutWithoutDownstreamReusesClien
 	accounts := []service.Account{
 		{
 			ID:          9912,
+			WorkspaceID: 1,
 			Name:        "openai-ws-first-semantic-timeout",
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeAPIKey,
@@ -2891,6 +2894,7 @@ func TestOpenAIResponsesWebSocket_FirstOutputTimeoutWithoutDownstreamReusesClien
 		},
 		{
 			ID:          9913,
+			WorkspaceID: 1,
 			Name:        "openai-ws-failover-healthy",
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeAPIKey,
@@ -3109,6 +3113,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	groupID := int64(4201)
 	account := service.Account{
 		ID:          9901,
+		WorkspaceID: 1,
 		Name:        "openai-ws-passthrough-usage-e2e",
 		Platform:    service.PlatformOpenAI,
 		Type:        service.AccountTypeAPIKey,

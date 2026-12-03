@@ -7,8 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/imroc/req/v3"
 )
@@ -77,9 +79,16 @@ func instrumentReqClient(client *req.Client) *req.Client {
 	if client == nil {
 		return nil
 	}
+	strict := guardOAuthTransports(client.GetTransport())
 	client.GetTransport().WrapRoundTripFunc(func(rt http.RoundTripper) req.HttpRoundTripFunc {
 		timed := servertiming.WrapRoundTripper(rt)
-		return timed.RoundTrip
+		public := servertiming.WrapRoundTripper(strict)
+		return func(r *http.Request) (*http.Response, error) {
+			if service.UpstreamNetworkPolicy(r.Context()) == netguard.PublicOnly {
+				return public.RoundTrip(r)
+			}
+			return timed.RoundTrip(r)
+		}
 	})
 	return client
 }

@@ -66,6 +66,8 @@ type TestEvent struct {
 	// localNote marks a content event the probe writes itself before the
 	// upstream answers; see sendLocalNote. Not serialized.
 	localNote bool
+	// upstreamStatus marks polling data returned by the provider.
+	upstreamStatus bool
 }
 
 // AccountTestOptions carries optional media for admin connectivity tests.
@@ -384,6 +386,8 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
+	ctx = withAccountNetworkPolicy(ctx, account)
+	c.Request = c.Request.WithContext(ctx)
 	bindAccountTestPlatform(c, account)
 
 	// Synthetic UI load-test accounts exercise the real SSE parsing and modal
@@ -628,8 +632,8 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
+		body, _ := readAccountTestBody(resp.Body)
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body))
 
 		// 403 表示账号被上游封禁，标记为 error 状态
 		if resp.StatusCode == http.StatusForbidden {
@@ -702,8 +706,8 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
+		body, _ := readAccountTestBody(resp.Body)
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body))
 		if resp.StatusCode == http.StatusForbidden {
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
@@ -795,10 +799,10 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := readAccountTestBody(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	// Bedrock non-streaming response is standard Claude JSON, extract the text
@@ -995,7 +999,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := readAccountTestBody(resp.Body)
 		body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
 		if !agentIdentityTaskRecoveryWasTried(ctx) && credentialAccount.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, body) {
 			expectedTaskID := credentialAccount.GetCredential("task_id")
@@ -1010,10 +1014,10 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		}
 		// 401 Unauthorized: 标记账号为永久错误
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
+			errMsg := fmt.Sprintf("Authentication failed (401): %s", accountTestEcho(c, body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	// Process SSE stream
@@ -1194,7 +1198,7 @@ func (s *AccountTestService) observeGrokTestResponse(ctx context.Context, accoun
 	// for the user-facing test result.
 	var responseBody []byte
 	if resp.StatusCode >= http.StatusBadRequest && resp.Body != nil {
-		responseBody, _ = io.ReadAll(resp.Body)
+		responseBody, _ = readAccountTestBody(resp.Body)
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(responseBody))
 	}
@@ -1309,8 +1313,8 @@ func (s *AccountTestService) testGrokResponsesConnection(c *gin.Context, ctx con
 	s.observeGrokTestResponse(withGrokTeamRateLimitModel(ctx, testModelID), account, resp)
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok Responses API returned %d: %s", resp.StatusCode, string(body)))
+		body, _ := readAccountTestBody(resp.Body)
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok Responses API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	return s.processOpenAIStream(c, resp.Body)
@@ -1401,12 +1405,16 @@ func (s *AccountTestService) testGrokImageGeneration(c *gin.Context, ctx context
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	s.observeGrokTestResponse(ctx, account, resp)
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		body, err := readAccountTestBody(resp.Body)
+		if err != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok image response: %s", err.Error()))
+		}
+		return s.sendErrorAndEnd(c, formatGrokImagesAPIError(resp.StatusCode, []byte(accountTestEcho(c, body)), hasSourceImage))
+	}
+	body, err := readAccountTestImageBody(resp.Body)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok image response: %s", err.Error()))
-	}
-	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, formatGrokImagesAPIError(resp.StatusCode, body, hasSourceImage))
 	}
 
 	var result struct {
@@ -1490,12 +1498,13 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 	defer func() { _ = resp.Body.Close() }()
 	s.observeGrokTestResponse(ctx, account, resp)
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusCreated {
+		body, _ := readAccountTestBody(resp.Body)
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok videos API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
+	}
+	body, err := readAccountTestVideoBody(resp.Body)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok video response: %s", err.Error()))
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusCreated {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok videos API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
 	requestID := strings.TrimSpace(gjson.GetBytes(body, "request_id").String())
@@ -1503,7 +1512,7 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 		requestID = strings.TrimSpace(gjson.GetBytes(body, "id").String())
 	}
 	if requestID == "" {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video create response missing request_id: %s", string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video create response missing request_id: %s", accountTestEcho(c, body)))
 	}
 
 	s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("video request accepted: %s\n", requestID)})
@@ -1530,23 +1539,28 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video status failed: %s", err.Error()))
 		}
 		noteAccountTestUpstreamStatus(c, statusResp.StatusCode)
-		statusBody, _ := io.ReadAll(statusResp.Body)
-		_ = statusResp.Body.Close()
 		if statusResp.StatusCode != http.StatusOK && statusResp.StatusCode != http.StatusAccepted {
-			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video status returned %d: %s", statusResp.StatusCode, string(statusBody)))
+			statusBody, _ := readAccountTestBody(statusResp.Body)
+			_ = statusResp.Body.Close()
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video status returned %d: %s", statusResp.StatusCode, accountTestEcho(c, statusBody)))
+		}
+		statusBody, err := readAccountTestVideoBody(statusResp.Body)
+		_ = statusResp.Body.Close()
+		if err != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok video status: %s", err.Error()))
 		}
 		st := strings.ToLower(strings.TrimSpace(gjson.GetBytes(statusBody, "status").String()))
 		progress := gjson.GetBytes(statusBody, "progress")
+		statusText := "status=" + st
 		if progress.Exists() {
-			s.sendEvent(c, TestEvent{Type: "status", Text: fmt.Sprintf("status=%s progress=%v", st, progress.Value())})
-		} else {
-			s.sendEvent(c, TestEvent{Type: "status", Text: "status=" + st})
+			statusText += fmt.Sprintf(" progress=%v", progress.Value())
 		}
+		s.sendEvent(c, TestEvent{Type: "status", Text: statusText, upstreamStatus: true})
 		switch st {
 		case "done", "completed", "succeeded", "success":
 			return s.emitGrokVideoResult(c, ctx, account, authToken, requestID, statusBody)
 		case "failed", "error", "canceled", "cancelled":
-			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video failed: %s", string(statusBody)))
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video failed: %s", accountTestEcho(c, statusBody)))
 		}
 		select {
 		case <-ctx.Done():
@@ -1554,7 +1568,7 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 		case <-time.After(3 * time.Second):
 		}
 	}
-	return s.sendErrorAndEnd(c, "Grok video still processing after 60s (request_id="+requestID+")")
+	return s.sendErrorAndEnd(c, "Grok video still processing after 60s (request_id="+accountTestEcho(c, []byte(requestID))+")")
 }
 
 // emitGrokVideoResult surfaces a playable video URL or downloads /content as data URL.
@@ -1590,8 +1604,8 @@ func (s *AccountTestService) emitGrokVideoResult(c *gin.Context, ctx context.Con
 	}
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20)) // 64 MiB cap for admin preview
 	if resp.StatusCode != http.StatusOK {
+		body, _ := readAccountTestBody(resp.Body)
 		// Fall back to status URL when binary content is unavailable.
 		if videoURL != "" {
 			s.sendEvent(c, TestEvent{Type: "content", Text: "video completed; content download unavailable, reported url=" + videoURL + "\n"})
@@ -1599,7 +1613,11 @@ func (s *AccountTestService) emitGrokVideoResult(c *gin.Context, ctx context.Con
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video content returned %d: %s", resp.StatusCode, truncateString(string(body), 300)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video content returned %d: %s", resp.StatusCode, truncateString(accountTestEcho(c, body), 300)))
+	}
+	body, err := readAccountTestVideoBody(resp.Body)
+	if err != nil {
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok video content: %s", err.Error()))
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" || strings.HasPrefix(ct, "application/octet-stream") {
@@ -1666,9 +1684,9 @@ User query:
 	defer func() { _ = resp.Body.Close() }()
 	s.observeGrokTestResponse(withGrokTeamRateLimitModel(ctx, grokDefaultResponsesModel), account, resp)
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := readAccountTestBody(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("standalone web_search probe returned %d: %s", resp.StatusCode, string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("standalone web_search probe returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	// Normalize like gateway extractGrokWebSearchSources (URL-only sources are enough for connectivity).
@@ -1746,11 +1764,17 @@ func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, ac
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok TTS failed: %s", err.Error()))
 		}
 		noteAccountTestUpstreamStatus(c, resp.StatusCode)
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
 		s.observeGrokTestResponse(ctx, account, resp)
-		lastCode = resp.StatusCode
-		lastBody = string(body)
+		var body []byte
+		if resp.StatusCode == http.StatusOK {
+			body, err = readAccountTestTTSBody(resp.Body)
+		} else {
+			body, err = readAccountTestBody(resp.Body)
+		}
+		_ = resp.Body.Close()
+		if err != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read Grok TTS response: %s", err.Error()))
+		}
 		if resp.StatusCode == http.StatusOK {
 			ct := resp.Header.Get("Content-Type")
 			if ct == "" {
@@ -1759,16 +1783,14 @@ func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, ac
 			if i := strings.Index(ct, ";"); i >= 0 {
 				ct = strings.TrimSpace(ct[:i])
 			}
-			// Cap preview size so SSE stays manageable (~4 MiB audio).
-			if len(body) > 4<<20 {
-				body = body[:4<<20]
-			}
 			audioURL := "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(body)
 			s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("tts ok: content-type=%s bytes=%d\n", ct, len(body))})
 			s.sendEvent(c, TestEvent{Type: "audio", AudioURL: audioURL, MimeType: ct})
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
+		lastCode = resp.StatusCode
+		lastBody = accountTestEcho(c, body)
 		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
 			break
 		}
@@ -1841,14 +1863,14 @@ func (s *AccountTestService) testGrokSTT(c *gin.Context, ctx context.Context, ac
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
 	s.observeGrokTestResponse(ctx, account, resp)
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := readAccountTestBody(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		// 4xx on synthetic audio still proves the STT endpoint is wired; report clearly.
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok STT returned %d: %s", resp.StatusCode, string(respBody)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok STT returned %d: %s", resp.StatusCode, accountTestEcho(c, respBody)))
 	}
 	text := strings.TrimSpace(gjson.GetBytes(respBody, "text").String())
 	if text == "" {
-		text = strings.TrimSpace(string(respBody))
+		text = strings.TrimSpace(accountTestEcho(c, respBody))
 		if len(text) > 200 {
 			text = text[:200] + "..."
 		}
@@ -1916,7 +1938,7 @@ func (s *AccountTestService) testGrokRealtime(c *gin.Context, ctx context.Contex
 	dialCtx, cancel := context.WithTimeout(ctx, grokRealtimeProbeTimeout)
 	defer cancel()
 
-	conn, status, _, dialErr := dialer.Dial(dialCtx, wsURL, headers, s.grokTestProxyURL(account))
+	conn, status, _, dialErr := dialer.Dial(withAccountNetworkPolicy(dialCtx, account), wsURL, headers, s.grokTestProxyURL(account))
 	noteAccountTestUpstreamStatus(c, status)
 	if dialErr != nil {
 		detail := dialErr.Error()
@@ -2216,15 +2238,15 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := readAccountTestBody(resp.Body)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Chat Completions authentication failed (401): %s", string(body))
+			errMsg := fmt.Sprintf("Chat Completions authentication failed (401): %s", accountTestEcho(c, body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d: %s", resp.StatusCode, string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	return s.processOpenAIChatCompletionsStream(c, resp.Body)
@@ -2355,7 +2377,12 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	var body []byte
+	if resp.StatusCode == http.StatusOK {
+		body, _ = readAccountTestCompactBody(resp.Body)
+	} else {
+		body, _ = readAccountTestBody(resp.Body)
+	}
 	body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
 	if !agentIdentityTaskRecoveryWasTried(ctx) && credentialAccount.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, body) {
 		expectedTaskID := credentialAccount.GetCredential("task_id")
@@ -2384,10 +2411,10 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
+			errMsg := fmt.Sprintf("Authentication failed (401): %s", accountTestEcho(c, body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	if !compactionFound {
@@ -2509,8 +2536,8 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		body, _ := readAccountTestBody(resp.Body)
+		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
 	}
 
 	// Process SSE stream
@@ -2557,7 +2584,7 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 		if errors.As(err, &rateLimited) {
 			noteAccountTestUpstreamStatus(c, rateLimited.upstreamStatus)
 		}
-		return s.sendErrorAndEnd(c, err.Error())
+		return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(err.Error())))
 	}
 	noteAccountTestUpstreamStatus(c, result.StatusCode)
 
@@ -2840,7 +2867,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 			if msg, ok := errData["message"].(string); ok {
 				errorMsg = msg
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(errorMsg)))
 		}
 	}
 }
@@ -2945,7 +2972,7 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 					errorMsg = msg
 				}
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(errorMsg)))
 		}
 	}
 }
@@ -2999,7 +3026,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 			if msg, ok := errData["message"].(string); ok && msg != "" {
 				errorMsg = msg
 			}
-			return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) error: %s", errorMsg))
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) error: %s", accountTestEcho(c, []byte(errorMsg))))
 		}
 
 		if chunkUsage, ok := data["usage"].(map[string]any); ok {
@@ -3095,7 +3122,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 					}
 				}
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(errorMsg)))
 		case "error":
 			errorMsg := "Unknown error"
 			if errData, ok := data["error"].(map[string]any); ok {
@@ -3103,7 +3130,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 					errorMsg = msg
 				}
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(errorMsg)))
 		}
 	}
 }
@@ -3169,13 +3196,16 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 	noteAccountTestUpstreamStatus(c, resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		body, err := readAccountTestBody(resp.Body)
+		if err != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read response: %s", err.Error()))
+		}
+		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, accountTestEcho(c, body)))
+	}
+	body, err := readAccountTestImageBody(resp.Body)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read response: %s", err.Error()))
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
 	// Parse {"data": [{"b64_json": "...", "revised_prompt": "..."}]}
@@ -3312,16 +3342,16 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		}
 	}()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		body, _ := readAccountTestBody(resp.Body)
 		body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
 		message := strings.TrimSpace(extractUpstreamErrorMessage(body))
 		if message == "" {
 			message = fmt.Sprintf("Image upstream returned %d", resp.StatusCode)
 		}
-		return s.sendErrorAndEnd(c, message)
+		return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(message)))
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readAccountTestImageBody(resp.Body)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to read image response: %s", err.Error()))
 	}
@@ -3332,7 +3362,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		results, err = parseCodexDirectImagesResponse(body)
 	} else {
 		if upstreamErr := extractOpenAIImagesUpstreamError(body); upstreamErr != nil {
-			return s.sendErrorAndEnd(c, upstreamErr.clientMessage())
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(upstreamErr.clientMessage())))
 		}
 		results, _, _, _, _, err = collectOpenAIImagesFromResponsesBody(body)
 	}
@@ -3341,7 +3371,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	}
 	if len(results) == 0 {
 		if textErr := openAIImagesTextFallbackError(body); textErr != nil {
-			return s.sendErrorAndEnd(c, textErr.clientMessage())
+			return s.sendErrorAndEnd(c, accountTestEcho(c, []byte(textErr.clientMessage())))
 		}
 		if direct {
 			return s.sendErrorAndEnd(c, "No images returned from Codex Images API")
@@ -3366,6 +3396,9 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 }
 
 func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
+	if !limitAccountTestEvent(c, &event) {
+		return
+	}
 	observeAccountTestEvent(c, event)
 	if event.Type == "test_complete" {
 		if suppress, ok := c.Get(accountTestSuppressCompletionContextKey); ok {

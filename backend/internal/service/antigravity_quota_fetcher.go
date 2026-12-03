@@ -52,7 +52,7 @@ func (f *AntigravityQuotaFetcher) FetchQuota(ctx context.Context, account *Accou
 	accessToken := account.GetCredential("access_token")
 	projectID := account.GetCredential("project_id")
 
-	client, err := antigravity.NewClient(proxyURL)
+	client, err := antigravity.NewClientWithPolicy(proxyURL, accountNetworkPolicy(account))
 	if err != nil {
 		return nil, fmt.Errorf("create antigravity client failed: %w", err)
 	}

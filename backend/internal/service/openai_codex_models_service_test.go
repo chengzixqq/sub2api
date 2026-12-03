@@ -1830,9 +1830,10 @@ func newCodexModelsAPIKeyTestAccount(baseURL string) *Account {
 
 func newCodexModelsTestAccount() *Account {
 	return &Account{
-		ID:       1,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          1,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token":       "test-access-token",
 			"chatgpt_account_id": "acc-123",
@@ -1888,9 +1889,10 @@ func TestFetchCodexModelsManifestPassthrough(t *testing.T) {
 func TestFetchCodexModelsManifestAgentIdentityUsesAssertionWithoutOAuthToken(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
-		ID:       3,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          3,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"auth_mode":          OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   key.runtimeID,
@@ -1931,9 +1933,10 @@ func TestFetchCodexModelsManifestAgentIdentityUsesAssertionWithoutOAuthToken(t *
 func TestFetchCodexModelsManifestAgentIdentityRecoversInvalidTaskOnce(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
-		ID:       4,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          4,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"auth_mode":          OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   key.runtimeID,
@@ -1985,9 +1988,10 @@ func TestFetchCodexModelsManifestAgentIdentityRecoversInvalidTaskOnce(t *testing
 func TestFetchCodexModelsManifestAgentIdentityRedactsUpstreamErrors(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
-		ID:       5,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          5,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"auth_mode":          OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   key.runtimeID,

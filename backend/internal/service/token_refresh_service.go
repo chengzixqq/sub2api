@@ -1476,7 +1476,7 @@ func (s *TokenRefreshService) ensureOpenAIPrivacy(ctx context.Context, account *
 		}
 	}
 
-	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
+	mode := disableOpenAITraining(withAccountNetworkPolicy(ctx, account), s.privacyClientFactory, token, proxyURL)
 	if mode == "" {
 		return
 	}
@@ -1521,7 +1521,7 @@ func (s *TokenRefreshService) ensureAntigravityPrivacy(ctx context.Context, acco
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(withAccountNetworkPolicy(ctx, account), token, projectID, proxyURL)
 	if mode == "" {
 		return
 	}

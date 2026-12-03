@@ -9,13 +9,13 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -373,7 +373,7 @@ func (m *Manager) executeSearch(ctx context.Context, cfg ProviderConfig, req Sea
 	if req.ProxyURL != "" {
 		proxyURL = req.ProxyURL
 	}
-	client, err := m.getOrCreateHTTPClient(proxyURL)
+	client, err := m.getOrCreateHTTPClient(proxyURL, netguard.FromContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("websearch: %w", err)
 	}
@@ -383,44 +383,42 @@ func (m *Manager) executeSearch(ctx context.Context, cfg ProviderConfig, req Sea
 
 // --- HTTP client cache ---
 
-func (m *Manager) getOrCreateHTTPClient(proxyURL string) (*http.Client, error) {
+func (m *Manager) getOrCreateHTTPClient(proxyURL string, p netguard.Policy) (*http.Client, error) {
 	m.clientMu.Lock()
 	defer m.clientMu.Unlock()
 
-	if c, ok := m.clientCache[proxyURL]; ok {
+	key := proxyURL
+	if p == netguard.PublicOnly {
+		key = "public:" + key
+	}
+	if c, ok := m.clientCache[key]; ok {
 		return c, nil
 	}
 	if len(m.clientCache) >= maxCachedClients {
 		m.clientCache = make(map[string]*http.Client)
 	}
-	c, err := newHTTPClient(proxyURL)
+	c, err := newHTTPClient(proxyURL, p)
 	if err != nil {
 		return nil, err
 	}
-	m.clientCache[proxyURL] = c
+	m.clientCache[key] = c
 	return c, nil
 }
 
 // newHTTPClient creates an HTTP client with proper timeout settings.
-// Uses proxyutil.ConfigureTransportProxy for unified proxy protocol support
-// (HTTP/HTTPS/SOCKS5/SOCKS5H).
 // Returns error if proxyURL is invalid — never falls back to direct connection.
-func newHTTPClient(proxyURL string) (*http.Client, error) {
+func newHTTPClient(proxyURL string, p netguard.Policy) (*http.Client, error) {
 	transport := &http.Transport{
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		DialContext:           (&net.Dialer{Timeout: proxyDialTimeout}).DialContext,
+		DialContext:           netguard.NewDialer(net.Dialer{Timeout: proxyDialTimeout}, p).DialContext,
 		TLSHandshakeTimeout:   proxyTLSTimeout,
 		ResponseHeaderTimeout: searchDataTimeout,
 	}
-	if proxyURL != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, fmt.Errorf("invalid proxy URL %q: %w", proxyURL, err)
-		}
-		if err := proxyutil.ConfigureTransportProxy(transport, parsed); err != nil {
-			return nil, fmt.Errorf("configure proxy: %w", err)
-		}
+	_, parsed, err := proxyurl.Parse(proxyURL)
+	if err != nil {
+		return nil, err
 	}
+	transport.Proxy = p.GuardProxy(http.ProxyURL(parsed))
 	return &http.Client{Transport: transport, Timeout: searchRequestTimeout}, nil
 }
 

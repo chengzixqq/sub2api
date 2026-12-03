@@ -17,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 )
 
 const (
@@ -367,6 +368,9 @@ func (s *GeminiOAuthService) FetchGoogleOneTier(ctx context.Context, accessToken
 	// Use Drive API to infer tier from storage quota (requires drive.readonly scope)
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] Calling Drive API for storage quota...")
 
+	if vendorScope(ctx) {
+		ctx = netguard.WithPublicOnly(ctx)
+	}
 	storageInfo, err := s.driveClient.GetStorageQuota(ctx, accessToken, proxyURL)
 	if err != nil {
 		// Check if it's a 403 (scope not granted)
@@ -397,6 +401,8 @@ func (s *GeminiOAuthService) RefreshAccountGoogleOneTier(
 	if account == nil {
 		return "", nil, nil, fmt.Errorf("account is nil")
 	}
+
+	ctx = withAccountNetworkPolicy(ctx, account)
 
 	// 验证账号类型
 	oauthType, ok := account.Credentials["oauth_type"].(string)
@@ -735,6 +741,7 @@ func isNonRetryableGeminiOAuthError(err error) bool {
 }
 
 func (s *GeminiOAuthService) RefreshAccountToken(ctx context.Context, account *Account) (*GeminiTokenInfo, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	if account.Platform != PlatformGemini || account.Type != AccountTypeOAuth {
 		return nil, fmt.Errorf("account is not a Gemini OAuth account")
 	}
@@ -1046,7 +1053,7 @@ func fetchProjectIDFromResourceManager(ctx context.Context, accessToken, proxyUR
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("User-Agent", geminicli.GeminiCLIUserAgent)
 
-	client, err := httpclient.GetClient(httpclient.Options{
+	client, err := httpclient.GetClient(httpclient.Options{NetworkPolicy: UpstreamNetworkPolicy(ctx),
 		ProxyURL:           strings.TrimSpace(proxyURL),
 		Timeout:            30 * time.Second,
 		ValidateResolvedIP: true,

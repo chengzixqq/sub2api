@@ -135,6 +135,7 @@ func (s *CNProviderQuotaService) QueryUsageForAccount(ctx context.Context, accou
 }
 
 func (s *CNProviderQuotaService) queryUsageForAccount(ctx context.Context, account *Account) (*CNProviderQuotaProbeResult, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	provider := account.GetCodingPlanProvider()
 	if provider == PlatformCommandCode {
 		return s.queryCommandCodeUsage(ctx, account)

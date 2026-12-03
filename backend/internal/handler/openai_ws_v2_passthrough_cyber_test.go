@@ -47,6 +47,7 @@ func newOpenAIWSPassthroughHandlerHarness(t *testing.T, upstreamURL string, sett
 
 	groupID := int64(4301)
 	account := service.Account{
+		WorkspaceID: 1,
 		ID:          9951,
 		Name:        "openai-ws-passthrough-cyber",
 		Platform:    service.PlatformOpenAI,

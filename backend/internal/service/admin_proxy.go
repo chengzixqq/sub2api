@@ -132,6 +132,9 @@ func (s *adminServiceImpl) CreateProxy(ctx context.Context, input *CreateProxyIn
 		// 工作区，否则建完立刻从自己列表里消失（列表按 workspace_id 过滤）。
 		WorkspaceID: resolveNewAccountWorkspaceID(ctx),
 	}
+	if err := ValidateVendorProxyHost(ctx, proxy.Host); err != nil {
+		return nil, err
+	}
 	if err := s.proxyRepo.Create(ctx, proxy); err != nil {
 		return nil, err
 	}
@@ -216,6 +219,9 @@ func (s *adminServiceImpl) UpdateProxy(ctx context.Context, id int64, input *Upd
 		proxy.ExpiryWarnDays = *input.ExpiryWarnDays
 	}
 
+	if err := ValidateVendorProxyHost(ctx, proxy.Host); err != nil {
+		return nil, err
+	}
 	if err := s.proxyRepo.Update(ctx, proxy); err != nil {
 		return nil, err
 	}
@@ -400,7 +406,7 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 	}
 
 	proxyURL := proxy.URL()
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxyURL)
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(withWorkspaceNetworkPolicy(ctx, proxy.WorkspaceID), proxyURL)
 	checkedAt := time.Now()
 	if err != nil {
 		s.saveProxyLatency(ctx, id, &ProxyLatencyInfo{
@@ -468,7 +474,7 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 		return result, nil
 	}
 
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxyURL)
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(withWorkspaceNetworkPolicy(ctx, proxy.WorkspaceID), proxyURL)
 	if err != nil {
 		result.Items = append(result.Items, ProxyQualityCheckItem{
 			Target:    "base_connectivity",
@@ -497,6 +503,7 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 	result.PassedCount++
 
 	client, err := httpclient.GetClient(httpclient.Options{
+		NetworkPolicy:         workspaceNetworkPolicy(proxy.WorkspaceID),
 		ProxyURL:              proxyURL,
 		Timeout:               proxyQualityRequestTimeout,
 		ResponseHeaderTimeout: proxyQualityResponseHeaderTimeout,
@@ -712,7 +719,7 @@ func (s *adminServiceImpl) probeProxyLatency(ctx context.Context, proxy *Proxy) 
 	if s.proxyProber == nil || proxy == nil {
 		return
 	}
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxy.URL())
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(withWorkspaceNetworkPolicy(ctx, proxy.WorkspaceID), proxy.URL())
 	if err != nil {
 		s.saveProxyLatency(ctx, proxy.ID, &ProxyLatencyInfo{
 			Success:   false,

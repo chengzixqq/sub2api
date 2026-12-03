@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 )
 
 // DriveStorageInfo represents Google Drive storage quota information
@@ -43,8 +44,9 @@ func (c *driveClient) GetStorageQuota(ctx context.Context, accessToken, proxyURL
 
 	// Get HTTP client with proxy support
 	client, err := httpclient.GetClient(httpclient.Options{
-		ProxyURL: proxyURL,
-		Timeout:  10 * time.Second,
+		NetworkPolicy: netguard.FromContext(ctx),
+		ProxyURL:      proxyURL,
+		Timeout:       10 * time.Second,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)

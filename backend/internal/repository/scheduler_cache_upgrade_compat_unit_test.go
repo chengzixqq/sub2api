@@ -121,3 +121,30 @@ func TestSchedulerCacheUpgrade_MetadataCompatibilityCheckExpiresAtMaxAge(t *test
 	require.False(t, unchanged, "stale grace cannot extend legacy format validation beyond ten seconds")
 	require.Equal(t, 2, recorder.countPrefix("mget "+schedulerAccountMetaPrefix))
 }
+
+func TestSchedulerCacheMissingWorkspaceRequiresHydration(t *testing.T) {
+	cache := newSchedulerCacheUnit(t)
+	for _, raw := range []string{`{"ID":47,"Platform":"openai"}`, `{"ID":47,"WorkspaceID":null}`} {
+		require.NoError(t, cache.rdb.Set(t.Context(), schedulerAccountKey("47"), raw, 0).Err())
+		account, err := cache.GetAccount(t.Context(), 47)
+		require.NoError(t, err)
+		require.Nil(t, account, "hydrate legacy records that omit ownership")
+	}
+}
+
+func TestSchedulerCachePreservesDatabaseConfirmedLegacyOwner(t *testing.T) {
+	repo, id, _ := newWorkspaceScopeAccountRepo(t)
+	_, err := repo.client.Account.UpdateOneID(id).SetWorkspaceID(0).Save(t.Context())
+	require.NoError(t, err)
+	owner, err := repo.GetByID(t.Context(), id)
+	require.NoError(t, err)
+	require.Zero(t, owner.WorkspaceID)
+	require.True(t, owner.LegacyWorkspaceKnown)
+
+	cache := newSchedulerCacheUnit(t)
+	require.NoError(t, cache.SetAccount(t.Context(), owner))
+	cached, err := cache.GetAccount(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, cached)
+	require.True(t, cached.LegacyWorkspaceKnown)
+}

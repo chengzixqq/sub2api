@@ -506,6 +506,10 @@ func buildAccountForCreate(ctx context.Context, input *CreateAccountInput, accou
 		return nil, err
 	}
 
+	if err := ValidateAccountUpstreamURLs(ctx, input.Credentials, accountExtra); err != nil {
+		return nil, err
+	}
+
 	// 结算倍率须落在工作区约定区间内。放在这里而非 CreateAccount，
 	// 是为了同时覆盖复制账号（DuplicateAccount 也走本函数）—— 否则复制一份
 	// 站长设过高倍率的账号，就能把区间外的倍率带进自己名下。
@@ -1201,6 +1205,9 @@ func (s *adminServiceImpl) updateLoadedAccount(ctx context.Context, id int64, ac
 		}
 	}
 
+	if err := ValidateAccountUpstreamURLs(ctx, account.Credentials, account.Extra); err != nil {
+		return nil, err
+	}
 	billingSettingsAppliedAtomically := false
 	updater := s.accountBillingRepo
 	if updater == nil {
@@ -1269,6 +1276,9 @@ func (s *adminServiceImpl) updateLoadedAccount(ctx context.Context, id int64, ac
 // UpdateAccountExtra 仅对 Extra JSONB 做 key 级合并，避免覆盖其它运行态键
 // （如 model_rate_limits / passive_usage_* 等）。
 func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
+	if err := ValidateAccountUpstreamURLs(ctx, nil, updates); err != nil {
+		return err
+	}
 	updates = sanitizedCodexFingerprintExtraUpdates(updates)
 	updates = stripOpenAIAutoResetCreditManagedExtra(updates, true)
 	delete(updates, UpstreamBillingProbeEnabledExtraKey)
@@ -1303,6 +1313,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	if err := ValidateAccountUpstreamURLs(ctx, input.Credentials, input.Extra); err != nil {
+		return nil, err
+	}
 	// 批量最需要这道校验：一次请求就能给名下全部账号刷上区间外的倍率。
 	if err := applyAccountFieldScope(ctx, "bulk_update", &input.RateMultiplier); err != nil {
 		return nil, err
@@ -2202,7 +2215,7 @@ func (s *adminServiceImpl) EnsureOpenAIPrivacy(ctx context.Context, account *Acc
 		}
 	}
 
-	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
+	mode := disableOpenAITraining(withAccountNetworkPolicy(ctx, account), s.privacyClientFactory, token, proxyURL)
 	if mode == "" {
 		return ""
 	}
@@ -2236,7 +2249,7 @@ func (s *adminServiceImpl) ForceOpenAIPrivacy(ctx context.Context, account *Acco
 		}
 	}
 
-	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
+	mode := disableOpenAITraining(withAccountNetworkPolicy(ctx, account), s.privacyClientFactory, token, proxyURL)
 	if mode == "" {
 		return ""
 	}
@@ -2279,7 +2292,7 @@ func (s *adminServiceImpl) EnsureAntigravityPrivacy(ctx context.Context, account
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(withAccountNetworkPolicy(ctx, account), token, projectID, proxyURL)
 	if mode == "" {
 		return ""
 	}
@@ -2312,7 +2325,7 @@ func (s *adminServiceImpl) ForceAntigravityPrivacy(ctx context.Context, account 
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(withAccountNetworkPolicy(ctx, account), token, projectID, proxyURL)
 	if mode == "" {
 		return ""
 	}

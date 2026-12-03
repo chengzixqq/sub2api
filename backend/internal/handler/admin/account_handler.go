@@ -2166,6 +2166,10 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 		return
 	}
 	for _, item := range req.Accounts {
+		if err := service.ValidateAccountUpstreamURLs(c.Request.Context(), item.Credentials, item.Extra); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
 		if err := service.ValidateOpenAILongContextBillingExtra(item.Platform, item.Extra); err != nil {
 			response.ErrorFrom(c, err)
 			return
@@ -3293,6 +3297,10 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 		},
 	}
 
+	if err := service.ValidateAccountUpstreamURLs(c.Request.Context(), tempAccount.Credentials, nil); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if h.accountTestService == nil {
 		response.InternalError(c, "Account test service is not configured")
 		return

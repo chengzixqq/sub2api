@@ -496,13 +496,16 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 	}
 	defer func() { _ = result.resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(io.LimitReader(result.resp.Body, s.upstreamErrorBodyReadLimit()))
+	if result.resp.StatusCode >= 400 {
+		respBody, err := readAccountTestBody(result.resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("读取响应失败: %w", err)
+		}
+		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
+	}
+	respBody, err := readAccountTestImageBody(result.resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("读取响应失败: %w", err)
-	}
-
-	if result.resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
 	}
 
 	text, images := extractContentFromSSEResponse(respBody)

@@ -36,6 +36,7 @@ func (s *GatewayService) ForwardSystemOne(ctx context.Context, c *gin.Context, a
 	if account == nil || !account.IsTypeSafe() || account.Type != AccountTypeAPIKey {
 		return nil, errors.New("invalid typesafe account")
 	}
+	ctx = withAccountNetworkPolicy(ctx, account)
 	key := account.GetTypeSafeAPIKey()
 	if key == "" {
 		return nil, errors.New("typesafe api key is missing")

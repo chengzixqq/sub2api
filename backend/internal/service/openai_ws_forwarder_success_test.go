@@ -126,6 +126,7 @@ func TestOpenAIGatewayService_Forward_WSv2_SuccessAndBindSticky(t *testing.T) {
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          9,
 		Name:        "openai-ws",
 		Platform:    PlatformOpenAI,
@@ -231,6 +232,7 @@ func TestOpenAIGatewayService_Forward_WSv2_UsesPatchedBodyAfterValidationDecode(
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          10,
 		Name:        "openai-ws",
 		Platform:    PlatformOpenAI,
@@ -347,6 +349,7 @@ func TestOpenAIGatewayService_Forward_WSv2_ImageGenerationCountsOutputs(t *testi
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          10,
 		Name:        "openai-ws-image",
 		Platform:    PlatformOpenAI,
@@ -681,6 +684,7 @@ func TestOpenAIGatewayService_Forward_WSv2_PoolReuseNotOneToOne(t *testing.T) {
 		toolCorrector:    NewCodexToolCorrector(),
 	}
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          19,
 		Name:        "openai-ws",
 		Platform:    PlatformOpenAI,
@@ -1360,6 +1364,7 @@ func TestOpenAIGatewayService_Forward_WSv2_TurnStateAndMetadataReplayOnReconnect
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          49,
 		Name:        "openai-turn-state",
 		Platform:    PlatformOpenAI,
@@ -1676,6 +1681,7 @@ func TestOpenAIGatewayService_Forward_WSv2StoreFalseSessionConnIsolation(t *test
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          79,
 		Name:        "openai-store-false",
 		Platform:    PlatformOpenAI,
@@ -1782,6 +1788,7 @@ func TestOpenAIGatewayService_Forward_WSv2StoreFalseDisableForceNewConnAllowsReu
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          80,
 		Name:        "openai-store-false-reuse",
 		Platform:    PlatformOpenAI,

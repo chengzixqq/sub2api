@@ -124,6 +124,7 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 
 // Forward 转发请求到Claude API
 func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) (result *ForwardResult, err error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	defer MeasureGatewayTiming(ctx, GatewayTimingForward)()
 	defer func() {
 		if result != nil && result.FirstTokenMs != nil {

@@ -740,6 +740,7 @@ func (s *OpenCodeGoUsageService) refreshAccount(ctx context.Context, accountID i
 }
 
 func (s *OpenCodeGoUsageService) refreshLoadedAccount(ctx context.Context, account *Account, intervalMinutes int) (*OpenCodeGoUsageSnapshot, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	now := s.currentTime().UTC()
 	apiKey, _ := account.Credentials["api_key"].(string)
 	if apiKey == "" {

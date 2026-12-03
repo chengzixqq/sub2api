@@ -47,9 +47,10 @@ func newVertexTokenTestAccount(t *testing.T) *Account {
 	})
 	require.NoError(t, err)
 	return &Account{
-		ID:       820,
-		Platform: PlatformGemini,
-		Type:     AccountTypeServiceAccount,
+		WorkspaceID: 1,
+		ID:          820,
+		Platform:    PlatformGemini,
+		Type:        AccountTypeServiceAccount,
 		Credentials: map[string]any{
 			"service_account_json": string(saJSON),
 			"project_id":           "proj-1",

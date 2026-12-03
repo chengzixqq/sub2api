@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -164,7 +165,7 @@ func TestVertexServiceAccountHTTPClientRecordsDependency(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := newVertexServiceAccountHTTPClient("")
+	client, err := newVertexServiceAccountHTTPClient("", netguard.MetadataOnly)
 	require.NoError(t, err)
 	collector := servertiming.New(time.Now())
 	ctx := servertiming.WithCollector(context.Background(), collector)

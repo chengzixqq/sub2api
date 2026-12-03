@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
@@ -41,6 +41,7 @@ const (
 
 // Options 定义共享 HTTP 客户端的构建参数
 type Options struct {
+	NetworkPolicy         netguard.Policy
 	ProxyURL              string        // 代理 URL（支持 http/https/socks5/socks5h）
 	Timeout               time.Duration // 请求总超时时间
 	ResponseHeaderTimeout time.Duration // 等待响应头超时时间
@@ -112,9 +113,7 @@ func buildTransport(opts Options) (*http.Transport, error) {
 	}
 
 	transport := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout: defaultDialTimeout,
-		}).DialContext,
+		DialContext:           netguard.NewDialer(net.Dialer{Timeout: defaultDialTimeout}, opts.NetworkPolicy).DialContext,
 		TLSHandshakeTimeout:   defaultTLSHandshakeTimeout,
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
@@ -132,19 +131,12 @@ func buildTransport(opts Options) (*http.Transport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if parsed == nil {
-		return transport, nil
-	}
-
-	if err := proxyutil.ConfigureTransportProxy(transport, parsed); err != nil {
-		return nil, err
-	}
-
+	transport.Proxy = opts.NetworkPolicy.GuardProxy(http.ProxyURL(parsed))
 	return transport, nil
 }
 
 func buildClientKey(opts Options) string {
-	return fmt.Sprintf("%s|%s|%s|%t|%t|%t|%d|%d|%d",
+	return fmt.Sprintf("%s|%s|%s|%t|%t|%t|%d|%d|%d|%d",
 		strings.TrimSpace(opts.ProxyURL),
 		opts.Timeout.String(),
 		opts.ResponseHeaderTimeout.String(),
@@ -153,7 +145,7 @@ func buildClientKey(opts Options) string {
 		opts.AllowPrivateHosts,
 		opts.MaxIdleConns,
 		opts.MaxIdleConnsPerHost,
-		opts.MaxConnsPerHost,
+		opts.MaxConnsPerHost, opts.NetworkPolicy,
 	)
 }
 

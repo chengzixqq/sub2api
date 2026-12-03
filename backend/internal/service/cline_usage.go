@@ -71,7 +71,7 @@ func (c *clineAccountClient) get(ctx context.Context, path string) (gjson.Result
 	if err != nil {
 		return gjson.Result{}, infraerrors.New(http.StatusForbidden, c.errPrefix+"_URL_REJECTED", err.Error())
 	}
-	callCtx, cancel := context.WithTimeout(ctx, cnQuotaUpstreamTimeout)
+	callCtx, cancel := context.WithTimeout(withAccountNetworkPolicy(ctx, c.account), cnQuotaUpstreamTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, validatedURL, nil)
 	if err != nil {

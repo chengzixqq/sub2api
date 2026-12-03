@@ -81,6 +81,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 	includeUsage bool,
 	startTime time.Time,
 ) (*ForwardResult, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	var req struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`

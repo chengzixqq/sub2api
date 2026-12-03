@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -2630,15 +2631,34 @@ func TestOpenAIWSConnPool_SnapshotTransportMetrics(t *testing.T) {
 	dialer, ok := pool.clientDialer.(*coderOpenAIWSClientDialer)
 	require.True(t, ok)
 
-	_, err := dialer.proxyHTTPClient("http://127.0.0.1:28080")
+	_, err := dialer.proxyHTTPClient("http://127.0.0.1:28080", netguard.MetadataOnly)
 	require.NoError(t, err)
-	_, err = dialer.proxyHTTPClient("http://127.0.0.1:28080")
+	_, err = dialer.proxyHTTPClient("http://127.0.0.1:28080", netguard.MetadataOnly)
 	require.NoError(t, err)
-	_, err = dialer.proxyHTTPClient("http://127.0.0.1:28081")
+	_, err = dialer.proxyHTTPClient("http://127.0.0.1:28081", netguard.MetadataOnly)
 	require.NoError(t, err)
 
 	snapshot := pool.SnapshotTransportMetrics()
 	require.Equal(t, int64(1), snapshot.ProxyClientCacheHits)
 	require.Equal(t, int64(2), snapshot.ProxyClientCacheMisses)
 	require.InDelta(t, 1.0/3.0, snapshot.TransportReuseRatio, 0.0001)
+}
+
+func TestOpenAIWSConnPool_RejectsMissingAccountBeforeDial(t *testing.T) {
+	p := newOpenAIWSConnPool(&config.Config{})
+	defer p.Close()
+	dialer := &openAIWSCountingDialer{}
+	p.setClientDialerForTest(dialer)
+	req := openAIWSAcquireRequest{WSURL: "wss://ws.invalid/"}
+	t.Run("acquire", func(t *testing.T) {
+		_, err := p.Acquire(t.Context(), req)
+		require.ErrorContains(t, err, "invalid ws acquire request")
+	})
+	t.Run("dial", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			_, err := p.dialConn(t.Context(), req)
+			require.ErrorContains(t, err, "invalid ws acquire request")
+		})
+	})
+	require.Zero(t, dialer.dialCount)
 }

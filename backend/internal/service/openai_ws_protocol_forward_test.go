@@ -445,6 +445,7 @@ func TestOpenAIGatewayService_Forward_WSv2Dial426FallbackHTTP(t *testing.T) {
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          12,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -831,6 +832,7 @@ func TestOpenAIGatewayService_Forward_WSv2RetryFiveTimesThenFallbackHTTP(t *test
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          89,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -911,6 +913,7 @@ func TestOpenAIGatewayService_Forward_WSv2PolicyViolationFastFallbackHTTP(t *tes
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          8901,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -994,6 +997,7 @@ func TestOpenAIGatewayService_Forward_WSv2ConnectionLimitReachedRetryThenFallbac
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          90,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1100,6 +1104,7 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDrop
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          91,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1199,6 +1204,7 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundSkipsRecoveryF
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          92,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1296,6 +1302,7 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundSkipsRecoveryW
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          93,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1392,6 +1399,7 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundOnlyRecoversOn
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          94,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1506,6 +1514,7 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentRecoversOnce(t 
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          95,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1609,6 +1618,7 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentSkipsRecoveryWi
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          96,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1724,6 +1734,7 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentRecoversSingleO
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          97,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,
@@ -1841,6 +1852,7 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentKeepsPreviousRe
 	}
 
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          98,
 		Name:        "openai-apikey",
 		Platform:    PlatformOpenAI,

@@ -130,6 +130,7 @@ func TestOpenAIGatewayService_Forward_WSv2ErrorEventUsageLimitPersistsRateLimit(
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 
 	account := Account{
+		WorkspaceID: 1,
 		ID:          501,
 		Name:        "openai-ws-rate-limit-event",
 		Platform:    PlatformOpenAI,
@@ -199,6 +200,7 @@ func TestOpenAIGatewayService_Forward_WSv2Handshake429PersistsRateLimit(t *testi
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 
 	account := Account{
+		WorkspaceID: 1,
 		ID:          502,
 		Name:        "openai-ws-rate-limit-handshake",
 		Platform:    PlatformOpenAI,
@@ -250,6 +252,7 @@ func TestOpenAIGatewayService_Forward_WSv2Handshake502RecordsModelTransient(t *t
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	account := Account{
+		WorkspaceID: 1,
 		ID:          504,
 		Platform:    PlatformOpenAI,
 		Type:        AccountTypeAPIKey,

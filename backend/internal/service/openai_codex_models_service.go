@@ -1707,6 +1707,7 @@ type openAIModelsRequest struct {
 	url                 string
 	headers             http.Header
 	proxyURL            string
+	networkWorkspaceID  int64
 	accountID           int64
 	credentialAccountID int64
 	credentialAccount   *Account
@@ -1893,6 +1894,7 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 		url:                 requestURL.String(),
 		headers:             headers,
 		proxyURL:            proxyURL,
+		networkWorkspaceID:  networkWorkspaceID(account),
 		accountID:           account.ID,
 		credentialAccountID: credAccount.ID,
 		credentialAccount:   credAccount,
@@ -2031,6 +2033,7 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstreamForRequest(reques
 }
 
 func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, request openAIModelsRequest, ifNoneMatch string) (*OpenAIModelsResponse, error) {
+	ctx = withUpstreamWorkspaceID(ctx, request.accountID, request.networkWorkspaceID)
 	reqCtx, cancel := context.WithTimeout(ctx, codexModelsManifestRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, request.url, nil)
@@ -2056,6 +2059,7 @@ func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, re
 		}
 		if !handled {
 			client, clientErr := httpclient.GetClient(httpclient.Options{
+				NetworkPolicy:         accountNetworkPolicy(request.credentialAccount),
 				ProxyURL:              request.proxyURL,
 				Timeout:               codexModelsManifestRequestTimeout,
 				ResponseHeaderTimeout: 10 * time.Second,

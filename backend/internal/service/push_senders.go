@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 )
 
 const (
@@ -96,7 +97,7 @@ func (s *PushSenders) Send(ctx context.Context, target PushTarget, msg *PushMess
 func newPushChannelHTTPClient(allowPrivate bool) *http.Client {
 	dial := safeDialContext
 	if allowPrivate {
-		dial = (&net.Dialer{Timeout: pushSendTimeout, KeepAlive: 30 * time.Second}).DialContext
+		dial = netguard.NewDialer(net.Dialer{Timeout: pushSendTimeout, KeepAlive: 30 * time.Second}, netguard.MetadataOnly).DialContext
 	}
 	return newPushChannelHTTPClientWith(&http.Transport{
 		// No proxy: a proxy would dial on our behalf and bypass the private-address check.
@@ -158,7 +159,7 @@ func pushNetworkResult(err error) (PushSendResult, error) {
 		err = urlErr.Err
 	}
 	reason := sanitizePushText(err.Error(), pushProviderReasonMax)
-	if strings.Contains(reason, "blocked by SSRF policy") {
+	if errors.Is(err, netguard.ErrBlocked) || strings.Contains(reason, "blocked by SSRF policy") {
 		return PushSendResult{ProviderReason: "blocked by SSRF policy (private address)"}, err
 	}
 	return PushSendResult{ProviderReason: reason, Retryable: true}, err

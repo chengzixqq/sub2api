@@ -440,8 +440,9 @@ func TestFetchQuotaUsesConfiguredModelsListBodyLimit(t *testing.T) {
 	cfg.Gateway.ModelsListReadMaxBytes = 8
 	fetcher := NewAntigravityQuotaFetcher(nil, cfg)
 	_, err := fetcher.FetchQuota(context.Background(), &Account{
-		Platform: PlatformAntigravity,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		Platform:    PlatformAntigravity,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token": "token",
 			"project_id":   "project",
@@ -661,9 +662,10 @@ func TestFetchQuota_QueriesForwardEndpoint(t *testing.T) {
 
 			fetcher := NewAntigravityQuotaFetcher(nil, &config.Config{})
 			res, err := fetcher.FetchQuota(context.Background(), &Account{
-				ID:       80,
-				Platform: PlatformAntigravity,
-				Type:     AccountTypeOAuth,
+				WorkspaceID: 1,
+				ID:          80,
+				Platform:    PlatformAntigravity,
+				Type:        AccountTypeOAuth,
 				Credentials: map[string]any{
 					"access_token": "token",
 					"project_id":   "project",
@@ -721,9 +723,10 @@ func TestFetchQuota_PaidAccountDoesNotFallbackToProdQuotaOnDailyFailure(t *testi
 
 	fetcher := NewAntigravityQuotaFetcher(nil, &config.Config{})
 	_, err := fetcher.FetchQuota(context.Background(), &Account{
-		ID:       77,
-		Platform: PlatformAntigravity,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          77,
+		Platform:    PlatformAntigravity,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token": "token",
 			"project_id":   "project",

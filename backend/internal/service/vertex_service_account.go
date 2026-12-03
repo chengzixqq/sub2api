@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -199,7 +199,7 @@ func getVertexServiceAccountAccessToken(ctx context.Context, cache GeminiTokenCa
 		}
 	}
 
-	accessToken, ttl, err := exchangeVertexServiceAccountToken(ctx, key, vertexServiceAccountProxyURL(account))
+	accessToken, ttl, err := exchangeVertexServiceAccountToken(withAccountNetworkPolicy(ctx, account), key, vertexServiceAccountProxyURL(account))
 	if err != nil {
 		return "", err
 	}
@@ -216,25 +216,18 @@ func vertexServiceAccountProxyURL(account *Account) string {
 	return account.Proxy.URL()
 }
 
-func newVertexServiceAccountHTTPClient(proxyURL string) (*http.Client, error) {
+func newVertexServiceAccountHTTPClient(proxyURL string, p netguard.Policy) (*http.Client, error) {
 	proxyURL = strings.TrimSpace(proxyURL)
 	if proxyURL == "" {
-		return servertiming.InstrumentClient(&http.Client{Timeout: 15 * time.Second}), nil
+		return servertiming.InstrumentClient(&http.Client{Timeout: 15 * time.Second, Transport: p.DefaultTransport()}), nil
 	}
 
 	_, parsedProxy, err := proxyurl.Parse(proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, fmt.Errorf("unexpected default transport type %T", http.DefaultTransport)
-	}
-	transport := defaultTransport.Clone()
-	transport.Proxy = nil
-	if err := proxyutil.ConfigureTransportProxy(transport, parsedProxy); err != nil {
-		return nil, err
-	}
+	transport := p.DefaultTransport().Clone()
+	transport.Proxy = p.GuardProxy(http.ProxyURL(parsedProxy))
 	return servertiming.InstrumentClient(&http.Client{Timeout: 15 * time.Second, Transport: transport}), nil
 }
 
@@ -270,7 +263,7 @@ func exchangeVertexServiceAccountToken(ctx context.Context, key *vertexServiceAc
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client, err := newVertexServiceAccountHTTPClient(proxyURL)
+	client, err := newVertexServiceAccountHTTPClient(proxyURL, UpstreamNetworkPolicy(ctx))
 	if err != nil {
 		return "", 0, fmt.Errorf("configure service account token proxy: %w", err)
 	}

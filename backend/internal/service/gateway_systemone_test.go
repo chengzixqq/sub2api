@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/gin-gonic/gin"
@@ -99,6 +100,30 @@ func TestForwardSystemOneForwardsNativeProtocolAndUsage(t *testing.T) {
 	require.Equal(t, "jev-1.13.0", result.UpstreamResponseModel)
 	require.Equal(t, 123, result.Usage.InputTokens)
 	require.Equal(t, 7, result.Usage.OutputTokens)
+}
+
+func TestForwardSystemOnePassesAccountWorkspaceToHTTPUpstream(t *testing.T) {
+	const workspaceID = int64(42)
+	upstream := &systemOneHTTPUpstream{do: func(req *http.Request) (*http.Response, error) {
+		gotWorkspaceID, ok := netguard.WorkspaceIDFromContext(req.Context(), 42)
+		require.True(t, ok)
+		require.Equal(t, workspaceID, gotWorkspaceID)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"model":"jev-latest","answers":{},"usage":{"input_tokens":1,"output_tokens":1}}`)),
+		}, nil
+	}}
+	account := &Account{
+		ID:          42,
+		WorkspaceID: workspaceID,
+		Platform:    PlatformTypeSafe,
+		Type:        AccountTypeAPIKey,
+		Credentials: map[string]any{"base_url": "http://typesafe.test", "api_key": "ts-secret"},
+	}
+
+	_, err := newSystemOneTestService(upstream).ForwardSystemOne(context.Background(), newSystemOneTestContext(), account, []byte(`{"model":"jev-latest"}`))
+	require.NoError(t, err)
 }
 
 func TestForwardSystemOneAppliesAccountModelMapping(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -291,25 +292,25 @@ func TestSelectByQuotaWeight_Empty(t *testing.T) {
 // --- newHTTPClient ---
 
 func TestNewHTTPClient_NoProxy(t *testing.T) {
-	c, err := newHTTPClient("")
+	c, err := newHTTPClient("", netguard.MetadataOnly)
 	require.NoError(t, err)
 	require.NotNil(t, c)
 }
 
 func TestNewHTTPClient_InvalidProxy(t *testing.T) {
-	_, err := newHTTPClient("://bad-url")
+	_, err := newHTTPClient("://bad-url", netguard.MetadataOnly)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid proxy URL")
 }
 
 func TestNewHTTPClient_ValidHTTPProxy(t *testing.T) {
-	c, err := newHTTPClient("http://proxy.example.com:8080")
+	c, err := newHTTPClient("http://proxy.example.com:8080", netguard.MetadataOnly)
 	require.NoError(t, err)
 	require.NotNil(t, c)
 }
 
 func TestNewHTTPClient_ValidSOCKS5Proxy(t *testing.T) {
-	c, err := newHTTPClient("socks5://proxy.example.com:1080")
+	c, err := newHTTPClient("socks5://proxy.example.com:1080", netguard.MetadataOnly)
 	require.NoError(t, err)
 	require.NotNil(t, c)
 }

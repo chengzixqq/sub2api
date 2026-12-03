@@ -77,6 +77,7 @@ func (s *claudeUsageService) FetchUsageWithOptions(ctx context.Context, opts *se
 	} else {
 		// 不启用 TLS 指纹，使用普通 HTTP 客户端
 		client, err := httpclient.GetClient(httpclient.Options{
+			NetworkPolicy:      service.UpstreamNetworkPolicy(ctx),
 			ProxyURL:           opts.ProxyURL,
 			Timeout:            30 * time.Second,
 			ValidateResolvedIP: true,

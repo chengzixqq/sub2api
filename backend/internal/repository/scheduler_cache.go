@@ -599,7 +599,7 @@ func (c *schedulerCache) loadSnapshotEntry(ctx context.Context, bucket service.S
 			c.dropSnapshotEntry(bucketKey)
 			return nil, nil
 		}
-		if metadata.Version == 0 {
+		if metadata.Version == 0 || metadata.WorkspaceID < 0 {
 			legacyIndices = append(legacyIndices, i)
 			legacyKeys = append(legacyKeys, schedulerAccountKey(ids[i]))
 			// A legacy writer can update the full account without changing the
@@ -633,7 +633,7 @@ func (c *schedulerCache) loadSnapshotEntry(ctx context.Context, bucket service.S
 			return nil, err
 		}
 		i := legacyIndices[j]
-		if strconv.FormatInt(full.ID, 10) != ids[i] {
+		if full == nil || strconv.FormatInt(full.ID, 10) != ids[i] {
 			c.dropSnapshotEntry(bucketKey)
 			return nil, nil
 		}
@@ -1328,9 +1328,13 @@ func schedulerCachePayload(val any) (string, error) {
 }
 
 func decodeCachedAccountPayload(payload string) (*service.Account, error) {
-	var account service.Account
+	// JSON leaves an integer unchanged for both missing and null fields.
+	account := service.Account{WorkspaceID: -1}
 	if err := json.Unmarshal([]byte(payload), &account); err != nil {
 		return nil, err
+	}
+	if account.WorkspaceID < 0 {
+		return nil, nil // cache miss: reload the complete account
 	}
 	return &account, nil
 }
@@ -1345,7 +1349,7 @@ func decodeCachedSchedulerMetadata(val any) (*schedulerMetadataPayload, error) {
 	default:
 		return nil, fmt.Errorf("unexpected scheduler metadata cache type: %T", val)
 	}
-	var metadata schedulerMetadataPayload
+	metadata := schedulerMetadataPayload{Account: service.Account{WorkspaceID: -1}}
 	if err := json.Unmarshal(payload, &metadata); err != nil {
 		return nil, err
 	}
@@ -1559,6 +1563,7 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		Priority:                account.Priority,
 		RateMultiplier:          account.RateMultiplier,
 		WorkspaceID:             account.WorkspaceID,
+		LegacyWorkspaceKnown:    account.LegacyWorkspaceKnown,
 		Status:                  account.Status,
 		LastUsedAt:              account.LastUsedAt,
 		ExpiresAt:               account.ExpiresAt,

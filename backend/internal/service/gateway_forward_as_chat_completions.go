@@ -31,6 +31,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	body []byte,
 	parsed *ParsedRequest,
 ) (*ForwardResult, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	startTime := time.Now()
 	writerSizeBeforeForward := c.Writer.Size()
 	if err := s.validateAdvisorPricingForForward(ctx, c, body); err != nil {

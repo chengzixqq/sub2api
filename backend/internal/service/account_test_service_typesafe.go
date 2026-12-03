@@ -79,8 +79,8 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, truncateString(string(body), typeSafeTestMaxPreviewBytes))
+		body, _ := readAccountTestBody(resp.Body)
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, truncateString(accountTestEcho(c, body), typeSafeTestMaxPreviewBytes))
 		// 401/403 表示 API Key 无效或被上游拒绝，标记为 error 状态。
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && s.accountRepo != nil {
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
@@ -88,14 +88,14 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 		return s.sendErrorAndEnd(c, errMsg)
 	}
 
-	decoded, err := typesafe.DecodeSystemOneResponse(resp.Body)
+	decoded, err := typesafe.DecodeSystemOneResponse(io.LimitReader(resp.Body, accountTestBodyLimit))
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid System One response: %s", err.Error()))
 	}
 	if decoded.Usage.InputTokens > 0 || decoded.Usage.OutputTokens > 0 {
 		addAccountTestUsage(c, int64(decoded.Usage.InputTokens), int64(decoded.Usage.OutputTokens))
 	}
-	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(string(decoded.Body), typeSafeTestMaxPreviewBytes)})
+	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(accountTestEcho(c, decoded.Body), typeSafeTestMaxPreviewBytes)})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 	return nil
 }

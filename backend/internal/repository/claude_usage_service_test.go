@@ -116,7 +116,7 @@ func TestClaudeUsageFetcher_ScopedFableRoundTrip(t *testing.T) {
 			defer srv.Close()
 			fetcher := &claudeUsageService{usageURL: srv.URL + "/api/oauth/usage", allowPrivateHosts: true}
 			account := &service.Account{
-				ID: 1, Platform: service.PlatformAnthropic, Type: service.AccountTypeOAuth,
+				ID: 1, WorkspaceID: 1, Platform: service.PlatformAnthropic, Type: service.AccountTypeOAuth,
 				Status: service.StatusActive, Credentials: map[string]any{"access_token": "test-token"},
 				Extra: map[string]any{
 					"passive_usage_7d_oi_utilization": 0.87,

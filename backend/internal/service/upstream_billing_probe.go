@@ -662,6 +662,7 @@ type upstreamBillingReply struct {
 var errBillingUnsupported = errors.New("unsupported")
 
 func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	var result upstreamBillingReply
 	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
 		return result, errors.New("transport_unavailable")

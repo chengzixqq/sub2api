@@ -120,7 +120,7 @@ func (c *grokOAuthClient) LoginWithPassword(ctx context.Context, email, password
 	if err != nil {
 		return nil, err
 	}
-	httpClient, err := createGrokHTTPClient(proxyURL, true)
+	httpClient, err := createGrokHTTPClient(ctx, proxyURL, true)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusBadGateway, "GROK_OAUTH_CLIENT_INIT_FAILED", "create HTTP client: %v", err)
 	}
@@ -139,7 +139,7 @@ func (c *grokOAuthClient) LoginWithPassword(ctx context.Context, email, password
 }
 
 func (c *grokOAuthClient) ConvertSSOToBuild(ctx context.Context, ssoToken, proxyURL string) (*xai.TokenResponse, error) {
-	client, err := createGrokSSOHTTPClient(proxyURL)
+	client, err := createGrokSSOHTTPClient(ctx, proxyURL)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusBadGateway, "GROK_SSO_CLIENT_INIT_FAILED", "create HTTP client: %v", err)
 	}
@@ -160,8 +160,8 @@ func createGrokReqClient(proxyURL string) (*req.Client, error) {
 	})
 }
 
-func createGrokSSOHTTPClient(proxyURL string) (*http.Client, error) {
-	client, err := sharedhttp.GetClient(sharedhttp.Options{
+func createGrokSSOHTTPClient(ctx context.Context, proxyURL string) (*http.Client, error) {
+	client, err := sharedhttp.GetClient(sharedhttp.Options{NetworkPolicy: service.UpstreamNetworkPolicy(ctx),
 		ProxyURL:              proxyURL,
 		Timeout:               xai.SSOConversionTimeout,
 		ResponseHeaderTimeout: 30 * time.Second,
@@ -256,7 +256,7 @@ func grokOAuthHasExplicitEntitlementDenial(body string) bool {
 		strings.Contains(lower, "no active grok subscription")
 }
 
-func createGrokHTTPClient(proxyURL string, noRedirect bool) (*http.Client, error) {
+func createGrokHTTPClient(ctx context.Context, proxyURL string, noRedirect bool) (*http.Client, error) {
 	transport := &http.Transport{}
 	if strings.TrimSpace(proxyURL) != "" {
 		parsed, err := url.Parse(proxyURL)
@@ -265,6 +265,9 @@ func createGrokHTTPClient(proxyURL string, noRedirect bool) (*http.Client, error
 		}
 		transport.Proxy = http.ProxyURL(parsed)
 	}
+	policy := service.UpstreamNetworkPolicy(ctx)
+	transport.Proxy = policy.GuardProxy(transport.Proxy)
+	transport.DialContext = policy.DefaultTransport().DialContext
 	client := &http.Client{Timeout: 120 * time.Second, Transport: transport}
 	if noRedirect {
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
@@ -298,7 +301,8 @@ func solveTurnstile(ctx context.Context) (string, error) {
 		return "", infraerrors.Newf(http.StatusBadGateway, "GROK_OAUTH_CAPTCHA_FAILED", "build captcha create request failed: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Transport: service.UpstreamNetworkPolicy(ctx).DefaultTransport()}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", infraerrors.Newf(http.StatusBadGateway, "GROK_OAUTH_CAPTCHA_FAILED", "create captcha task failed: %v", err)
 	}
@@ -330,7 +334,7 @@ func solveTurnstile(ctx context.Context) (string, error) {
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}

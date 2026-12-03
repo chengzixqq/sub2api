@@ -17,7 +17,7 @@ import (
 
 func antigravityModelSyncAccount(plan string) *Account {
 	return &Account{
-		ID: 121, Platform: PlatformAntigravity, Type: AccountTypeOAuth,
+		ID: 121, WorkspaceID: 1, Platform: PlatformAntigravity, Type: AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token": "model-sync-test-token",
 			"expires_at":   time.Now().Add(time.Hour).UTC().Format(time.RFC3339),

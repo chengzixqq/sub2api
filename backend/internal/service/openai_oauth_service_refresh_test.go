@@ -86,9 +86,10 @@ func TestOpenAIOAuthService_RefreshAccountToken_PATIgnoresStaleRefreshToken(t *t
 	defer svc.Stop()
 
 	account := &Account{
-		ID:       77,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          77,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token":  "at-test-token",
 			"refresh_token": "stale-refresh-token",
@@ -166,8 +167,9 @@ func TestOpenAITokenRefresher_Refresh_PATRemovesStaleOAuthFields(t *testing.T) {
 	refresher := NewOpenAITokenRefresher(svc, nil)
 
 	account := &Account{
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"access_token":  "at-test-token",
 			"refresh_token": "stale-refresh-token",

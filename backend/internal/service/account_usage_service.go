@@ -1008,6 +1008,7 @@ func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, acco
 		proxyURL = account.Proxy.URL()
 	}
 	client, err := httppool.GetClient(httppool.Options{
+		NetworkPolicy:         accountNetworkPolicy(account),
 		ProxyURL:              proxyURL,
 		Timeout:               15 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second,
@@ -1805,7 +1806,7 @@ func (s *AccountUsageService) fetchOAuthUsageRaw(ctx context.Context, account *A
 		}
 	}
 
-	return s.usageFetcher.FetchUsageWithOptions(ctx, opts)
+	return s.usageFetcher.FetchUsageWithOptions(withAccountNetworkPolicy(ctx, account), opts)
 }
 
 // parseTime 尝试多种格式解析时间

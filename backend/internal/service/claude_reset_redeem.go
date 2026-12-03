@@ -142,10 +142,11 @@ func (s *ClaudeResetCreditService) redeemOnce(ctx context.Context, id int64, ope
 		return nil, err
 	}
 	defer release()
-	_, token, proxy, err := s.account(ctx, id)
+	account, token, proxy, err := s.account(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	ctx = withAccountNetworkPolicy(ctx, account)
 	org, err := s.organization(ctx, token, proxy)
 	if err != nil {
 		return nil, err

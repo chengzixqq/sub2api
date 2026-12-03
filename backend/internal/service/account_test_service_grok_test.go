@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -293,6 +294,30 @@ func TestAccountTestService_GrokImageModelUsesImagesGenerations(t *testing.T) {
 	require.Equal(t, "b64_json", gjson.GetBytes(upstream.lastBody, "response_format").String())
 	require.Contains(t, rec.Body.String(), `"type":"image"`)
 	require.Contains(t, rec.Body.String(), "data:image/jpeg;base64,QUJD")
+	require.Contains(t, rec.Body.String(), `"type":"test_complete"`)
+}
+
+func TestAccountTestService_GrokImageOwnerAcceptsResponseOverPreviewLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := WithScope(context.Background(), Scope{WorkspaceID: 1, Unrestricted: true})
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/admin/accounts/17/test", nil)
+	image := strings.Repeat("a", 70<<10)
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"` + image + `","mime_type":"image/png"}]}`)),
+	}}
+	svc := &AccountTestService{httpUpstream: upstream}
+	account := &Account{
+		ID: 17, WorkspaceID: 1, Platform: PlatformGrok, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "test-key"},
+	}
+
+	err := svc.testGrokImageGeneration(c, ctx, account, "test-key", "grok-imagine-image-quality", "draw a cat", "")
+	require.NoError(t, err)
+	require.Contains(t, rec.Body.String(), "data:image/png;base64,"+image)
 	require.Contains(t, rec.Body.String(), `"type":"test_complete"`)
 }
 
@@ -628,4 +653,63 @@ func TestAccountTestService_GrokRealtimeModeDialFailure(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, rec.Body.String(), `"type":"error"`)
 	require.Contains(t, rec.Body.String(), "Realtime")
+}
+
+func TestGrokVideoPreviewReadsCompleteCreateAndStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
+	media := "data:video/mp4;base64," + strings.Repeat("QUJD", 20000)
+	up := &queuedHTTPUpstreamStub{responses: []*http.Response{
+		newJSONResponse(http.StatusAccepted, `{"padding":"`+strings.Repeat("a", 70<<10)+`","request_id":"job"}`),
+		newJSONResponse(http.StatusOK, `{"status":"done","video":{"url":"`+media+`"}}`),
+	}}
+	s := &AccountTestService{httpUpstream: up}
+	account := &Account{ID: 47, WorkspaceID: 1, Platform: PlatformGrok, Type: AccountTypeAPIKey}
+	err := s.testGrokVideoGeneration(c, t.Context(), account, "test-key", "grok-imagine-video", "cat", AccountTestOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 2, up.callCount)
+	require.True(t, strings.Contains(rec.Body.String(), media))
+	require.Contains(t, rec.Body.String(), `"type":"video"`)
+}
+
+func TestGrokMediaPreviewRejectsIncompleteBody(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		video bool
+		body  io.Reader
+	}{
+		{"oversized speech", false, strings.NewReader(strings.Repeat("a", (4<<20)+1))},
+		{"partial speech", false, io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))},
+		{"partial video", true, io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
+			s := &AccountTestService{httpUpstream: &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(tc.body)}}}
+			account := &Account{ID: 47, WorkspaceID: 1, Platform: PlatformGrok, Type: AccountTypeAPIKey}
+			var err error
+			if tc.video {
+				err = s.emitGrokVideoResult(c, t.Context(), account, "test-key", "job", nil)
+			} else {
+				err = s.testGrokTTS(c, t.Context(), account, "test-key", "hello")
+			}
+			require.Error(t, err)
+			require.NotContains(t, rec.Body.String(), `"type":"audio"`)
+			require.NotContains(t, rec.Body.String(), `"type":"video"`)
+			require.NotContains(t, rec.Body.String(), `"success":true`)
+		})
+	}
+}
+
+func TestAccountTestMediaReadLimits(t *testing.T) {
+	audio := strings.Repeat("a", 4<<20)
+	body, err := readAccountTestTTSBody(strings.NewReader(audio))
+	require.NoError(t, err)
+	require.Len(t, body, len(audio))
+
+	body, err = readAccountTestVideoBody(bytes.NewReader(make([]byte, (64<<20)+1)))
+	require.ErrorIs(t, err, ErrUpstreamResponseBodyTooLarge)
+	require.Nil(t, body)
 }

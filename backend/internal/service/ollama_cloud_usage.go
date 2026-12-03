@@ -871,6 +871,7 @@ func (s *OllamaCloudUsageService) refreshAccount(ctx context.Context, accountID 
 }
 
 func (s *OllamaCloudUsageService) refreshLoadedAccount(ctx context.Context, account *Account, intervalMinutes int) (*OllamaCloudUsageSnapshot, error) {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	now := s.currentTime().UTC()
 	ciphertext, _ := account.Extra[OllamaCloudUsageSessionExtraKey].(string)
 	if ciphertext == "" {

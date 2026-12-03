@@ -177,7 +177,7 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 	probeURL := buildOpenAIResponsesURL(normalizedBaseURL)
 	probeModel := selectResponsesProbeModel(account)
 
-	probeCtx, cancel := context.WithTimeout(ctx, openaiResponsesProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(withAccountNetworkPolicy(ctx, account), openaiResponsesProbeTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, probeURL, bytes.NewReader(openaiResponsesProbePayload(probeModel)))

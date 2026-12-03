@@ -316,6 +316,7 @@ func (s *GrokOAuthService) RefreshAccountToken(ctx context.Context, account *Acc
 	if account == nil || account.Platform != PlatformGrok {
 		return nil, infraerrors.New(http.StatusBadRequest, "GROK_OAUTH_INVALID_ACCOUNT", "account is not a Grok account")
 	}
+	ctx = withAccountNetworkPolicy(ctx, account)
 	if account.Type != AccountTypeOAuth {
 		return nil, infraerrors.New(http.StatusBadRequest, "GROK_OAUTH_INVALID_ACCOUNT_TYPE", "account is not an OAuth account")
 	}

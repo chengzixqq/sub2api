@@ -575,7 +575,7 @@ func (r *accountRepository) updateAccount(
 // installed a template since the caller validated its original snapshot.
 func lockedIdentityHeaderAccounts(ctx context.Context, client *dbent.Client, ids []int64) ([]*dbent.Account, error) {
 	return client.Account.Query().Where(dbaccount.IDIn(ids...)).Order(dbaccount.ByID()).
-		Select(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldCredentials, dbaccount.FieldProxyID).
+		Select(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldCredentials, dbaccount.FieldProxyID, dbaccount.FieldWorkspaceID).
 		ForUpdate().All(ctx)
 }
 
@@ -1313,6 +1313,7 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 	accounts, err := q.
 		Select(
 			dbaccount.FieldID,
+			dbaccount.FieldWorkspaceID,
 			dbaccount.FieldName,
 			dbaccount.FieldPlatform,
 			dbaccount.FieldConcurrency,
@@ -4069,6 +4070,7 @@ func buildSchedulerGroupPayload(groupIDs []int64) any {
 	return map[string]any{"group_ids": groupIDs}
 }
 
+// Projections passed here must select workspace_id to distinguish legacy owners.
 func accountEntityToService(m *dbent.Account) *service.Account {
 	if m == nil {
 		return nil
@@ -4090,6 +4092,7 @@ func accountEntityToService(m *dbent.Account) *service.Account {
 		Priority:                m.Priority,
 		RateMultiplier:          &rateMultiplier,
 		WorkspaceID:             m.WorkspaceID,
+		LegacyWorkspaceKnown:    m.WorkspaceID == 0,
 		LoadFactor:              m.LoadFactor,
 		Status:                  m.Status,
 		ErrorMessage:            derefString(m.ErrorMessage),

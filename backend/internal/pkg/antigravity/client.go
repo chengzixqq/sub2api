@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 )
 
@@ -308,8 +308,13 @@ const (
 )
 
 func NewClient(proxyURL string) (*Client, error) {
+	return NewClientWithPolicy(proxyURL, netguard.MetadataOnly)
+}
+
+func NewClientWithPolicy(proxyURL string, p netguard.Policy) (*Client, error) {
 	client := &http.Client{
-		Timeout: clientTimeout,
+		Transport: p.DefaultTransport(),
+		Timeout:   clientTimeout,
 	}
 
 	_, parsed, err := proxyurl.Parse(proxyURL)
@@ -318,14 +323,10 @@ func NewClient(proxyURL string) (*Client, error) {
 	}
 	if parsed != nil {
 		transport := &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout: proxyDialTimeout,
-			}).DialContext,
+			DialContext:         netguard.NewDialer(net.Dialer{Timeout: proxyDialTimeout}, p).DialContext,
 			TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
 		}
-		if err := proxyutil.ConfigureTransportProxy(transport, parsed); err != nil {
-			return nil, fmt.Errorf("configure proxy: %w", err)
-		}
+		transport.Proxy = p.GuardProxy(http.ProxyURL(parsed))
 		client.Transport = transport
 	}
 	return &Client{

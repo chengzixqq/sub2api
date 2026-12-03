@@ -317,3 +317,20 @@ OpenAI 图片 HTTP 请求在客户端断开后继续读取上游计费用量的�
 它们与 `stream_data_interval_timeout`、`image_stream_data_interval_timeout` 独立，
 不限制客户端仍保持连接的健康长流，也不改变 WebSocket relay 的独立关闭窗口。
 窗口耗尽会截断尚未返回的 usage；只记录实际收到的用量，不推算未观察到的费用。
+
+## Outbound account connections
+
+Vendor accounts require public destinations and public proxy hosts. Sub2API
+checks configured endpoint overrides when they are saved, validates DNS answers
+when routing a request, and checks the numeric address of each new socket
+before connecting. Site-owner accounts can continue using private relays and
+CGNAT addresses when allowed by the operator's URL policy. Cloud metadata
+hostnames and addresses are blocked for both account types.
+
+With SOCKS5H or an HTTP CONNECT proxy, the socket connects to the proxy. The
+proxy resolves the destination and opens a second connection. Sub2API can
+check the proxy's socket address and the destination supplied to the proxy,
+but cannot inspect its DNS answer or the peer of that second connection.
+Enforce the destination policy on the proxy as well, including metadata
+blocks on every outbound route. The same boundary applies to HTTP forwarding
+proxies and independently installed transport plugins.

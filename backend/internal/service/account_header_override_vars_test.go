@@ -388,7 +388,7 @@ func TestIdentityHeaderAccountWritePermissions(t *testing.T) {
 	create := func(ctx context.Context, value string, enabled bool) (*Account, error) {
 		return svc.CreateAccount(ctx, &CreateAccountInput{
 			Name: "relay", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, SkipDefaultGroupBind: true,
-			Credentials: map[string]any{"api_key": "example-key", "base_url": "https://relay.example", credKeyHeaderOverrideEnabled: enabled,
+			Credentials: map[string]any{"api_key": "example-key", "base_url": "https://192.0.2.1", credKeyHeaderOverrideEnabled: enabled,
 				credKeyHeaderOverrides: map[string]any{"x-client": value}},
 		})
 	}
@@ -406,7 +406,7 @@ func TestIdentityHeaderAccountWritePermissions(t *testing.T) {
 
 	_, err = svc.PatchAccount(vendor, acc.ID, &PatchAccountInput{CredentialsPatch: map[string]any{credKeyHeaderOverrideEnabled: true}})
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
-	_, err = svc.UpdateAccount(vendor, acc.ID, &UpdateAccountInput{Credentials: map[string]any{"base_url": "https://new.example"}})
+	_, err = svc.UpdateAccount(vendor, acc.ID, &UpdateAccountInput{Credentials: map[string]any{"base_url": "https://192.0.2.2"}})
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
 	_, err = svc.BulkUpdateAccounts(vendor, &BulkUpdateAccountsInput{AccountIDs: []int64{acc.ID}, Credentials: map[string]any{credKeyHeaderOverrideEnabled: true}})
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
@@ -414,9 +414,9 @@ func TestIdentityHeaderAccountWritePermissions(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
 	_, err = svc.PatchAccount(admin, acc.ID, &PatchAccountInput{CredentialsPatch: map[string]any{credKeyHeaderOverrideEnabled: true}})
 	require.NoError(t, err)
-	_, err = svc.PatchAccount(vendor, acc.ID, &PatchAccountInput{CredentialsPatch: map[string]any{"base_url": "https://new.example"}})
+	_, err = svc.PatchAccount(vendor, acc.ID, &PatchAccountInput{CredentialsPatch: map[string]any{"base_url": "https://192.0.2.2"}})
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
-	_, err = svc.BulkUpdateAccounts(vendor, &BulkUpdateAccountsInput{AccountIDs: []int64{acc.ID}, Credentials: map[string]any{"api_base_urls": map[string]any{"responses": "https://new.example"}}})
+	_, err = svc.BulkUpdateAccounts(vendor, &BulkUpdateAccountsInput{AccountIDs: []int64{acc.ID}, Credentials: map[string]any{"api_base_urls": map[string]any{"responses": "https://192.0.2.2"}}})
 	require.Equal(t, http.StatusForbidden, infraerrors.Code(err))
 	newProxy := int64(9)
 	_, err = svc.PatchAccount(vendor, acc.ID, &PatchAccountInput{Fields: UpdateAccountInput{ProxyID: &newProxy}})

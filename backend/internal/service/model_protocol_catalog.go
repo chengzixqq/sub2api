@@ -196,8 +196,9 @@ func (s *OpenAIGatewayService) modelCatalogProtocols(ctx context.Context, accoun
 		proxyURL = account.Proxy.URL()
 	}
 	accountID, concurrency := account.ID, account.Concurrency
+	refreshCtx := withAccountNetworkPolicy(context.WithoutCancel(ctx), account)
 	return upstreamModelProtocols.lookup(ctx, key, model, time.Now(), func() {
-		ctx, cancel := context.WithTimeout(context.Background(), modelProtocolCatalogTimeout)
+		ctx, cancel := context.WithTimeout(refreshCtx, modelProtocolCatalogTimeout)
 		defer cancel()
 		models, err := s.fetchModelProtocolCatalog(ctx, url, headers, proxyURL, accountID, concurrency)
 		if err != nil {

@@ -109,6 +109,12 @@ func (h *ProxyHandler) ImportData(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	for _, item := range req.Data.Proxies {
+		if err := service.ValidateVendorProxyHost(ctx, item.Host); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
 	result := DataImportResult{}
 
 	existingProxies, err := h.listProxiesFiltered(ctx, "", "", "", "id", "desc")

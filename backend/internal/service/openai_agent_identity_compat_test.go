@@ -58,6 +58,7 @@ func TestAccountTestServiceOpenAICompactAgentIdentityUsesFreshAssertion(t *testi
 func TestAccountTestServiceOpenAICompactAgentIdentityRecoversInvalidTaskOnce(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          22,
 		Name:        "agent-identity-recovery",
 		Platform:    PlatformOpenAI,
@@ -290,6 +291,7 @@ func TestOpenAIWSConnPoolHeadersFactoryRunsAtDialAndStalePrewarmIsDiscarded(t *t
 func TestOpenAIAgentIdentityTaskInvalidRetriesExactlyOnce(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          23,
 		Name:        "agent-identity",
 		Platform:    PlatformOpenAI,
@@ -393,6 +395,7 @@ func TestOpenAIAgentIdentityCompatRoutesRecoverInvalidTaskOnce(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			key, privateKey := newTestAgentIdentityKey(t)
 			account := &Account{
+				WorkspaceID: 1,
 				ID:          int64(40 + index),
 				Name:        "agent-identity-compat",
 				Platform:    PlatformOpenAI,
@@ -440,7 +443,8 @@ func TestOpenAIAgentIdentityCompatRoutesRecoverInvalidTaskOnce(t *testing.T) {
 func TestOpenAIAgentIdentityChatRecoveryKeepsAutoDerivedSessionIsolationStable(t *testing.T) {
 	key, privateKey := newTestAgentIdentityKey(t)
 	account := &Account{
-		ID: 52, Name: "agent-identity", Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          52, Name: "agent-identity", Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 		Status: StatusActive, Schedulable: true, Concurrency: 1,
 		Credentials: map[string]any{
 			"auth_mode":         OpenAIAuthModeAgentIdentity,

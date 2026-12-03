@@ -67,6 +67,7 @@ func TestOpenAIGatewayService_Forward_WSv2_TurnStateBoundToExecutionScope(t *tes
 	}
 	groupID := int64(9)
 	account := &Account{
+		WorkspaceID: 1,
 		ID:          456,
 		Name:        "openai-http-exec-scope",
 		Platform:    PlatformOpenAI,

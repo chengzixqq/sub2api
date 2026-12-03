@@ -252,6 +252,16 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 
 	dataPayload := req.Data
 	result := DataImportResult{}
+	for _, item := range dataPayload.Accounts {
+		if err := service.ValidateAccountUpstreamURLs(ctx, item.Credentials, item.Extra); err != nil {
+			return result, err
+		}
+	}
+	for _, item := range dataPayload.Proxies {
+		if err := service.ValidateVendorProxyHost(ctx, item.Host); err != nil {
+			return result, err
+		}
+	}
 
 	existingProxies, err := h.listAllProxies(ctx)
 	if err != nil {

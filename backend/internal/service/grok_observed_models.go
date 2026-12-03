@@ -54,6 +54,7 @@ func (s *GrokQuotaService) scheduleGrokObservedModelsSync(account *Account) {
 }
 
 func (s *GrokQuotaService) syncGrokObservedModels(ctx context.Context, account *Account) error {
+	ctx = withAccountNetworkPolicy(ctx, account)
 	if s == nil || account == nil {
 		return nil
 	}

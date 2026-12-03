@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,7 +27,7 @@ func TestBuildUpstreamTransportSetsDialTimeout(t *testing.T) {
 }
 
 func TestNewUpstreamDialerHasBoundedTimeout(t *testing.T) {
-	dialer := newUpstreamDialer()
+	dialer := newUpstreamDialer(netguard.MetadataOnly)
 
 	require.Greater(t, dialer.Timeout, time.Duration(0), "建连超时必须有上限")
 	require.Equal(t, defaultUpstreamDialTimeout, dialer.Timeout)
@@ -67,7 +68,7 @@ func TestUpstreamDialerRespectsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	conn, err := newUpstreamDialer().DialContext(ctx, "tcp", addr)
+	conn, err := newUpstreamDialer(netguard.MetadataOnly).DialContext(ctx, "tcp", addr)
 	if conn != nil {
 		_ = conn.Close()
 	}

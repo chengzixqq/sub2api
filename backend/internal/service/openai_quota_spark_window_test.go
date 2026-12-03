@@ -231,9 +231,10 @@ func TestResetCreditAgentIdentityUsesAssertionAndRecoversInvalidTaskOnce(t *test
 	der, err := x509.MarshalPKCS8PrivateKey(privateKey)
 	require.NoError(t, err)
 	account := &Account{
-		ID:       201,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          201,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"auth_mode":          OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   "runtime-reset-recovery",
@@ -386,7 +387,7 @@ func TestPrepareUpstreamCallShadowResolve(t *testing.T) {
 		return req.C(), nil
 	}, nil)
 
-	_, chatGPTAccountID, _, _, err := svc.prepareUpstreamCall(ctx, 200)
+	_, _, chatGPTAccountID, _, _, err := svc.prepareUpstreamCall(ctx, 200)
 	require.NoError(t, err, "shadow resolve should succeed; got error: %v", err)
 	require.Equal(t, "org-parent123", chatGPTAccountID,
 		"prepareUpstreamCall should use parent's chatgpt_account_id after shadow resolve")
@@ -437,9 +438,10 @@ func TestQueryUsageAgentIdentityRecoversInvalidTaskOnce(t *testing.T) {
 	der, err := x509.MarshalPKCS8PrivateKey(privateKey)
 	require.NoError(t, err)
 	account := &Account{
-		ID:       301,
-		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		WorkspaceID: 1,
+		ID:          301,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{
 			"auth_mode":          OpenAIAuthModeAgentIdentity,
 			"agent_runtime_id":   "runtime-quota-recovery",

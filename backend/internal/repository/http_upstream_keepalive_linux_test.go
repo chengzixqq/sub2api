@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,7 +31,7 @@ func TestUpstreamDialerSetsKeepAliveAndUserTimeoutOnTheSocket(t *testing.T) {
 		accepted <- server
 	}()
 
-	conn, err := newUpstreamDialer().DialContext(context.Background(), "tcp", listener.Addr().String())
+	conn, err := newUpstreamDialer(netguard.MetadataOnly).DialContext(context.Background(), "tcp", listener.Addr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	if server, ok := <-accepted; ok {
@@ -79,7 +80,7 @@ func TestUpstreamDialerIgnoresUserTimeoutFailure(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = packetConn.Close() })
 
-	conn, err := newUpstreamDialer().DialContext(context.Background(), "udp", packetConn.LocalAddr().String())
+	conn, err := newUpstreamDialer(netguard.MetadataOnly).DialContext(context.Background(), "udp", packetConn.LocalAddr().String())
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 }

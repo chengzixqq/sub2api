@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/netguard"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
@@ -72,7 +73,7 @@ var defaultImageDownloadHTTPClient = sync.OnceValue(func() *http.Client {
 func newImageDownloadHTTPClient(proxy func(*http.Request) (*url.URL, error)) *http.Client {
 	direct := newImageDownloadBaseTransport(imageDownloadDialControl)
 	proxied := newImageDownloadBaseTransport(nil)
-	proxied.Proxy = proxy
+	proxied.Proxy = netguard.MetadataOnly.GuardProxy(proxy)
 	return &http.Client{
 		Timeout:   60 * time.Second,
 		Transport: &imageDownloadTransport{direct: direct, proxied: proxied, proxy: proxy, resolvesPrivate: isPrivateOrLoopbackHost},
@@ -82,7 +83,7 @@ func newImageDownloadHTTPClient(proxy func(*http.Request) (*url.URL, error)) *ht
 // newImageDownloadBaseTransport 返回与 http.DefaultTransport 参数一致、但不带代理的 Transport。
 // control 非空时在每个 socket 连接前校验目标地址。
 func newImageDownloadBaseTransport(control func(network, address string, c syscall.RawConn) error) *http.Transport {
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}
+	dialer := netguard.NewDialer(net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}, netguard.MetadataOnly)
 	return &http.Transport{
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,

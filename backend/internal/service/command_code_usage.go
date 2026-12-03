@@ -174,7 +174,7 @@ func (c *commandCodeUsageClient) get(ctx context.Context, path string, query url
 	if err != nil {
 		return infraerrors.New(http.StatusForbidden, "CN_QUOTA_URL_REJECTED", err.Error())
 	}
-	callCtx, cancel := context.WithTimeout(ctx, cnQuotaUpstreamTimeout)
+	callCtx, cancel := context.WithTimeout(withAccountNetworkPolicy(ctx, c.account), cnQuotaUpstreamTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, validatedURL, nil)
 	if err != nil {
