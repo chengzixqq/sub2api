@@ -30,7 +30,7 @@ it.each([
   await flushPromises()
   await wrapper.findAll(`[name="${field}"]`)[0].setValue(value)
   await wrapper.get('form').trigger('submit')
-  expect(wrapper.get('[role="alert"]').exists()).toBe(true)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
   expect(updateConfig).not.toHaveBeenCalled()
   wrapper.unmount()
 })
