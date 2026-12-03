@@ -293,116 +293,6 @@ func ExtractResponsesReasoningEffortFromBody(body []byte, modelCandidates ...str
 	return &normalized
 }
 
-func mergeAnthropicUsage(dst *ClaudeUsage, src apicompat.AnthropicUsage, eventType ...string) {
-	if dst == nil {
-		return
-	}
-	if len(eventType) > 0 {
-		if eventType[0] == "message_start" && src.InputTokens > 0 {
-			dst.promptInputMayBeTotal = true
-		}
-		if eventType[0] == "message_delta" && src.PromptTokens <= 0 && src.PromptCacheMissTokens == nil {
-			dst.promptExplicitInputTokens = max(dst.promptExplicitInputTokens, src.InputTokens)
-		}
-	}
-
-	cacheReadTokens := max(src.CacheReadInputTokens, 0)
-	hasCacheReadTokens := src.CacheReadInputTokensPresent || src.CacheReadInputTokens != 0
-	if cacheReadTokens == 0 && (src.CachedTokensPresent || src.CachedTokens != 0) {
-		cacheReadTokens = max(src.CachedTokens, 0)
-		hasCacheReadTokens = true
-	}
-	if cacheReadTokens == 0 && src.PromptTokensDetails != nil && (src.PromptTokensDetails.CachedTokensPresent || src.PromptTokensDetails.CachedTokens != 0) {
-		cacheReadTokens = max(src.PromptTokensDetails.CachedTokens, 0)
-		hasCacheReadTokens = true
-	}
-	if cacheReadTokens == 0 && src.PromptCacheHitTokens != nil {
-		cacheReadTokens = max(*src.PromptCacheHitTokens, 0)
-		hasCacheReadTokens = true
-	}
-	mergeAnthropicCacheCreationUsage(dst, src)
-
-	// Some Anthropic-compatible providers retain OpenAI-style prompt/cache
-	// fields. Prefer those authoritative totals or hit/miss buckets over the
-	// overloaded input_tokens field. This covers Kimi's changing stream
-	// semantics as well as GLM/DeepSeek cache aliases.
-	if src.PromptTokens <= 0 && src.PromptCacheHitTokens == nil && src.PromptCacheMissTokens == nil && !dst.promptTotalPresent {
-		// Without an authoritative prompt total or miss bucket, input_tokens is
-		// provider-specific: it may already be the uncached bucket, or it may be
-		// a total from an earlier event. Do not infer a subtraction merely because
-		// a later event contains cache buckets; that would corrupt providers whose
-		// stream uses independent input and cache fields.
-		if src.InputTokens > 0 {
-			dst.InputTokens = src.InputTokens
-		}
-	}
-	if hasCacheReadTokens && (cacheReadTokens > 0 || dst.CacheReadInputTokens <= 0) {
-		dst.CacheReadInputTokens = cacheReadTokens
-	}
-	normalizeAnthropicPromptTotal(dst, src.PromptTokens, src.PromptCacheMissTokens)
-	if src.OutputTokens > 0 {
-		dst.OutputTokens = src.OutputTokens
-	}
-	if src.OutputTokensDetails != nil {
-		dst.thinkingTokens = src.OutputTokensDetails.ThinkingTokens
-		dst.thinkingTokensPresent = true
-	}
-}
-
-func normalizeAnthropicPromptTotal(usage *ClaudeUsage, promptTokens int, promptCacheMissTokens *int) {
-	if promptCacheMissTokens != nil {
-		usage.promptExplicitInputTokens = max(usage.promptExplicitInputTokens, *promptCacheMissTokens)
-		usage.promptTotalPresent = false
-		usage.InputTokens = max(*promptCacheMissTokens, 0)
-		return
-	}
-	if promptTokens > 0 {
-		usage.promptTotalTokens = promptTokens
-		usage.promptTotalPresent = true
-	}
-	if usage.promptTotalPresent {
-		usage.InputTokens = max(usage.promptTotalTokens-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0)
-	}
-}
-
-func mergeAnthropicCacheCreationUsage(dst *ClaudeUsage, src apicompat.AnthropicUsage) {
-	if src.HasCacheCreationInputTokens() && (src.CacheCreationInputTokens > 0 || dst.CacheCreationInputTokens <= 0) {
-		dst.CacheCreationInputTokens = max(src.CacheCreationInputTokens, 0)
-		dst.cacheCreationInputTokensPresent = true
-		dst.cacheCreationInputTokensFromDetails = false
-	}
-	if src.CacheCreation != nil {
-		if src.CacheCreation.Ephemeral5mInputTokens != nil {
-			dst.CacheCreation5mTokens = max(*src.CacheCreation.Ephemeral5mInputTokens, 0)
-		}
-		if src.CacheCreation.Ephemeral1hInputTokens != nil {
-			dst.CacheCreation1hTokens = max(*src.CacheCreation.Ephemeral1hInputTokens, 0)
-		}
-		if (!dst.cacheCreationInputTokensPresent || dst.cacheCreationInputTokensFromDetails || dst.CacheCreationInputTokens <= 0) && (src.CacheCreation.Ephemeral5mInputTokens != nil || src.CacheCreation.Ephemeral1hInputTokens != nil) {
-			dst.CacheCreationInputTokens = dst.CacheCreation5mTokens + dst.CacheCreation1hTokens
-			dst.cacheCreationInputTokensFromDetails = true
-		}
-	}
-}
-
-func mergeRawAnthropicCacheCreationUsage(node gjson.Result, dst *ClaudeUsage) {
-	aggregate := node.Get("cache_creation_input_tokens")
-	usage := apicompat.AnthropicUsage{
-		CacheCreationInputTokens:        int(aggregate.Int()),
-		CacheCreationInputTokensPresent: aggregate.Exists() && aggregate.Type != gjson.Null,
-		CacheCreation:                   &apicompat.AnthropicCacheCreation{},
-	}
-	if tokens := node.Get("cache_creation.ephemeral_5m_input_tokens"); tokens.Exists() && tokens.Type != gjson.Null {
-		value := int(tokens.Int())
-		usage.CacheCreation.Ephemeral5mInputTokens = &value
-	}
-	if tokens := node.Get("cache_creation.ephemeral_1h_input_tokens"); tokens.Exists() && tokens.Type != gjson.Null {
-		value := int(tokens.Int())
-		usage.CacheCreation.Ephemeral1hInputTokens = &value
-	}
-	mergeAnthropicCacheCreationUsage(dst, usage)
-}
-
 func syncAnthropicResponsesUsage(state *apicompat.AnthropicEventToResponsesState, usage ClaudeUsage) {
 	state.InputTokens = usage.InputTokens
 	state.OutputTokens = usage.OutputTokens
@@ -618,7 +508,6 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 	var usage ClaudeUsage
 	var firstTokenMs *int
-	firstChunk := true
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_responses", requestID)
 	defer stream.stop()
@@ -645,10 +534,6 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	processEvent := func(event *apicompat.AnthropicStreamEvent) {
 		if event.Type == "ping" {
 			return
-		}
-		if firstChunk {
-			firstChunk = false
-			c.Set(GatewayUpstreamDeliveredKey, true)
 		}
 
 		if stream.clientDisconnected {
@@ -686,6 +571,9 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 				if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", eventType, restored); err != nil {
 					stream.markClientDisconnected()
 					return
+				}
+				if openAIClientEventHasContent(openAIWSPayloadStringView(restored)) {
+					c.Set(GatewayUpstreamDeliveredKey, true)
 				}
 			}
 		}

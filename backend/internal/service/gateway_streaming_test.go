@@ -82,7 +82,7 @@ func TestParseSSEUsage_DeltaOverwritesWithNonZero(t *testing.T) {
 	require.Equal(t, 60, usage.CacheReadInputTokens)
 }
 
-func TestParseSSEUsage_DeltaAuthoritativelyUpdatesCacheCreationBreakdown(t *testing.T) {
+func TestParseSSEUsage_DeltaPreservesLongestCacheCreationTTL(t *testing.T) {
 	svc := newMinimalGatewayService()
 	usage := &ClaudeUsage{}
 
@@ -93,8 +93,8 @@ func TestParseSSEUsage_DeltaAuthoritativelyUpdatesCacheCreationBreakdown(t *test
 
 	svc.parseSSEUsage(`{"type":"message_delta","usage":{"cache_creation_input_tokens":463184,"cache_creation":{"ephemeral_5m_input_tokens":463184,"ephemeral_1h_input_tokens":0}}}`, usage)
 	require.Equal(t, 463184, usage.CacheCreationInputTokens)
-	require.Equal(t, 463184, usage.CacheCreation5mTokens)
-	require.Equal(t, 0, usage.CacheCreation1hTokens)
+	require.Equal(t, 0, usage.CacheCreation5mTokens)
+	require.Equal(t, 463184, usage.CacheCreation1hTokens)
 }
 
 func TestParseSSEUsage_InvalidJSON(t *testing.T) {

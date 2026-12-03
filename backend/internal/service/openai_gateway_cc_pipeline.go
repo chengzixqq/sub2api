@@ -401,7 +401,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	// 观察上游 CC JSON 回显的 model / service_tier（计费以回显为准）。
 	// CC JSON 无 type 字段，按 untyped payload 观察（上游约束）。
 	if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
-		observer.ObserveOpenAI(respBody, "")
+		observer.observeOpenAIMetadata(respBody, "")
 	}
 
 	usage := OpenAIUsage{}

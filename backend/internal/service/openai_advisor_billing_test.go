@@ -193,6 +193,8 @@ func TestOpenAIAdvisorUsage_ClonePreservesTTLAndIsolation(t *testing.T) {
 
 func TestOpenAIAdvisorUsage_OpenAITTLRoundTripAndCompleteness(t *testing.T) {
 	u := nativeAdvisorTestUsage()
+	// Parsing provenance is local to the Claude accumulator.
+	u.promptReportedInputTokens = 0
 	u.CacheCreationInputTokens, u.CacheCreation30mTokens, u.CacheCreation12hTokens = 20, 5, 15
 	executor := &u.IterationUsage.Iterations[0].Usage
 	executor.CacheCreationTokens, executor.CacheCreation30mTokens, executor.CacheCreation12hTokens = 20, 5, 15
@@ -205,7 +207,11 @@ func TestOpenAIAdvisorUsage_OpenAITTLRoundTripAndCompleteness(t *testing.T) {
 	require.True(t, claudeExecutorIterationsComplete(snapshot))
 	fromTokens := claudeUsageFromTokens(claudeUsageTokens(snapshot))
 	fromTokens.IterationUsage = snapshot.IterationUsage
-	require.Equal(t, snapshot, fromTokens)
+	fromTokens.StopReason, fromTokens.StopDetails = snapshot.StopReason, snapshot.StopDetails
+	require.Equal(t, snapshot.billingUsageTokens(), fromTokens.billingUsageTokens())
+	require.Equal(t, snapshot.IterationUsage, fromTokens.IterationUsage)
+	require.Equal(t, snapshot.StopReason, fromTokens.StopReason)
+	require.Equal(t, snapshot.StopDetails, fromTokens.StopDetails)
 	u.IterationUsage.Iterations[0].Usage.CacheCreation12hTokens = 0
 	require.Equal(t, 15, snapshot.IterationUsage.Iterations[0].Usage.CacheCreation12hTokens)
 	partial := snapshot.Clone()

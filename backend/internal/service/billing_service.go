@@ -1997,15 +1997,13 @@ func (s *BillingService) computeTokenBreakdownForContext(
 // computeCacheCreationCost handles OpenAI 30m/12h, Anthropic 5m/1h, or aggregate writes.
 // multiplier 用于长上下文等场景下的整体价格缩放（普通调用传 1.0 即可）。
 func (s *BillingService) computeCacheCreationCost(pricing *ModelPricing, tokens UsageTokens, price, multiplier float64) float64 {
-	if cost, ok := openAICacheCreationTTLCost(tokens, price, pricing.CacheCreation12hPricePerToken); ok {
-		return cost * multiplier
-	}
+	tokens, openAICost := splitCacheCreationCost(tokens, price, pricing.CacheCreation12hPricePerToken)
 	if pricing.SupportsCacheBreakdown && (pricing.CacheCreation5mPrice > 0 || pricing.CacheCreation1hPrice > 0) {
 		cacheCreation5mTokens, cacheCreation1hTokens := allocateCacheCreationBillingTokens(tokens)
-		return float64(cacheCreation5mTokens)*pricing.CacheCreation5mPrice*multiplier +
-			float64(cacheCreation1hTokens)*pricing.CacheCreation1hPrice*multiplier
+		return (openAICost + float64(cacheCreation5mTokens)*pricing.CacheCreation5mPrice +
+			float64(cacheCreation1hTokens)*pricing.CacheCreation1hPrice) * multiplier
 	}
-	return float64(tokens.CacheCreationTokens) * price * multiplier
+	return (openAICost + float64(tokens.CacheCreationTokens)*price) * multiplier
 }
 
 func allocateCacheCreationBillingTokens(tokens UsageTokens) (int, int) {
@@ -2016,19 +2014,27 @@ func allocateCacheCreationBillingTokens(tokens UsageTokens) (int, int) {
 	return cacheCreation5mTokens, cacheCreation1hTokens
 }
 
-// OpenAI's two write buckets are disjoint and exhaustive. Do not add the
-// aggregate again or reuse the Anthropic 5m/1h buckets. Invalid or unknown
-// breakdowns fall back to the aggregate's existing price.
-func openAICacheCreationTTLCost(tokens UsageTokens, shortPrice float64, longPrice *float64) (float64, bool) {
-	a, b := tokens.CacheCreation30mTokens, tokens.CacheCreation12hTokens
-	if tokens.CacheCreationTokens <= 0 || a < 0 || b < 0 || a > tokens.CacheCreationTokens || b != tokens.CacheCreationTokens-a {
-		return 0, false
+// Price the OpenAI buckets only when the allocation accounts for the aggregate.
+// The remaining Anthropic buckets use the same model/operator rates as usual.
+func splitCacheCreationCost(tokens UsageTokens, shortPrice float64, longPrice *float64) (UsageTokens, float64) {
+	short, long := tokens.CacheCreation30mTokens, tokens.CacheCreation12hTokens
+	total := tokens.CacheCreationTokens
+	if (short == 0 && long == 0) || short < 0 || long < 0 || short > total || long > total-short {
+		return tokens, 0
 	}
-	p := shortPrice
+	remaining := total - short - long
+	if remaining == 0 {
+		tokens.CacheCreation5mTokens, tokens.CacheCreation1hTokens = 0, 0
+	} else if tokens.CacheCreation5mTokens < 0 || tokens.CacheCreation5mTokens > remaining ||
+		tokens.CacheCreation1hTokens != remaining-tokens.CacheCreation5mTokens {
+		return tokens, 0
+	}
+	tokens.CacheCreationTokens = remaining
+	price := shortPrice
 	if longPrice != nil {
-		p = *longPrice
+		price = *longPrice
 	}
-	return float64(a)*shortPrice + float64(b)*p, true
+	return tokens, float64(short)*shortPrice + float64(long)*price
 }
 
 // normalizeCacheCreationBreakdown caps contradictory 5m/1h details at an explicitly

@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -115,6 +116,31 @@ func TestOpenAIGatewayPassthroughPreservesStreamingPartialUsageOnError(t *testin
 	require.Equal(t, 23, result.Usage.InputTokens)
 	require.Equal(t, 4, result.Usage.OutputTokens)
 	require.Equal(t, 7, result.Usage.CacheReadInputTokens)
+}
+
+func TestOpenAIForwardPreservesInputOnlyUsageOnFailover(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		for _, input := range []int{0, 23} {
+			t.Run(fmt.Sprintf("passthrough=%t/input=%d", passthrough, input), func(t *testing.T) {
+				body := []byte(`{"model":"gpt-5.4","stream":true,"input":"hello"}`)
+				stream := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":%d,\"output_tokens\":0},\"error\":{\"code\":\"server_error\",\"message\":\"An error occurred while processing your request.\"}}}\n\n", input)
+				svc := newOpenAIPartialUsageService(&http.Response{StatusCode: http.StatusOK,
+					Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))})
+				c := newOpenAIPartialUsageContext(body)
+				result, err := svc.Forward(t.Context(), c, newOpenAIPartialUsageAccount(passthrough), body)
+				var failover *UpstreamFailoverError
+				require.ErrorAs(t, err, &failover)
+				require.False(t, c.GetBool(GatewayUpstreamDeliveredKey))
+				if input == 0 {
+					require.Nil(t, result, "unreported earlier work must remain uncharged")
+				} else {
+					require.NotNil(t, result)
+					require.Equal(t, 23, result.Usage.InputTokens)
+					require.Zero(t, result.Usage.OutputTokens)
+				}
+			})
+		}
+	}
 }
 
 func TestForwardGrokResponsesPreservesStreamingPartialResultOnError(t *testing.T) {

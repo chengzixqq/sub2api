@@ -34,32 +34,32 @@ func TestAnthropicCacheCreationSnapshots(t *testing.T) {
 		{
 			name:       "aggregate 100 with 1h 200",
 			snapshots:  []string{`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`},
-			wantTotals: []int{100, 100}, want1h: 200, billed1h: 100,
+			wantTotals: []int{200, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "contradictory explicit aggregate",
 			snapshots:  []string{`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":300}}`},
-			wantTotals: []int{100, 100}, want5m: 50, want1h: 300, billed5m: 14, billed1h: 86,
+			wantTotals: []int{250, 300}, want1h: 300, billed1h: 300,
 		},
 		{
 			name:       "partial TTL snapshots derive missing aggregate",
 			snapshots:  []string{`{"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":0}}`},
-			wantTotals: []int{20, 50, 30}, want1h: 30, billed1h: 30,
+			wantTotals: []int{20, 50, 50}, want5m: 20, want1h: 30, billed5m: 20, billed1h: 30,
 		},
 		{
 			name:       "aggregate only delta replaces derived total",
 			snapshots:  []string{`{"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":30}}`, `{"cache_creation_input_tokens":40}`, `{"output_tokens":7}`, `{"cache_creation":{"ephemeral_1h_input_tokens":200}}`},
-			wantTotals: []int{50, 40, 40, 40}, want5m: 20, want1h: 200, billed5m: 4, billed1h: 36,
+			wantTotals: []int{50, 50, 50, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "explicit zero falls back to TTL updates",
 			snapshots:  []string{`{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":50}}`},
-			wantTotals: []int{200, 250}, want5m: 50, want1h: 200, billed5m: 50, billed1h: 200,
+			wantTotals: []int{200, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "explicit zero delta preserves aggregate",
 			snapshots:  []string{`{"cache_creation_input_tokens":100}`, `{"cache_creation_input_tokens":0}`, `{"cache_creation":{"ephemeral_1h_input_tokens":200}}`},
-			wantTotals: []int{100, 100, 100}, want1h: 200, billed1h: 100,
+			wantTotals: []int{100, 100, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "repeated cumulative snapshots do not double count",
@@ -74,17 +74,17 @@ func TestAnthropicCacheCreationSnapshots(t *testing.T) {
 		{
 			name:       "null aggregate does not clear explicit aggregate",
 			snapshots:  []string{`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_1h_input_tokens":null}}`},
-			wantTotals: []int{100, 100}, want1h: 200, billed1h: 100,
+			wantTotals: []int{200, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "null does not clear explicit zero",
 			snapshots:  []string{`{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":null}}`},
-			wantTotals: []int{200, 220}, want5m: 20, want1h: 200, billed5m: 20, billed1h: 200,
+			wantTotals: []int{200, 200}, want1h: 200, billed1h: 200,
 		},
 		{
 			name:       "zero to positive retains partial TTL history",
 			snapshots:  []string{`{"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":50}}`, `{"cache_creation_input_tokens":35}`},
-			wantTotals: []int{20, 50, 70, 35}, want5m: 20, want1h: 50, billed5m: 10, billed1h: 25,
+			wantTotals: []int{20, 30, 50, 50}, want1h: 50, billed1h: 50,
 		},
 		{
 			name:       "all null is absent before partial TTL",
@@ -136,15 +136,15 @@ func TestAnthropicCacheCreationMissingDetailForwardBillingBoundary(t *testing.T)
 		ttl1h     int
 		cacheCost float64
 	}{
-		{"5m start aggregate grows", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":3000}`, `{"cache_creation_input_tokens":11000}`, 11000, 3000, 0, 22},
-		{"1h start remainder defaults to 5m", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}`, `{"cache_creation_input_tokens":11000}`, 11000, 0, 3000, 28},
-		{"mixed start remainder defaults to 5m", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000}`, `{"cache_creation_input_tokens":11000}`, 11000, 1000, 2000, 26},
-		{"zero start aggregate grows", `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, `{"cache_creation_input_tokens":11000}`, 11000, 0, 0, 22},
+		{"5m start aggregate grows", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":3000}`, `{"cache_creation_input_tokens":11000}`, 11000, 11000, 0, 22},
+		{"1h start remainder defaults to 5m", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}`, `{"cache_creation_input_tokens":11000}`, 11000, 8000, 3000, 28},
+		{"mixed start remainder defaults to 5m", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000}`, `{"cache_creation_input_tokens":11000}`, 11000, 9000, 2000, 26},
+		{"zero start aggregate grows", `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, `{"cache_creation_input_tokens":11000}`, 11000, 11000, 0, 22},
 		{"unchanged aggregate", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}`, `{"cache_creation_input_tokens":3000}`, 3000, 0, 3000, 12},
 		{"explicit zero preserves retained detail", `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}`, `{"cache_creation_input_tokens":0}`, 3000, 0, 3000, 12},
-		{"explicit zero uses partial details", `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50}`, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 250, 50, 200, 0.9},
-		{"zero cache placeholders preserve totals", `"cache_creation_input_tokens":100,"cache_read_input_tokens":9,"cache_creation":{"ephemeral_1h_input_tokens":200}`, `{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`, 100, 0, 200, 0.4},
-		{"oversized detail ratio capped", `"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, `{"cache_creation_input_tokens":100}`, 100, 50, 200, 0.36},
+		{"explicit zero uses partial details", `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50}`, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, 0, 200, 0.8},
+		{"zero cache placeholders preserve totals", `"cache_creation_input_tokens":100,"cache_read_input_tokens":9,"cache_creation":{"ephemeral_1h_input_tokens":200}`, `{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`, 200, 0, 200, 0.8},
+		{"larger single-frame detail total", `"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, `{"cache_creation_input_tokens":100}`, 250, 50, 200, 0.9},
 	} {
 		for _, route := range []string{"standard", "passthrough", "responses", "buffered responses", "chat", "buffered chat"} {
 			for _, terminal := range []string{"stop", "eof"} {
@@ -329,10 +329,10 @@ func assertAnthropicCacheCreationForwardBoundary(t *testing.T, antigravity bool)
 		{"explicit aggregate zero", `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, 250, true, 50, 200, 0.9},
 		{"missing aggregate", `"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, 250, false, 50, 200, 0.9},
 		{"null aggregate", `"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, 250, false, 50, 200, 0.9},
-		{"positive aggregate caps TTL", `"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, 100, true, 50, 200, 0.36},
-		{"explicit zero TTL falls back to aggregate", `"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 200, true, 0, 0, 0.4},
-		{"missing TTL falls back to aggregate", `"cache_creation_input_tokens":200`, 200, true, 0, 0, 0.4},
-		{"null TTL falls back to aggregate", `"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":null}`, 200, true, 0, 0, 0.4},
+		{"details exceed positive aggregate", `"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}`, 250, true, 50, 200, 0.9},
+		{"explicit zero TTL falls back to aggregate", `"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 200, true, 200, 0, 0.4},
+		{"missing TTL falls back to aggregate", `"cache_creation_input_tokens":200`, 200, true, 200, 0, 0.4},
+		{"null TTL falls back to aggregate", `"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":null}`, 200, true, 200, 0, 0.4},
 		{"explicit zero TTL without aggregate", `"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 0, false, 0, 0, 0},
 	} {
 		for _, stream := range []bool{false, true} {
@@ -371,11 +371,7 @@ func assertAnthropicCacheCreationForwardBoundary(t *testing.T, antigravity bool)
 				}
 				require.Equal(t, http.StatusOK, recorder.Code)
 				require.Equal(t, body, recorder.Body.String())
-				wantAggregate := test.aggregate
-				if antigravity {
-					wantAggregate = int(gjson.Get(usageJSON, "cache_creation_input_tokens").Int())
-				}
-				require.Equal(t, wantAggregate, result.Usage.CacheCreationInputTokens)
+				require.Equal(t, test.aggregate, result.Usage.CacheCreationInputTokens)
 				require.Equal(t, test.present, result.Usage.cacheCreationInputTokensPresent)
 				require.Equal(t, test.cache5m, result.Usage.CacheCreation5mTokens)
 				require.Equal(t, test.cache1h, result.Usage.CacheCreation1hTokens)
@@ -395,8 +391,8 @@ func TestAnthropicCacheCreationMarshaledSSEBoundary(t *testing.T) {
 		wantCacheCost float64
 	}{
 		{"missing", 0, false, 50, 0.16},
-		{"explicit zero", 0, true, 50, 0.16},
-		{"synthetic nonzero", 40, false, 40, 0.128},
+		{"explicit zero", 0, true, 30, 0.12},
+		{"synthetic nonzero", 40, false, 40, 0.14},
 	} {
 		for _, terminal := range []string{"message_stop", "eof"} {
 			t.Run(test.name+"/"+terminal, func(t *testing.T) {
@@ -484,10 +480,12 @@ func TestAnthropicCacheCreationNullBodyParity(t *testing.T) {
 			raw := parseClaudeUsageFromResponseBody([]byte(`{"usage":` + test.payload + `}`))
 			generic := &ClaudeUsage{}
 			(&GatewayService{}).parseSSEUsage(`{"type":"message_start","message":{"usage":`+test.payload+`}}`, generic)
-			require.Equal(t, typed, raw)
-			require.Equal(t, typed, generic)
+			require.Equal(t, typed.billingUsageTokens(), raw.billingUsageTokens())
+			require.Equal(t, typed.billingUsageTokens(), generic.billingUsageTokens())
 			require.Equal(t, test.want, raw.CacheCreationInputTokens)
-			require.Equal(t, test.present, raw.cacheCreationInputTokensPresent)
+			for _, usage := range []*ClaudeUsage{typed, raw, generic} {
+				require.Equal(t, test.present, usage.cacheCreationInputTokensPresent)
+			}
 			assertAnthropicCacheCreationRecordCosts(t, *raw, test.wantCost)
 		})
 	}
@@ -501,10 +499,10 @@ func TestAntigravityCacheCreationUsage(t *testing.T) {
 		present   bool
 		wantCost  float64
 	}{
-		{"explicit zero with TTL", `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 0, true, 0.9},
-		{"missing aggregate keeps TTL fallback", `{"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 0, false, 0.9},
-		{"null aggregate keeps TTL fallback", `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 0, false, 0.9},
-		{"positive aggregate", `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 100, true, 0.4},
+		{"explicit zero with TTL", `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 250, true, 0.9},
+		{"missing aggregate keeps TTL fallback", `{"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 250, false, 0.9},
+		{"null aggregate keeps TTL fallback", `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`, 250, false, 0.9},
+		{"positive aggregate", `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, 200, true, 0.8},
 		{"all null", `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":null}}`, 0, false, 0},
 	} {
 		for _, parser := range []string{"body", "stream"} {
@@ -528,31 +526,31 @@ func TestAntigravityCacheCreationUsage(t *testing.T) {
 
 func TestAntigravityCacheCreationLateDeltas(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		aggregate string
-		wantTotal int
-		present   bool
-		wantCost  float64
+		name       string
+		aggregate  string
+		wantTotals [3]int
+		present    bool
+		wantCost   float64
 	}{
-		{"explicit zero falls back", `"cache_creation_input_tokens":0,`, 0, true, 1.3},
-		{"missing aggregate keeps TTL fallback", "", 0, false, 1.3},
-		{"null aggregate keeps TTL fallback", `"cache_creation_input_tokens":null,`, 0, false, 1.3},
-		{"positive aggregate survives", `"cache_creation_input_tokens":100,`, 100, true, 0.372},
+		{"explicit zero falls back", `"cache_creation_input_tokens":0,`, [3]int{200, 300, 300}, true, 1.2},
+		{"missing aggregate keeps TTL fallback", "", [3]int{250, 350, 350}, false, 1.3},
+		{"null aggregate keeps TTL fallback", `"cache_creation_input_tokens":null,`, [3]int{250, 350, 350}, false, 1.3},
+		{"positive aggregate survives", `"cache_creation_input_tokens":100,`, [3]int{200, 300, 300}, true, 1.2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := &AntigravityGatewayService{}
 			usage := &ClaudeUsage{}
 			service.extractSSEUsage(`data: {"type":"message_start","message":{"usage":{`+test.aggregate+`"cache_creation":{"ephemeral_1h_input_tokens":200}}}}`, usage)
-			for _, delta := range []string{
+			for i, delta := range []string{
 				`{"cache_creation":{"ephemeral_5m_input_tokens":50}}`,
 				`{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":300}}`,
 				`{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":null}}`,
 			} {
 				service.extractSSEUsage(`data: {"type":"message_delta","usage":`+delta+`}`, usage)
-				require.Equal(t, test.wantTotal, usage.CacheCreationInputTokens)
+				require.Equal(t, test.wantTotals[i], usage.CacheCreationInputTokens)
 				require.Equal(t, test.present, usage.cacheCreationInputTokensPresent)
 			}
-			require.Equal(t, 50, usage.CacheCreation5mTokens)
+			require.Equal(t, test.wantTotals[2]-300, usage.CacheCreation5mTokens)
 			require.Equal(t, 300, usage.CacheCreation1hTokens)
 			assertAnthropicCacheCreationRecordCosts(t, *usage, test.wantCost)
 		})
@@ -566,13 +564,13 @@ func TestAntigravityCacheCreationLateDeltas(t *testing.T) {
 			service.extractSSEUsage(`data: {"type":"message_delta","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}`, usage)
 		}
 		service.extractSSEUsage(`data: {"type":"message_delta","usage":{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":50}}}`, usage)
-		require.Equal(t, 100, usage.CacheCreationInputTokens)
+		require.Equal(t, 200, usage.CacheCreationInputTokens)
 		require.Equal(t, 9, usage.CacheReadInputTokens)
 		require.Equal(t, 10, usage.InputTokens)
 		require.True(t, usage.cacheCreationInputTokensPresent)
-		require.Equal(t, 50, usage.CacheCreation5mTokens)
+		require.Equal(t, 0, usage.CacheCreation5mTokens)
 		require.Equal(t, 200, usage.CacheCreation1hTokens)
-		assertAnthropicCacheCreationRecordCosts(t, *usage, 0.36)
+		assertAnthropicCacheCreationRecordCosts(t, *usage, 0.8)
 	})
 }
 
@@ -584,8 +582,8 @@ func TestAntigravityRawCacheUsageStreamingLifecycle(t *testing.T) {
 		wantTotal int
 		wantCost  float64
 	}{
-		{"zero aggregate keeps TTL billing fallback", "0", 0, 1.3},
-		{"positive aggregate survives zero placeholders", "100", 100, 0.372},
+		{"zero aggregate keeps TTL billing fallback", "0", 300, 1.2},
+		{"positive aggregate survives zero placeholders", "100", 300, 1.2},
 	} {
 		for _, terminal := range []string{"message_stop", "eof"} {
 			t.Run(test.name+"/"+terminal, func(t *testing.T) {
@@ -623,7 +621,7 @@ func TestAntigravityRawCacheUsageStreamingLifecycle(t *testing.T) {
 				require.Equal(t, 9, result.Usage.CacheReadInputTokens)
 				require.Equal(t, test.wantTotal, result.Usage.CacheCreationInputTokens)
 				require.True(t, result.Usage.cacheCreationInputTokensPresent)
-				require.Equal(t, 50, result.Usage.CacheCreation5mTokens)
+				require.Zero(t, result.Usage.CacheCreation5mTokens)
 				require.Equal(t, 300, result.Usage.CacheCreation1hTokens)
 				assertAnthropicCacheCreationResultCosts(t, result, test.wantCost)
 			})
@@ -639,10 +637,10 @@ func TestAnthropicCacheOnlyBufferedSSEUsage(t *testing.T) {
 		delta         string
 		wantAggregate int
 	}{
-		{"explicit zero transition", `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation_input_tokens":0}`, 100},
-		{"derived zero transition", `{"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":0}}`, 0},
+		{"explicit zero transition", `{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}}`, `{"cache_creation_input_tokens":0}`, 200},
+		{"derived zero transition", `{"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":0}}`, 20},
 		{"merged partial TTL", `{"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":null,"ephemeral_1h_input_tokens":30}}`, 50},
-		{"explicit zero partial TTL", `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":30}}`, 50},
+		{"explicit zero partial TTL", `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":20}}`, `{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":30}}`, 30},
 	} {
 		for _, adapter := range []string{"responses", "chat", "native responses", "native chat"} {
 			for _, terminal := range []string{"message_stop", "eof"} {

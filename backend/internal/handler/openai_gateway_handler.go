@@ -731,8 +731,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 请求体已由上面的 gjson.ValidBytes 闸门确认是合法 JSON，可安全进入估算器。
 	upstreamUsageOnly := failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil)
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput: billingAttemptOutputReset(c),
-		upstreamUsageOnly:  upstreamUsageOnly,
+		attemptContext:    c,
+		openAIFamily:      true,
+		upstreamUsageOnly: upstreamUsageOnly,
 		estimatedPromptTokens: func() int {
 			return service.EstimateFailurePromptTokens(requestPlatform, body)
 		},
@@ -930,8 +931,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if err == nil && result != nil && result.FirstTokenMs != nil {
 			service.SetOpsLatencyMs(c, service.OpsTimeToFirstTokenMsKey, int64(*result.FirstTokenMs))
 		}
-		// #5148 对齐：错误返回携带的部分 result（流中断前上游已计量的 usage）照常
-		// 入账；failover 错误恒定 result=nil，不会重复计费。
+		// Error results may contain reported partial usage. The guard stages
+		// earlier attempts under separate settlement IDs before a retry.
 		submitResponsesUsage := func(res *service.OpenAIForwardResult) {
 			if res == nil {
 				return
@@ -986,7 +987,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						).Log(usageBillingLogLevel(recordErr), "openai.record_usage_failed", zap.Error(recordErr))
 					}
 				} else {
-					h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
+					h.submitForwardOutcomeUsage(c.Request.Context(), res, err, func(ctx context.Context) {
 						if recordErr := recordUsage(ctx); recordErr != nil {
 							logger.L().With(
 								zap.String("component", "handler.openai_gateway.responses"),
@@ -1487,8 +1488,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	// 请求体已由上面的 gjson.ValidBytes 闸门确认是合法 JSON，可安全进入估算器。
 	upstreamUsageOnly := failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil)
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput: billingAttemptOutputReset(c),
-		upstreamUsageOnly:  upstreamUsageOnly,
+		attemptContext:    c,
+		openAIFamily:      true,
+		upstreamUsageOnly: upstreamUsageOnly,
 		estimatedPromptTokens: func() int {
 			return service.EstimateFailurePromptTokens(requestPlatform, body)
 		},
@@ -1692,7 +1694,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						).Log(usageBillingLogLevel(recordErr), "openai_messages.record_usage_failed", zap.Error(recordErr))
 					}
 				} else {
-					h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
+					h.submitForwardOutcomeUsage(c.Request.Context(), res, err, func(ctx context.Context) {
 						if recordErr := recordUsage(ctx); recordErr != nil {
 							logger.L().With(
 								zap.String("component", "handler.openai_gateway.messages"),

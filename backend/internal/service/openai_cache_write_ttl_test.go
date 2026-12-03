@@ -130,6 +130,13 @@ func TestCacheWriteTTLProjectionAndPricingCoexist(t *testing.T) {
 			statsCost: 250,
 		},
 		{
+			name:      "four disjoint TTLs use their configured rates",
+			usage:     OpenAIUsage{CacheCreationInputTokens: 100, CacheCreation5mTokens: 5, CacheCreation1hTokens: 30, CacheCreation30mInputTokens: 15, CacheCreation12hInputTokens: 50},
+			tokens:    UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 5, CacheCreation1hTokens: 30, CacheCreation30mTokens: 15, CacheCreation12hTokens: 50},
+			cost:      525,
+			statsCost: 510,
+		},
+		{
 			name:      "Anthropic partial details with 5m remainder",
 			usage:     OpenAIUsage{CacheCreationInputTokens: 100, CacheCreation5mTokens: 20, CacheCreation1hTokens: 30, cacheCreationInputTokensPresent: true},
 			tokens:    UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 20, CacheCreation1hTokens: 30},

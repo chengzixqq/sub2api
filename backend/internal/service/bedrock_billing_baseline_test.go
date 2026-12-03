@@ -52,7 +52,7 @@ func TestBedrockBillingProductionBaseline(t *testing.T) {
 			events              []string
 			input, output, read int
 		}{
-			{"stream", "", "event: message_start\ndata: " + start + "\n\nevent: message_delta\ndata: " + delta + "\n\nevent: message_stop\ndata: " + stopWire + "\n\n", []string{start, delta, `{"type":"message_stop",` + metrics + `}`}, 120, 42, 30},
+			{"stream", "", "event: message_start\ndata: " + start + "\n\nevent: message_delta\ndata: " + delta + "\n\nevent: message_stop\ndata: " + stopWire + "\n\n", []string{start, delta, `{"type":"message_stop",` + metrics + `}`}, 120, max(42, counts[1]), 30},
 			{"object", `{"usage":` + usage + `,` + metrics + `}`, `{"usage":` + usage + `}`, nil, 120, 42, 30},
 			{"null", `{"usage":null,` + metrics + `}`, `{"usage":null}`, nil, 0, 0, 0},
 			{"absent", `{` + metrics + `}`, fmt.Sprintf(`{"usage":{"input_tokens":%d,"output_tokens":%d}}`, counts[0], counts[1]), nil, counts[0], counts[1], 0},

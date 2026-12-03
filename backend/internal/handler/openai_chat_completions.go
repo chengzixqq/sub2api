@@ -208,8 +208,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	// 请求体已由上面的 gjson.ValidBytes 闸门确认是合法 JSON，可安全进入估算器。
 	upstreamUsageOnly := failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil)
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput: billingAttemptOutputReset(c),
-		upstreamUsageOnly:  upstreamUsageOnly,
+		attemptContext:    c,
+		openAIFamily:      true,
+		upstreamUsageOnly: upstreamUsageOnly,
 		estimatedPromptTokens: func() int {
 			return service.EstimateFailurePromptTokens(requestPlatform, body)
 		},
@@ -405,7 +406,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						).Log(usageBillingLogLevel(recordErr), "openai_chat_completions.record_usage_failed", zap.Error(recordErr))
 					}
 				} else {
-					h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
+					h.submitForwardOutcomeUsage(c.Request.Context(), res, err, func(ctx context.Context) {
 						if recordErr := recordUsage(ctx); recordErr != nil {
 							logger.L().With(
 								zap.String("component", "handler.openai_gateway.chat_completions"),

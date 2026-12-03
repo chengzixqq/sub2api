@@ -365,10 +365,10 @@ func TestHandleResponsesStreamingResponse_NormalizesTerminalUsage(t *testing.T) 
 			wantCacheCreation: 800,
 		},
 		{
-			name:       "explicit aggregate caps contradictory TTL breakdown",
+			name:       "larger single-frame TTL total",
 			startUsage: `"input_tokens":10,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":200}`,
 			deltaUsage: `"output_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":200}`,
-			wantInput:  10, wantOutput: 7, wantCacheCreation: 100,
+			wantInput:  10, wantOutput: 7, wantCacheCreation: 200,
 		},
 		{
 			name:       "explicit zero falls back to TTL breakdown",
@@ -392,7 +392,7 @@ func TestHandleResponsesStreamingResponse_NormalizesTerminalUsage(t *testing.T) 
 			name:       "zero placeholders preserve normalized prompt total",
 			startUsage: `"input_tokens":100,"prompt_tokens":100,"cache_read_input_tokens":30,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":20}`,
 			deltaUsage: `"input_tokens":0,"output_tokens":7,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":10}`,
-			wantInput:  40, wantOutput: 7, wantCached: 30, wantCacheCreation: 30,
+			wantInput:  50, wantOutput: 7, wantCached: 30, wantCacheCreation: 20,
 		},
 	}
 

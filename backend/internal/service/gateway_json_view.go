@@ -45,7 +45,7 @@ func (v rawJSONView) identifier(buf *[32]byte) string {
 func (v rawJSONView) valueEnd(i int) int {
 	switch v[i] {
 	case '{', '[', '"':
-		return skipOpenAIWSJSONValue([]byte(v), i)
+		return skipOpenAIWSJSONValue(v, i)
 	}
 	end := strings.IndexAny(string(v[i:]), ",]}")
 	if end < 0 {
@@ -60,11 +60,11 @@ func (v rawJSONView) field(path string) rawJSONView {
 	}
 	name, rest, nested := strings.Cut(path, ".")
 	var scratch [32]byte
-	for i := skipOpenAIWSJSONSpace([]byte(v), 1); v[i] != '}'; {
-		end := scanOpenAIWSJSONString([]byte(v), i)
+	for i := skipOpenAIWSJSONSpace(v, 1); v[i] != '}'; {
+		end := scanOpenAIWSJSONString(v, i)
 		match := v[i:end].identifier(&scratch) == name
-		colon := skipOpenAIWSJSONSpace([]byte(v), end)
-		start := skipOpenAIWSJSONSpace([]byte(v), colon+1)
+		colon := skipOpenAIWSJSONSpace(v, end)
+		start := skipOpenAIWSJSONSpace(v, colon+1)
 		end = v.valueEnd(start)
 		if match {
 			item := rawJSONView(strings.TrimSpace(string(v[start:end])))
@@ -77,9 +77,9 @@ func (v rawJSONView) field(path string) rawJSONView {
 				return leaf
 			}
 		}
-		i = skipOpenAIWSJSONSpace([]byte(v), end)
+		i = skipOpenAIWSJSONSpace(v, end)
 		if v[i] == ',' {
-			i = skipOpenAIWSJSONSpace([]byte(v), i+1)
+			i = skipOpenAIWSJSONSpace(v, i+1)
 		}
 	}
 	return ""
@@ -93,15 +93,15 @@ func (v rawJSONView) hasNonNullFieldAfter(offset int, key string) bool {
 		return false
 	}
 	var scratch [32]byte
-	for i := skipOpenAIWSJSONSpace([]byte(v), offset); v[i] == ','; {
-		name := skipOpenAIWSJSONSpace([]byte(v), i+1)
-		end := scanOpenAIWSJSONString([]byte(v), name)
-		colon := skipOpenAIWSJSONSpace([]byte(v), end)
-		start := skipOpenAIWSJSONSpace([]byte(v), colon+1)
+	for i := skipOpenAIWSJSONSpace(v, offset); v[i] == ','; {
+		name := skipOpenAIWSJSONSpace(v, i+1)
+		end := scanOpenAIWSJSONString(v, name)
+		colon := skipOpenAIWSJSONSpace(v, end)
+		start := skipOpenAIWSJSONSpace(v, colon+1)
 		if v[start] != 'n' && v[name:end].identifier(&scratch) == key {
 			return true
 		}
-		i = skipOpenAIWSJSONSpace([]byte(v), v.valueEnd(start))
+		i = skipOpenAIWSJSONSpace(v, v.valueEnd(start))
 	}
 	return false
 }
@@ -111,14 +111,14 @@ func (v rawJSONView) any(hasContent func(rawJSONView) bool) bool {
 	if len(v) == 0 || v[0] != '[' {
 		return v != "" && v != "null" && hasContent(v)
 	}
-	for i := skipOpenAIWSJSONSpace([]byte(v), 1); v[i] != ']'; {
+	for i := skipOpenAIWSJSONSpace(v, 1); v[i] != ']'; {
 		end := v.valueEnd(i)
 		if hasContent(rawJSONView(strings.TrimSpace(string(v[i:end])))) {
 			return true
 		}
-		i = skipOpenAIWSJSONSpace([]byte(v), end)
+		i = skipOpenAIWSJSONSpace(v, end)
 		if v[i] == ',' {
-			i = skipOpenAIWSJSONSpace([]byte(v), i+1)
+			i = skipOpenAIWSJSONSpace(v, i+1)
 		}
 	}
 	return false

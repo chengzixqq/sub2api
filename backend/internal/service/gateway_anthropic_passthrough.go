@@ -676,6 +676,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			return &sseStreamErrorEventError{RawData: data, eventName: eventName, passthroughFrame: slices.Clone(pendingFrame)}
 		}
 		observer.ObserveAnthropic([]byte(data))
+		markClaudeContentDelivery(c, data)
 		parseSSEUsagePassthrough(data, usage)
 		if anthropicStreamEventIsTerminal(eventName, data) {
 			sawTerminalEvent = true
@@ -683,7 +684,6 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		if firstTokenMs == nil && data != "" && data != "[DONE]" && !anthropicStreamIsPing(eventName, data) {
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
-			c.Set(GatewayUpstreamDeliveredKey, true)
 		}
 		if clientDisconnected {
 			return nil
@@ -846,135 +846,12 @@ func extractAnthropicSSEDataLine(line string) (string, bool) {
 // parseSSEUsagePassthrough 从 Anthropic SSE data 行提取 usage（包级函数：
 // Anthropic 平台 passthrough 与国产供应商原生 Anthropic 直通共用）。
 func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
-	observeClaudeIterationEvent(data, usage)
-	if usage == nil || data == "" || data == "[DONE]" {
-		return
-	}
-
-	parsed := gjson.Parse(data)
-	switch parsed.Get("type").String() {
-	case "message_start":
-		msgUsage := parsed.Get("message.usage")
-		if msgUsage.Exists() {
-			usage.InputTokens = int(msgUsage.Get("input_tokens").Int())
-			// 与通用解析一致：保留 message_start 已上报的输出用量，message_delta 的累计值随后覆盖。
-			if v := msgUsage.Get("output_tokens").Int(); v > 0 {
-				usage.OutputTokens = int(v)
-			}
-
-			mergeRawAnthropicCacheCreationUsage(msgUsage, usage)
-		}
-	case "message_delta":
-		deltaUsage := parsed.Get("usage")
-		if deltaUsage.Exists() {
-			if v := deltaUsage.Get("input_tokens").Int(); v > 0 {
-				usage.InputTokens = int(v)
-			}
-			if v := deltaUsage.Get("output_tokens").Int(); v > 0 {
-				usage.OutputTokens = int(v)
-			}
-			mergeRawAnthropicCacheCreationUsage(deltaUsage, usage)
-		}
-	default:
-		usageNode := parsed.Get("usage")
-		if !usageNode.Exists() || usageNode.Type == gjson.Null {
-			usageNode = parsed.Get("message.usage")
-		}
-		mergeRawAnthropicCacheCreationUsage(usageNode, usage)
-	}
-
-	// Kimi's Anthropic-compatible stream uses input_tokens with two meanings:
-	// message_start reports total prompt input, while message_delta reports only
-	// uncached input. prompt_tokens remains the total in both events. Normalize
-	// to ClaudeUsage's mutually-exclusive buckets so downstream billing does not
-	// subtract cache tokens from an already-uncached value.
-	usageNode := parsed.Get("usage")
-	if parsed.Get("type").String() == "message_start" {
-		usageNode = parsed.Get("message.usage")
-	}
-	if !usageNode.Exists() || usageNode.Type == gjson.Null {
-		usageNode = parsed.Get("message.usage")
-	}
-	input := usageNode.Get("input_tokens")
-	if parsed.Get("type").String() == "message_start" && input.Int() > 0 {
-		usage.promptInputMayBeTotal = true
-	}
-	if parsed.Get("type").String() == "message_delta" && input.Exists() && usageNode.Get("prompt_tokens").Int() <= 0 && !usageNode.Get("prompt_cache_miss_tokens").Exists() {
-		usage.promptExplicitInputTokens = max(usage.promptExplicitInputTokens, int(input.Int()))
-	}
-	for _, path := range []string{"cache_read_input_tokens", "cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens"} {
-		if value := usageNode.Get(path); value.Exists() && value.Type != gjson.Null {
-			if tokens := int(value.Int()); tokens > 0 {
-				usage.CacheReadInputTokens = tokens
-				break
-			}
-		}
-	}
-	normalizeAnthropicCompatiblePromptUsage(usageNode, usage)
-}
-
-// normalizeAnthropicCompatiblePromptUsage converts provider-native OpenAI-style
-// prompt/cache fields into Claude's mutually-exclusive usage buckets. Native
-// Anthropic responses do not expose these aliases and are left alone.
-func normalizeAnthropicCompatiblePromptUsage(usageNode gjson.Result, usage *ClaudeUsage) bool {
-	if usage == nil || !usageNode.Exists() {
-		return false
-	}
-	promptTokens := usageNode.Get("prompt_tokens")
-	promptCacheHitTokens := usageNode.Get("prompt_cache_hit_tokens")
-	promptCacheMissTokens := usageNode.Get("prompt_cache_miss_tokens")
-	if (!promptTokens.Exists() || promptTokens.Int() <= 0) &&
-		!promptCacheHitTokens.Exists() && !promptCacheMissTokens.Exists() && !usage.promptTotalPresent {
-		return false
-	}
-
-	cacheReadTokens := usage.CacheReadInputTokens
-	for _, path := range []string{"cache_read_input_tokens", "cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens"} {
-		if value := usageNode.Get(path); value.Exists() && value.Type != gjson.Null {
-			cacheReadTokens = max(int(value.Int()), 0)
-			if cacheReadTokens > 0 {
-				break
-			}
-		}
-	}
-
-	mergeRawAnthropicCacheCreationUsage(usageNode, usage)
-	if cacheReadTokens > 0 || usage.CacheReadInputTokens <= 0 {
-		usage.CacheReadInputTokens = cacheReadTokens
-	}
-	var cacheMissTokens *int
-	if promptCacheMissTokens.Exists() && promptCacheMissTokens.Type != gjson.Null {
-		value := int(promptCacheMissTokens.Int())
-		cacheMissTokens = &value
-	}
-	normalizeAnthropicPromptTotal(usage, int(promptTokens.Int()), cacheMissTokens)
-	return true
+	accumulateClaudeUsage(data, usage)
 }
 
 func parseClaudeUsageFromResponseBody(body []byte) *ClaudeUsage {
 	usage := &ClaudeUsage{}
-	if len(body) == 0 {
-		return usage
-	}
-
-	observeClaudeIterationEvent(string(body), usage)
-	parsed := gjson.ParseBytes(body)
-	usageNode := parsed.Get("usage")
-	if !usageNode.Exists() {
-		return usage
-	}
-
-	usage.InputTokens = int(usageNode.Get("input_tokens").Int())
-	usage.OutputTokens = int(usageNode.Get("output_tokens").Int())
-	usage.CacheReadInputTokens = int(usageNode.Get("cache_read_input_tokens").Int())
-
-	mergeRawAnthropicCacheCreationUsage(usageNode, usage)
-	if usage.CacheReadInputTokens == 0 {
-		if cached := usageNode.Get("cached_tokens").Int(); cached > 0 {
-			usage.CacheReadInputTokens = int(cached)
-		}
-	}
-	normalizeAnthropicCompatiblePromptUsage(usageNode, usage)
+	accumulateClaudeUsage(string(body), usage)
 	return usage
 }
 

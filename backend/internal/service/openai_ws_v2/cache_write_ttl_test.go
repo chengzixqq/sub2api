@@ -18,7 +18,7 @@ func TestRelay_CacheWriteTTLSnapshots(t *testing.T) {
 	}{
 		{"missing split preserves known TTL", ``, 100, 20, 80},
 		{"new aggregate drops old split", ``, 120, 0, 0},
-		{"explicit new split replaces old split", `,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}`, 100, 70, 30},
+		{"explicit new split preserves longest TTL", `,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}`, 100, 20, 80},
 		{"partial split uses aggregate price", `,"cache_write_tokens_details":{"ttl_12h_tokens":80}`, 100, 0, 0},
 		{"inconsistent split uses aggregate price", `,"cache_write_tokens_details":{"ttl_30m_tokens":20,"ttl_12h_tokens":70}`, 100, 0, 0},
 	} {

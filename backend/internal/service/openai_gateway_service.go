@@ -222,6 +222,8 @@ func (s *OpenAICodexUsageSnapshot) Normalize() *NormalizedCodexLimits {
 
 // OpenAIUsage represents OpenAI API response usage
 type OpenAIUsage struct {
+	StopReason  string             `json:"-"`
+	StopDetails *ClaudeStopDetails `json:"-"`
 	// Settlement-only evidence from an otherwise unclassified usage report.
 	// Never project this count into the response sent to the client.
 	ReportedOutputFloor         int                   `json:"-"`

@@ -789,9 +789,7 @@ func (u *ClaudeUsage) hasObservedTokens() bool {
 // input/cache token 就已计量，直接丢弃会让请求完全漏记漏计费（issue #5148）。
 // 无已观测 usage 时返回 nil。
 //
-// failover 错误同样返回已观测 usage。handler 的 settlement guard 会在下一次尝试前
-// 清空它，重试成功后由 MarkSettled 抑制失败结算；只有重试耗尽时最后一次 usage
-// 才会进入失败结算。
+// failover 错误同样返回已观测 usage。handler 会按尝试保存上游报告的用量并单独结算。
 func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult *streamingResult, model, upstreamModel string, startTime time.Time, err error) *ForwardResult {
 	if streamResult == nil || !streamResult.usage.hasObservedTokens() {
 		return nil
@@ -1021,6 +1019,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			observeClaudeIterationEvent(dataLine, usage)
 			if bytes.Contains(dataLineBytes, sseModelFieldBytes) {
 				observer.ObserveAnthropic(dataLineBytes)
+			} else {
+				observer.outputMeter().observeAnthropic(dataLineBytes)
 			}
 			return eventName, dataLine, nil
 		}
@@ -1091,16 +1091,27 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		// Cache TTL Override: 重写 SSE 事件中的 cache_creation 分类。
 		// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
 		hasCompaction := usage.HasCompactionUsage()
-		usagePatch := s.extractSSEUsagePatch(event)
+		usagePatch := claudeEventUsagePatch(gjson.Parse(dataLine))
 		if pendingRawUsage != nil && (eventType == "message_start" || eventType == "message_delta") {
 			mergeSSEUsagePatch(pendingRawUsage, usagePatch)
 			if hasCompaction {
 				pendingRawUsage.IterationUsage = usage.IterationUsage
+				pendingRawUsage.StopReason, pendingRawUsage.StopDetails = usage.StopReason, usage.StopDetails
 				*usage = *pendingRawUsage
 				pendingRawUsage = nil
 			}
 		}
 		if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
+			// Rewriting individual sparse frames to one TTL loses their distinct
+			// counters. Apply the account target to the accumulated upstream total.
+			if !hasCompaction && pendingRawUsage != nil && usagePatch != nil && (eventType == "message_start" || eventType == "message_delta") {
+				projected := *pendingRawUsage
+				applyCacheTTLOverride(&projected, overrideTarget)
+				projected.IterationUsage = usage.IterationUsage
+				projected.StopReason, projected.StopDetails = usage.StopReason, usage.StopDetails
+				*usage = projected
+				usagePatch = nil
+			}
 			if eventType == "message_start" {
 				if msg, ok := event["message"].(map[string]any); ok {
 					if u, ok := msg["usage"].(map[string]any); ok {
@@ -1132,12 +1143,12 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 		}
 
-		if eventChanged && !hasCompaction {
-			usagePatch = s.extractSSEUsagePatch(event)
-		}
 		if eventChanged {
 			if newData, err := json.Marshal(event); err == nil {
 				dataLine = string(newData)
+				if !hasCompaction && usagePatch != nil {
+					usagePatch = claudeEventUsagePatch(gjson.Parse(dataLine))
+				}
 			}
 		}
 		return eventName, dataLine, usagePatch
@@ -1223,6 +1234,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				name = "content_block_delta"
 			}
 			writeData(name, openAIWSPayloadStringView(part))
+			markClaudeContentDelivery(c, openAIWSPayloadStringView(part))
 		}
 		if firstOutput && !anthropicStreamIsPing(eventName, data) {
 			if firstTokenMs == nil {
@@ -1231,7 +1243,6 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 			if n > 0 {
 				firstOutput = false
-				c.Set(GatewayUpstreamDeliveredKey, true)
 			}
 		}
 		return nil
@@ -1340,185 +1351,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 }
 
 func (s *GatewayService) parseSSEUsage(data string, usage *ClaudeUsage) {
-	observeClaudeIterationEvent(data, usage)
-	if usage == nil {
-		return
-	}
-
-	var event map[string]any
-	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return
-	}
-
-	if patch := s.extractSSEUsagePatch(event); patch != nil {
-		mergeSSEUsagePatch(usage, patch)
-	}
-}
-
-type sseUsagePatch struct {
-	eventType                string
-	promptTokens             int
-	promptCacheMissTokens    *int
-	inputTokens              int
-	hasInputTokens           bool
-	outputTokens             int
-	hasOutputTokens          bool
-	cacheCreationInputTokens int
-	hasCacheCreationInput    bool
-	cacheReadInputTokens     int
-	hasCacheReadInput        bool
-	cacheCreation5mTokens    int
-	hasCacheCreation5m       bool
-	cacheCreation1hTokens    int
-	hasCacheCreation1h       bool
-}
-
-func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePatch {
-	if len(event) == 0 {
-		return nil
-	}
-
-	eventType, _ := event["type"].(string)
-	switch eventType {
-	case "message_start":
-		msg, _ := event["message"].(map[string]any)
-		usageObj, _ := msg["usage"].(map[string]any)
-		if len(usageObj) == 0 {
-			return nil
-		}
-
-		patch := extractAnthropicPromptPatch(usageObj)
-		patch.eventType = eventType
-		patch.hasInputTokens = true
-		if v, ok := parseSSEUsageInt(usageObj["input_tokens"]); ok {
-			patch.inputTokens = v
-		}
-		if v, ok := parseSSEUsageInt(usageObj["cache_creation_input_tokens"]); ok {
-			patch.cacheCreationInputTokens = v
-			patch.hasCacheCreationInput = true
-		}
-		if v, ok := parseSSEUsageInt(usageObj["cache_read_input_tokens"]); ok {
-			patch.cacheReadInputTokens = max(v, 0)
-			patch.hasCacheReadInput = true
-		}
-		applyAnthropicCacheReadAliases(patch, usageObj)
-		// message_start 可能已带非零 output_tokens；流在 message_delta 前中断时它是
-		// 唯一已观测到的输出用量。message_delta 的 output_tokens 是累计值，后续覆盖即可。
-		if v, ok := parseSSEUsageInt(usageObj["output_tokens"]); ok && v > 0 {
-			patch.outputTokens = v
-			patch.hasOutputTokens = true
-		}
-		if cc, ok := usageObj["cache_creation"].(map[string]any); ok {
-			if v, exists := parseSSEUsageInt(cc["ephemeral_5m_input_tokens"]); exists {
-				patch.cacheCreation5mTokens = v
-				patch.hasCacheCreation5m = true
-			}
-			if v, exists := parseSSEUsageInt(cc["ephemeral_1h_input_tokens"]); exists {
-				patch.cacheCreation1hTokens = v
-				patch.hasCacheCreation1h = true
-			}
-		}
-		return patch
-
-	case "message_delta":
-		usageObj, _ := event["usage"].(map[string]any)
-		if len(usageObj) == 0 {
-			return nil
-		}
-
-		patch := extractAnthropicPromptPatch(usageObj)
-		patch.eventType = eventType
-		if v, ok := parseSSEUsageInt(usageObj["input_tokens"]); ok && v > 0 {
-			patch.inputTokens = v
-			patch.hasInputTokens = true
-		}
-		if v, ok := parseSSEUsageInt(usageObj["output_tokens"]); ok && v > 0 {
-			patch.outputTokens = v
-			patch.hasOutputTokens = true
-		}
-		if v, ok := parseSSEUsageInt(usageObj["cache_creation_input_tokens"]); ok && v >= 0 {
-			patch.cacheCreationInputTokens = v
-			patch.hasCacheCreationInput = true
-		}
-		if v, ok := parseSSEUsageInt(usageObj["cache_read_input_tokens"]); ok {
-			patch.cacheReadInputTokens = max(v, 0)
-			patch.hasCacheReadInput = true
-		}
-		applyAnthropicCacheReadAliases(patch, usageObj)
-		if cc, ok := usageObj["cache_creation"].(map[string]any); ok {
-			if v, exists := parseSSEUsageInt(cc["ephemeral_5m_input_tokens"]); exists {
-				patch.cacheCreation5mTokens = v
-				patch.hasCacheCreation5m = true
-			}
-			if v, exists := parseSSEUsageInt(cc["ephemeral_1h_input_tokens"]); exists {
-				patch.cacheCreation1hTokens = v
-				patch.hasCacheCreation1h = true
-			}
-		}
-		return patch
-	}
-
-	return nil
-}
-
-func extractAnthropicPromptPatch(usageObj map[string]any) *sseUsagePatch {
-	patch := &sseUsagePatch{}
-	patch.promptTokens, _ = parseSSEUsageInt(usageObj["prompt_tokens"])
-	if value, ok := parseSSEUsageInt(usageObj["prompt_cache_miss_tokens"]); ok {
-		patch.promptCacheMissTokens = &value
-	}
-	return patch
-}
-
-func applyAnthropicCacheReadAliases(patch *sseUsagePatch, usageObj map[string]any) {
-	details, _ := usageObj["prompt_tokens_details"].(map[string]any)
-	for _, alias := range []any{usageObj["cached_tokens"], details["cached_tokens"], usageObj["prompt_cache_hit_tokens"]} {
-		if patch.cacheReadInputTokens != 0 {
-			break
-		}
-		if value, ok := parseSSEUsageInt(alias); ok {
-			patch.cacheReadInputTokens = max(value, 0)
-			patch.hasCacheReadInput = true
-		}
-	}
-}
-
-func mergeSSEUsagePatch(usage *ClaudeUsage, patch *sseUsagePatch) {
-	if usage == nil || patch == nil {
-		return
-	}
-	if patch.eventType == "message_start" && patch.inputTokens > 0 {
-		usage.promptInputMayBeTotal = true
-	}
-	if patch.eventType == "message_delta" && patch.hasInputTokens && patch.promptTokens <= 0 && patch.promptCacheMissTokens == nil {
-		usage.promptExplicitInputTokens = max(usage.promptExplicitInputTokens, patch.inputTokens)
-	}
-
-	if patch.hasInputTokens {
-		usage.InputTokens = patch.inputTokens
-	}
-	if patch.hasCacheCreationInput && (patch.cacheCreationInputTokens > 0 || usage.CacheCreationInputTokens <= 0) {
-		usage.CacheCreationInputTokens = patch.cacheCreationInputTokens
-		usage.cacheCreationInputTokensPresent = true
-		usage.cacheCreationInputTokensFromDetails = false
-	}
-	if patch.hasCacheReadInput && (patch.cacheReadInputTokens > 0 || usage.CacheReadInputTokens <= 0) {
-		usage.CacheReadInputTokens = patch.cacheReadInputTokens
-	}
-	if patch.hasOutputTokens {
-		usage.OutputTokens = patch.outputTokens
-	}
-	if patch.hasCacheCreation5m {
-		usage.CacheCreation5mTokens = patch.cacheCreation5mTokens
-	}
-	if patch.hasCacheCreation1h {
-		usage.CacheCreation1hTokens = patch.cacheCreation1hTokens
-	}
-	if (!usage.cacheCreationInputTokensPresent || usage.cacheCreationInputTokensFromDetails || usage.CacheCreationInputTokens <= 0) && (patch.hasCacheCreation5m || patch.hasCacheCreation1h) {
-		usage.CacheCreationInputTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
-		usage.cacheCreationInputTokensFromDetails = true
-	}
-	normalizeAnthropicPromptTotal(usage, patch.promptTokens, patch.promptCacheMissTokens)
+	accumulateClaudeUsage(data, usage)
 }
 
 func parseSSEUsageInt(value any) (int, bool) {
@@ -1552,20 +1385,26 @@ func parseSSEUsageInt(value any) (int, bool) {
 // target 为 "5m" 或 "1h"。返回 true 表示发生了变更。
 func applyCacheTTLOverride(usage *ClaudeUsage, target string) bool {
 	transformExecutorIterations(usage, func(_ string, u *ClaudeUsage) { applyCacheTTLOverride(u, target) })
+	if state := usage.IterationUsage; state != nil {
+		// transformExecutorIterations has already made this settlement state private.
+		state.default5mTokens = 0
+	}
 	total := max(usage.CacheCreationInputTokens, 0)
 	if total == 0 {
-		total = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
+		total = creationSum(usage.CacheCreation5mTokens, usage.CacheCreation1hTokens, usage.CacheCreation30mTokens, usage.CacheCreation12hTokens)
 	}
+	otherTTL := usage.CacheCreation30mTokens != 0 || usage.CacheCreation12hTokens != 0
+	usage.CacheCreation30mTokens, usage.CacheCreation12hTokens = 0, 0
 	switch target {
 	case "1h":
 		if usage.CacheCreation1hTokens == total && usage.CacheCreation5mTokens == 0 {
-			return false // 已经全是 1h
+			return otherTTL // 其余 TTL 已清零
 		}
 		usage.CacheCreation1hTokens = total
 		usage.CacheCreation5mTokens = 0
 	default: // "5m"
 		if usage.CacheCreation5mTokens == total && usage.CacheCreation1hTokens == 0 {
-			return false // 已经全是 5m
+			return otherTTL // 其余 TTL 已清零
 		}
 		usage.CacheCreation5mTokens = total
 		usage.CacheCreation1hTokens = 0
@@ -1589,30 +1428,75 @@ func rewriteWireCacheCreationJSON(usageObj map[string]any, target string, hasCom
 // usageObj 是 usage JSON 对象（map[string]any）。
 func rewriteCacheCreationJSON(usageObj map[string]any, target string) bool {
 	ccObj, _ := usageObj["cache_creation"].(map[string]any)
-	if ccObj == nil {
-		return false
-	}
 	v5m, _ := parseSSEUsageInt(ccObj["ephemeral_5m_input_tokens"])
 	v1h, _ := parseSSEUsageInt(ccObj["ephemeral_1h_input_tokens"])
-	aggregate, present := parseSSEUsageInt(usageObj["cache_creation_input_tokens"])
+	v30m, _ := parseSSEUsageInt(ccObj["ephemeral_30m_input_tokens"])
+	v12h, _ := parseSSEUsageInt(ccObj["ephemeral_12h_input_tokens"])
+	for _, field := range []string{"input_tokens_details", "prompt_tokens_details"} {
+		details, _ := usageObj[field].(map[string]any)
+		writes, _ := details["cache_write_tokens_details"].(map[string]any)
+		short, _ := parseSSEUsageInt(writes["ttl_30m_tokens"])
+		long, _ := parseSSEUsageInt(writes["ttl_12h_tokens"])
+		v30m, v12h = max(v30m, short), max(v12h, long)
+		if short > 0 {
+			writes["ttl_30m_tokens"] = float64(0)
+		}
+		if long > 0 {
+			writes["ttl_12h_tokens"] = float64(0)
+		}
+	}
+	if ccObj == nil && v30m == 0 && v12h == 0 {
+		return false
+	}
+	aggregate, _ := parseSSEUsageInt(usageObj["cache_creation_input_tokens"])
 	usage := ClaudeUsage{
-		CacheCreationInputTokens:        aggregate,
-		cacheCreationInputTokensPresent: present,
-		CacheCreation5mTokens:           v5m,
-		CacheCreation1hTokens:           v1h,
+		CacheCreationInputTokens: max(aggregate, creationSum(v5m, v1h, v30m, v12h)),
+		CacheCreation5mTokens:    v5m, CacheCreation1hTokens: v1h,
+		CacheCreation30mTokens: v30m, CacheCreation12hTokens: v12h,
 	}
 	if !applyCacheTTLOverride(&usage, target) {
 		return false
 	}
+	if ccObj == nil {
+		ccObj = make(map[string]any)
+		usageObj["cache_creation"] = ccObj
+	}
 	ccObj["ephemeral_5m_input_tokens"] = float64(usage.CacheCreation5mTokens)
 	ccObj["ephemeral_1h_input_tokens"] = float64(usage.CacheCreation1hTokens)
+	for _, key := range []string{"ephemeral_30m_input_tokens", "ephemeral_12h_input_tokens"} {
+		if _, ok := ccObj[key]; ok {
+			ccObj[key] = float64(0)
+		}
+	}
 	return true
 }
 
-func rewriteResponseCacheTTL(body []byte, path string, usage *ClaudeUsage, target string) []byte {
-	if applyCacheTTLOverride(usage, target) && gjson.GetBytes(body, path).IsObject() {
-		body, _ = sjson.SetBytes(body, path+".ephemeral_5m_input_tokens", usage.CacheCreation5mTokens)
-		body, _ = sjson.SetBytes(body, path+".ephemeral_1h_input_tokens", usage.CacheCreation1hTokens)
+func rewriteResponseCacheTTL(body []byte, usagePath, target string) []byte {
+	node := gjson.GetBytes(body, usagePath)
+	if !node.IsObject() {
+		return body
+	}
+	decoder := json.NewDecoder(strings.NewReader(node.Raw))
+	decoder.UseNumber()
+	var raw map[string]any
+	if decoder.Decode(&raw) != nil || !rewriteCacheCreationJSON(raw, target) {
+		return body
+	}
+	// Set the individual counters so the upstream object's order and other
+	// fields retain their original wire representation.
+	creation, _ := raw["cache_creation"].(map[string]any)
+	for _, key := range []string{"ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens", "ephemeral_30m_input_tokens", "ephemeral_12h_input_tokens"} {
+		if value, ok := creation[key]; ok {
+			body, _ = sjson.SetBytes(body, usagePath+".cache_creation."+key, value)
+		}
+	}
+	for _, details := range []string{"input_tokens_details", "prompt_tokens_details"} {
+		for _, ttl := range []string{"ttl_30m_tokens", "ttl_12h_tokens"} {
+			field := details + ".cache_write_tokens_details." + ttl
+			if n, _ := claudeCount(node.Get(field)); n > 0 {
+				body, _ = sjson.SetBytes(body, usagePath+"."+field, 0)
+			}
+		}
 	}
 	return body
 }
@@ -1664,50 +1548,34 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	}
 
 	// 解析usage
-	var response struct {
-		Usage ClaudeUsage `json:"usage"`
+	var envelope struct {
+		Usage struct{} `json:"usage"`
 	}
-	if err := json.Unmarshal(body, &response); err != nil {
+	if err := json.Unmarshal(body, &envelope); err != nil {
 		if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 			return s.nativeMessagesNonJSONFailure(ctx, c, account, resp, body, err, mappedModel, false)
 		}
 		return nil, fmt.Errorf("parse response: %w", err)
 	}
 
-	observeClaudeIterationEvent(string(body), &response.Usage)
-	mergeRawAnthropicCacheCreationUsage(gjson.GetBytes(body, "usage"), &response.Usage)
-	normalizeAnthropicCompatiblePromptUsage(gjson.GetBytes(body, "usage"), &response.Usage)
-
-	// 兼容 Kimi cached_tokens → cache_read_input_tokens
-	if response.Usage.CacheReadInputTokens == 0 {
-		cachedTokens := gjson.GetBytes(body, "usage.cached_tokens").Int()
-		if cachedTokens > 0 {
-			response.Usage.CacheReadInputTokens = int(cachedTokens)
-			if newBody, err := sjson.SetBytes(body, "usage.cache_read_input_tokens", cachedTokens); err == nil {
-				body = newBody
-			}
+	if gjson.GetBytes(body, "usage.cache_read_input_tokens").Int() == 0 && gjson.GetBytes(body, "usage.cached_tokens").Int() > 0 {
+		if newBody, err := sjson.SetBytes(body, "usage.cache_read_input_tokens", gjson.GetBytes(body, "usage.cached_tokens").Int()); err == nil {
+			body = newBody
 		}
 	}
+	usage := parseClaudeUsageFromResponseBody(body)
 
 	// Cache TTL Override: 重写 non-streaming 响应中的 cache_creation 分类。
 	// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
 	if target, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
-		wire := response.Usage
-		if response.Usage.HasCompactionUsage() {
-			for i, row := range gjson.GetBytes(body, "usage.iterations").Array() {
-				if !row.Get("cache_creation").IsObject() {
-					continue
-				}
-				entry := ClaudeUsage{CacheCreationInputTokens: int(row.Get("cache_creation_input_tokens").Int()),
-					CacheCreation5mTokens: int(row.Get("cache_creation.ephemeral_5m_input_tokens").Int()),
-					CacheCreation1hTokens: int(row.Get("cache_creation.ephemeral_1h_input_tokens").Int())}
-				body = rewriteResponseCacheTTL(body, fmt.Sprintf("usage.iterations.%d.cache_creation", i), &entry, target)
+		if usage.HasCompactionUsage() {
+			for i := range gjson.GetBytes(body, "usage.iterations").Array() {
+				body = rewriteResponseCacheTTL(body, fmt.Sprintf("usage.iterations.%d", i), target)
 			}
+		} else {
+			applyCacheTTLOverride(usage, target)
 		}
-		body = rewriteResponseCacheTTL(body, "usage.cache_creation", &wire, target)
-		if !response.Usage.HasCompactionUsage() {
-			response.Usage = wire
-		}
+		body = rewriteResponseCacheTTL(body, "usage", target)
 	}
 
 	// 如果有模型映射，替换响应中的model字段
@@ -1731,7 +1599,7 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	// 写入响应
 	c.Data(resp.StatusCode, contentType, body)
 
-	return &response.Usage, nil
+	return usage, nil
 }
 
 // replaceModelInResponseBody 替换响应体中的model字段

@@ -70,6 +70,8 @@ func priceCompactedExecutor(usage ClaudeUsage, combined UsageTokens, perRequest 
 			message.CacheCreationTokens -= tokens.CacheCreationTokens
 			message.CacheCreation5mTokens -= tokens.CacheCreation5mTokens
 			message.CacheCreation1hTokens -= tokens.CacheCreation1hTokens
+			message.CacheCreation30mTokens -= tokens.CacheCreation30mTokens
+			message.CacheCreation12hTokens -= tokens.CacheCreation12hTokens
 			cost, err := pricePart(tokens)
 			if err != nil {
 				return nil, err

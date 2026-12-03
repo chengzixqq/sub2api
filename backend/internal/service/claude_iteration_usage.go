@@ -18,11 +18,14 @@ import (
 type ClaudeIterationUsage struct {
 	// Settlement-only snapshot before compactions and message TTL recovery.
 	originalExecutor *UsageTokens
-	Iterations       []ClaudeUsageIteration
-	Present          bool
-	Invalid          bool
-	Terminal         bool
-	AdvisorSeen      bool
+	// Part of the top-level 5m allocation came from an unclassified aggregate.
+	// Completed executor iterations may supply the lifetime of that remainder.
+	default5mTokens int
+	Iterations      []ClaudeUsageIteration
+	Present         bool
+	Invalid         bool
+	Terminal        bool
+	AdvisorSeen     bool
 }
 
 type ClaudeUsageIteration struct {
@@ -42,6 +45,10 @@ func cloneClaudeIterations(src *ClaudeIterationUsage) *ClaudeIterationUsage {
 }
 
 func (u ClaudeUsage) Clone() ClaudeUsage {
+	if u.StopDetails != nil {
+		details := *u.StopDetails
+		u.StopDetails = &details
+	}
 	if u.IterationUsage != nil {
 		u.IterationUsage = cloneClaudeIterations(u.IterationUsage)
 	}
@@ -112,7 +119,8 @@ func addCompactionUsage(u *ClaudeUsage) error {
 		if !ok {
 			return errors.New("compaction usage exceeds representable token total")
 		}
-		if t.CacheCreation5mTokens > math.MaxInt-u.CacheCreation5mTokens || t.CacheCreation1hTokens > math.MaxInt-u.CacheCreation1hTokens {
+		if t.CacheCreation5mTokens > math.MaxInt-u.CacheCreation5mTokens || t.CacheCreation1hTokens > math.MaxInt-u.CacheCreation1hTokens ||
+			t.CacheCreation30mTokens > math.MaxInt-u.CacheCreation30mTokens || t.CacheCreation12hTokens > math.MaxInt-u.CacheCreation12hTokens {
 			return errors.New("compaction cache TTL usage exceeds representable token total")
 		}
 		u.InputTokens += t.InputTokens
@@ -121,6 +129,8 @@ func addCompactionUsage(u *ClaudeUsage) error {
 		u.CacheReadInputTokens += t.CacheReadTokens
 		u.CacheCreation5mTokens += t.CacheCreation5mTokens
 		u.CacheCreation1hTokens += t.CacheCreation1hTokens
+		u.CacheCreation30mTokens += t.CacheCreation30mTokens
+		u.CacheCreation12hTokens += t.CacheCreation12hTokens
 	}
 	return nil
 }
@@ -129,24 +139,35 @@ func addCompactionUsage(u *ClaudeUsage) error {
 // message_start's TTL breakdown at the top level. Recover missing detail from
 // message iterations once their aggregate matches the final executor usage.
 func fillCompactionMessageCacheTTL(u *ClaudeUsage) {
-	if u.CacheCreation5mTokens < 0 || u.CacheCreation1hTokens < 0 ||
-		u.CacheCreation5mTokens >= u.CacheCreationInputTokens-u.CacheCreation1hTokens {
+	reported5m := u.CacheCreation5mTokens - min(u.CacheCreation5mTokens, u.IterationUsage.default5mTokens)
+	if creationSum(reported5m, u.CacheCreation1hTokens, u.CacheCreation30mTokens, u.CacheCreation12hTokens) >= u.CacheCreationInputTokens {
 		return
 	}
 	raw := *u
 	raw.CacheCreation5mTokens, raw.CacheCreation1hTokens = 0, 0
+	raw.CacheCreation30mTokens, raw.CacheCreation12hTokens = 0, 0
 	if !claudeExecutorIterationsComplete(raw) {
 		return
 	}
-	var short, long int
+	var five, hour, thirty, twelve int
 	for _, entry := range u.IterationUsage.Iterations {
 		if entry.Type == "message" {
-			short += entry.Usage.CacheCreation5mTokens
-			long += entry.Usage.CacheCreation1hTokens
+			five += entry.Usage.CacheCreation5mTokens
+			hour += entry.Usage.CacheCreation1hTokens
+			thirty += entry.Usage.CacheCreation30mTokens
+			twelve += entry.Usage.CacheCreation12hTokens
 		}
 	}
-	if short >= u.CacheCreation5mTokens && long >= u.CacheCreation1hTokens {
-		u.CacheCreation5mTokens, u.CacheCreation1hTokens = short, long
+	if five < reported5m || hour < u.CacheCreation1hTokens || thirty < u.CacheCreation30mTokens || twelve < u.CacheCreation12hTokens {
+		return
+	}
+	u.CacheCreation5mTokens, u.CacheCreation1hTokens = five, hour
+	u.CacheCreation30mTokens, u.CacheCreation12hTokens = thirty, twelve
+	if u.IterationUsage.default5mTokens > 0 {
+		u.CacheCreation5mTokens = u.CacheCreationInputTokens - hour - thirty - twelve
+		state := *u.IterationUsage
+		state.default5mTokens = u.CacheCreation5mTokens - five
+		u.IterationUsage = &state
 	}
 }
 
@@ -183,22 +204,10 @@ func observeClaudeIterationEvent(data string, usage *ClaudeUsage) {
 		return
 	}
 	event := gjson.Parse(data)
+	observeClaudeStop(event, usage)
 	node := event.Get("usage")
 	if event.Get("type").String() == "message_start" {
 		node = event.Get("message.usage")
-	}
-	// Keep TTL detail in compatibility paths whose typed usage schema only
-	// retains the aggregate cache counter.
-	if cache := node.Get("cache_creation"); cache.IsObject() {
-		for _, field := range []struct {
-			name string
-			dst  *int
-		}{{"ephemeral_5m_input_tokens", &usage.CacheCreation5mTokens}, {"ephemeral_1h_input_tokens", &usage.CacheCreation1hTokens}} {
-			v := cache.Get(field.name)
-			if n, err := strconv.ParseInt(v.Raw, 10, strconv.IntSize); v.Type == gjson.Number && err == nil && n >= 0 {
-				*field.dst = int(n)
-			}
-		}
 	}
 	observeClaudeIterationUsage(node, usage)
 	typ := event.Get("type").String()
@@ -254,6 +263,7 @@ func observeClaudeIterationUsage(node gjson.Result, usage *ClaudeUsage) {
 			{"input_tokens", &entry.Usage.InputTokens, true}, {"output_tokens", &entry.Usage.OutputTokens, true},
 			{"cache_creation_input_tokens", &entry.Usage.CacheCreationTokens, false}, {"cache_read_input_tokens", &entry.Usage.CacheReadTokens, false},
 			{"cache_creation.ephemeral_5m_input_tokens", &entry.Usage.CacheCreation5mTokens, false}, {"cache_creation.ephemeral_1h_input_tokens", &entry.Usage.CacheCreation1hTokens, false},
+			{"cache_creation.ephemeral_30m_input_tokens", &entry.Usage.CacheCreation30mTokens, false}, {"cache_creation.ephemeral_12h_input_tokens", &entry.Usage.CacheCreation12hTokens, false},
 		}
 		for _, f := range fields {
 			v := item.Get(f.name)
@@ -267,16 +277,19 @@ func observeClaudeIterationUsage(node gjson.Result, usage *ClaudeUsage) {
 			}
 			*f.dst = int(n)
 		}
-		if entry.Usage.CacheCreation5mTokens > math.MaxInt-entry.Usage.CacheCreation1hTokens {
-			valid = false
-		} else {
-			cacheTotal := entry.Usage.CacheCreation5mTokens + entry.Usage.CacheCreation1hTokens
-			if !item.Get("cache_creation_input_tokens").Exists() {
-				entry.Usage.CacheCreationTokens = cacheTotal
-			}
-			if cacheTotal > entry.Usage.CacheCreationTokens {
+		cacheTotal := 0
+		for _, n := range [...]int{entry.Usage.CacheCreation5mTokens, entry.Usage.CacheCreation1hTokens, entry.Usage.CacheCreation30mTokens, entry.Usage.CacheCreation12hTokens} {
+			if n > math.MaxInt-cacheTotal {
 				valid = false
+				break
 			}
+			cacheTotal += n
+		}
+		if !item.Get("cache_creation_input_tokens").Exists() {
+			entry.Usage.CacheCreationTokens = cacheTotal
+		}
+		if cacheTotal > entry.Usage.CacheCreationTokens {
+			valid = false
 		}
 		if _, ok := remainingClaudeTokens(math.MaxInt, entry.Usage); !ok {
 			valid = false
@@ -288,7 +301,8 @@ func observeClaudeIterationUsage(node gjson.Result, usage *ClaudeUsage) {
 			}
 			before, after := prev.Usage, entry.Usage
 			if after.InputTokens < before.InputTokens || after.OutputTokens < before.OutputTokens || after.CacheCreationTokens < before.CacheCreationTokens ||
-				after.CacheReadTokens < before.CacheReadTokens || after.CacheCreation5mTokens < before.CacheCreation5mTokens || after.CacheCreation1hTokens < before.CacheCreation1hTokens {
+				after.CacheReadTokens < before.CacheReadTokens || after.CacheCreation5mTokens < before.CacheCreation5mTokens || after.CacheCreation1hTokens < before.CacheCreation1hTokens ||
+				after.CacheCreation30mTokens < before.CacheCreation30mTokens || after.CacheCreation12hTokens < before.CacheCreation12hTokens {
 				valid = false
 			}
 		}
@@ -335,7 +349,7 @@ func claudeIterationsMatchAggregate(u ClaudeUsage, includesCompactions bool) boo
 	}
 	var sums [8]int
 	limits := [8]int{u.InputTokens, u.OutputTokens, u.CacheCreationInputTokens, u.CacheReadInputTokens, u.CacheCreation5mTokens, u.CacheCreation1hTokens, u.CacheCreation30mTokens, u.CacheCreation12hTokens}
-	checkClaudeTTL := u.CacheCreation5mTokens > 0 || u.CacheCreation1hTokens > 0
+	checkClaudeTTL := u.CacheCreation5mTokens > s.default5mTokens || u.CacheCreation1hTokens > 0
 	checkOpenAITTL := u.CacheCreation30mTokens > 0 || u.CacheCreation12hTokens > 0
 	if !checkClaudeTTL {
 		limits[4], limits[5] = u.CacheCreationInputTokens, u.CacheCreationInputTokens
@@ -367,6 +381,10 @@ func claudeIterationsMatchAggregate(u ClaudeUsage, includesCompactions bool) boo
 	}
 	if !checkClaudeTTL {
 		sums[4], sums[5] = limits[4], limits[5]
+	} else if sums[4] >= limits[4]-s.default5mTokens {
+		// An unclassified 5m remainder need not appear as a reported TTL
+		// in the executor iterations. The aggregate is still checked below.
+		sums[4] = limits[4]
 	}
 	if !checkOpenAITTL {
 		sums[6], sums[7] = limits[6], limits[7]

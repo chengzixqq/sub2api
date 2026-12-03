@@ -26,6 +26,7 @@ const (
 // separate from the final outbound request tier until usage recording resolves
 // the billable tier for the selected credential protocol.
 type upstreamResponseModelObserver struct {
+	meter    *StreamOutputMeter
 	first    string
 	terminal string
 	conflict bool
@@ -69,6 +70,11 @@ func normalizeObservedUpstreamResponseModel(model string) string {
 }
 
 func (o *upstreamResponseModelObserver) ObserveOpenAI(payload []byte, eventType string) {
+	o.outputMeter().observeOpenAI(payload, eventType)
+	o.observeOpenAIMetadata(payload, eventType)
+}
+
+func (o *upstreamResponseModelObserver) observeOpenAIMetadata(payload []byte, eventType string) {
 	model := firstValidTrimmedGJSONString(payload, "response.model", "model")
 	terminal := isUpstreamResponseModelTerminalEvent(eventType)
 	o.Observe(model, terminal)
@@ -88,6 +94,11 @@ func (o *upstreamResponseModelObserver) ObserveOpenAI(payload []byte, eventType 
 }
 
 func (o *upstreamResponseModelObserver) ObserveAnthropic(payload []byte) {
+	o.outputMeter().observeAnthropic(payload)
+	o.observeAnthropicMetadata(payload)
+}
+
+func (o *upstreamResponseModelObserver) observeAnthropicMetadata(payload []byte) {
 	model := firstValidTrimmedGJSONString(payload, "message.model", "model")
 	o.Observe(model, false)
 	// usage.speed travels with the message object (message_start in streams,
@@ -160,6 +171,11 @@ func normalizeObservedAnthropicSpeed(raw string) string {
 }
 
 func (o *upstreamResponseModelObserver) ObserveGemini(payload []byte) {
+	o.outputMeter().observeGemini(payload)
+	o.observeGeminiMetadata(payload)
+}
+
+func (o *upstreamResponseModelObserver) observeGeminiMetadata(payload []byte) {
 	model := firstValidTrimmedGJSONString(
 		payload,
 		"modelVersion",
@@ -186,7 +202,7 @@ func (o *upstreamResponseModelObserver) Conflict() bool {
 }
 
 func beginUpstreamResponseModelObservation(c *gin.Context) *upstreamResponseModelObserver {
-	observer := &upstreamResponseModelObserver{}
+	observer := &upstreamResponseModelObserver{meter: lookupStreamOutputMeter(c)}
 	if c != nil {
 		c.Set(upstreamResponseModelObserverContextKey, observer)
 	}

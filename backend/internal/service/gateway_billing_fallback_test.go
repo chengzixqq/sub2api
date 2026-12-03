@@ -51,6 +51,15 @@ func TestDecideFailureBilling(t *testing.T) {
 			wantProv: BillingProvenanceFailedEstimated, wantReason: "interrupted_stream",
 		},
 		{
+			name: "rate limited after an accepted prelude is billable",
+			in: FailureBillingInput{
+				Err:                   &UpstreamFailoverError{StatusCode: 429, Scope: GatewayFailureScopeAccount},
+				EstimatedPromptTokens: 900, UpstreamAccepted: true,
+			},
+			wantBillable: true, wantIn: 900, wantOut: 1,
+			wantProv: BillingProvenanceFailedEstimated, wantReason: "accepted_no_output",
+		},
+		{
 			name: "upstream usage is trusted verbatim",
 			in: FailureBillingInput{
 				Usage:                 ClaudeUsage{InputTokens: 1200, OutputTokens: 340},

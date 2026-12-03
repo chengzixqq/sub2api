@@ -69,19 +69,7 @@ func openAIFailureUsageFromDecision(d service.FailureBillingDecision) service.Op
 
 // openAIFailureSink 把失败计费决策落成 OpenAI 家族的 OpenAIRecordUsageInput，
 // 复用与成功路径完全相同的 RecordUsage 计费管线，不新增第二套费用计算。
-// 它是 claudeFailureSink 的同构体，四点差异：
-//
-//  1. 用 OpenAIRecordUsageInput / OpenAIForwardResult（不是 Claude 家族的
-//     RecordUsageInput / ForwardResult）；
-//  2. ClaudeUsage → OpenAIUsage 按同名字段直映（InputTokens / OutputTokens /
-//     CacheReadInputTokens / CacheCreationInputTokens）；
-//  3. 提交走 h.submitOpenAIUsageRecordTask（比 Claude 家族的 submitUsageRecordTask
-//     多一个 result 形参：result.ImageCount > 0 时改用 mandatory 池，池满同步兜底）；
-//  4. 该家族用局部 lastFailoverErr 变量而非 FailoverState，与 guard 无关。
-//
-// 已知偏差（少算方向，按「宁可少算，不可多算」接受）：本 sink 构造的 result 的
-// ImageCount 恒为 0，因此失败的图片请求不会按张计费——图片端点的失败结算只可能
-// 落到「上游给了真实 token usage」或「零成本行」，绝不会凭空按张收钱。
+// 所有失败记录都使用 mandatory 提交，队列满时同步结算。
 func (h *OpenAIGatewayHandler) openAIFailureSink(
 	c *gin.Context, p openAIFailureSinkParams,
 ) failureSettlementSink {
@@ -131,9 +119,10 @@ func (h *OpenAIGatewayHandler) openAIFailureSink(
 			ImageSizeBreakdown:            cloneOpenAIFailureImageSizeBreakdown(d.ImageSizeBreakdown),
 			Usage:                         openAIFailureUsageFromDecision(d),
 		}
-		// Flush() 与本闭包本体都同步跑在请求 goroutine 内（由 defer 触发，
-		// 尚未进入下面的 worker 池闭包），此时访问 c 仍然安全。
-		upstreamEndpoint := resolveOpenAIUpstreamEndpoint(c, account, nil)
+		upstreamEndpoint := d.UpstreamEndpoint
+		if !d.AttributionCaptured {
+			upstreamEndpoint = resolveOpenAIUpstreamEndpoint(c, account, nil)
+		}
 		logger.FromContext(c.Request.Context()).Warn("openai.failure_billed",
 			zap.String("component", component),
 			zap.String("reason", d.Reason),
@@ -143,7 +132,7 @@ func (h *OpenAIGatewayHandler) openAIFailureSink(
 			zap.Int("search_count", d.SearchCount),
 			zap.Int("image_count", d.ImageCount),
 		)
-		h.submitOpenAIUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
+		h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 				BillStandaloneImageInput: p.BillStandaloneImageInput,
 

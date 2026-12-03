@@ -56,75 +56,18 @@ func (s *GatewayService) mergeNativeMessagesErrorUsage(data string, usage *Claud
 		}
 		markerEvent["message"] = markerMessage
 	}
-	explicitInput := usage.promptExplicitInputTokens
-	priorInput := usage.InputTokens
-	if !usage.promptTotalPresent && !usage.promptInputMayBeTotal {
-		explicitInput = max(explicitInput, usage.InputTokens)
-	}
-	promptTotal := 0
-	hasPromptTotal := usage.promptTotalPresent
-	if hasPromptTotal {
-		promptTotal = usage.promptTotalTokens
-	}
-	var incomingInput, cacheMiss int
-	hasCacheMiss := false
 	for _, node := range []any{event["usage"], message["usage"], errorObject["usage"]} {
 		usageObject, ok := node.(map[string]any)
 		if !ok {
 			continue
 		}
-		previous := *usage
 		wrapped := map[string]any{"type": "message_delta", "usage": usageObject}
 		if raw, err := json.Marshal(wrapped); err == nil {
-			observeClaudeIterationEvent(string(raw), usage)
-		}
-		patch := s.extractSSEUsagePatch(wrapped)
-		if patch != nil {
-			patch.eventType = ""
-			if patch.hasInputTokens {
-				incomingInput = max(incomingInput, patch.inputTokens)
-			}
-			if patch.promptTokens > 0 {
-				promptTotal = max(promptTotal, patch.promptTokens)
-				hasPromptTotal = true
-			}
-			if patch.promptCacheMissTokens != nil {
-				cacheMiss = max(cacheMiss, *patch.promptCacheMissTokens)
-				hasCacheMiss = true
-			}
-		}
-		mergeSSEUsagePatch(usage, patch)
-		usage.OutputTokens = max(previous.OutputTokens, usage.OutputTokens)
-		usage.CacheReadInputTokens = max(previous.CacheReadInputTokens, usage.CacheReadInputTokens)
-		usage.CacheCreation5mTokens = max(previous.CacheCreation5mTokens, usage.CacheCreation5mTokens)
-		usage.CacheCreation1hTokens = max(previous.CacheCreation1hTokens, usage.CacheCreation1hTokens)
-		if !previous.cacheCreationInputTokensFromDetails && previous.CacheCreationInputTokens > 0 && previous.CacheCreationInputTokens > usage.CacheCreationInputTokens {
-			usage.CacheCreationInputTokens = previous.CacheCreationInputTokens
-			usage.cacheCreationInputTokensPresent = previous.cacheCreationInputTokensPresent
-			usage.cacheCreationInputTokensFromDetails = false
-		}
-		if usage.cacheCreationInputTokensFromDetails {
-			usage.CacheCreationInputTokens = max(usage.CacheCreationInputTokens, usage.CacheCreation5mTokens+usage.CacheCreation1hTokens)
+			accumulateClaudeUsage(string(raw), usage)
 		}
 	}
 	if raw, err := json.Marshal(markerEvent); err == nil {
 		observeClaudeIterationEvent(string(raw), usage)
-	}
-	// Resolve a prompt total only after all locations have contributed cache
-	// usage. An intermediate derived input is not an independently observed
-	// cumulative count and must not prevent the cache deduction.
-	switch {
-	case hasCacheMiss:
-		usage.promptTotalPresent = false
-		usage.promptExplicitInputTokens = max(explicitInput, cacheMiss)
-		usage.InputTokens = max(explicitInput, cacheMiss)
-	case hasPromptTotal:
-		usage.promptTotalTokens = promptTotal
-		usage.promptTotalPresent = true
-		usage.promptExplicitInputTokens = explicitInput
-		usage.InputTokens = max(explicitInput, promptTotal-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0)
-	default:
-		usage.InputTokens = max(explicitInput, priorInput, incomingInput)
 	}
 }
 
@@ -195,7 +138,7 @@ func (s *GatewayService) readNativeMessagesBody(c *gin.Context, resp *http.Respo
 		}
 	})
 	if err == nil {
-		observer.ObserveAnthropic(body)
+		observer.observeAnthropicMetadata(body)
 	}
 	return body, partialUsage, err
 }

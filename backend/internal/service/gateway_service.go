@@ -669,6 +669,8 @@ func (r *AccountSelectionResult) ProfitGateActive() bool {
 
 // ClaudeUsage 表示Claude API返回的usage信息
 type ClaudeUsage struct {
+	StopReason  string             `json:"-"`
+	StopDetails *ClaudeStopDetails `json:"-"`
 	// IterationUsage retains cumulative server-side sub-inference snapshots.
 	// It is never serialized into client responses by the billing path.
 	IterationUsage           *ClaudeIterationUsage `json:"-"`
@@ -695,12 +697,17 @@ type ClaudeUsage struct {
 
 	cacheCreationInputTokensPresent     bool
 	cacheCreationInputTokensFromDetails bool
+	creationSnapshots                   claudeCreationSnapshots
 	promptTotalTokens                   int
 	promptTotalPresent                  bool
+	promptMissPresent                   bool
 	// Independently observed uncached input is retained for error settlement.
 	promptExplicitInputTokens int
-	// Some providers report total prompt input in message_start.
-	promptInputMayBeTotal bool
+	promptCacheMissTokens     int
+	// Retain the unnormalized snapshot when aliases cannot account for a deduction.
+	promptReportedInputTokens int
+	nextReportedInputTokens   int
+	missFrameInputTokens      int
 }
 
 // ForwardResult 转发结果

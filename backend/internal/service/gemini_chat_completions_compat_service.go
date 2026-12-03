@@ -275,7 +275,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 			responseErr = err
 		}
 	} else if useUpstreamStream {
-		collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, account.Type == AccountTypeOAuth)
+		collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, account.Type == AccountTypeOAuth, lookupStreamOutputMeter(c))
 		if err != nil {
 			usage = usageObj
 			responseErr = s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
@@ -662,6 +662,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 
 					var geminiResp map[string]any
 					if err := json.Unmarshal(rawBytes, &geminiResp); err == nil {
+						lookupStreamOutputMeter(c).observeGemini(rawBytes)
 						if geminiCompatStreamHasContent(rawBytes) {
 							c.Set(GatewayUpstreamDeliveredKey, true)
 							if firstTokenMs == nil {

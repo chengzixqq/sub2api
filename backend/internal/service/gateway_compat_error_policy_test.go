@@ -271,7 +271,7 @@ func TestAnthropicCompatErrorPreservesObservedInputUsage(t *testing.T) {
 		{"delta input before error prompt", `{}`, `{"input_tokens":25}`, `{"prompt_tokens":100,"cached_tokens":90}`, 25},
 		{"delta input before ordinary prompt", `{}`, `{"input_tokens":25}` + "\n" + `{"prompt_tokens":100}`, `{"cached_tokens":90}`, 25},
 		{"cache miss before ordinary prompt", `{}`, `{"prompt_cache_miss_tokens":25}` + "\n" + `{"prompt_tokens":100}`, `{"cached_tokens":90}`, 25},
-		{"cache miss overrides delta input", `{}`, `{"input_tokens":100,"prompt_cache_miss_tokens":25}`, `{"prompt_tokens":100,"cached_tokens":90}`, 25},
+		{"later billed read accounts for the earlier miss", `{}`, `{"input_tokens":100,"prompt_cache_miss_tokens":25}`, `{"prompt_tokens":100,"cached_tokens":90}`, 25},
 		{"delta input with prompt may be total", `{}`, `{"input_tokens":100,"prompt_tokens":100}`, `{"cached_tokens":90}`, 10},
 	} {
 		for _, chat := range []bool{false, true} {

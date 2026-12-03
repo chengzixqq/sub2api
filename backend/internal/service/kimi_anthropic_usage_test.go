@@ -258,7 +258,7 @@ func TestMergeAnthropicUsagePreservesCacheCreationBreakdownPresence(t *testing.T
 	mergeAnthropicUsage(usage, later)
 
 	require.Equal(t, 2, usage.CacheCreation5mTokens)
-	require.Equal(t, 0, usage.CacheCreation1hTokens)
-	require.Equal(t, 2, usage.CacheCreationInputTokens)
+	require.Equal(t, 3, usage.CacheCreation1hTokens)
+	require.Equal(t, 5, usage.CacheCreationInputTokens)
 	require.Equal(t, 7, usage.OutputTokens)
 }

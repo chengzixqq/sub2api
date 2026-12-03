@@ -145,7 +145,7 @@ func TestGatewayCompatibilityHandlers_StreamUsageRecordedOnceWithTerminalEvent(t
 			wantOutput int
 		}{
 			{name: "complete", completion: compatStreamUsageCompletion, wantOutput: 7},
-			{name: "idle_before_message_stop", wantOutput: 1},
+			{name: "idle_before_message_stop", wantOutput: 4},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				successMarker, failureMarker := compatStreamUsageMarkers(endpoint)
@@ -224,8 +224,36 @@ func TestGatewayCompatibilityHandlers_UpstreamErrorEventSettlesObservedUsageOnce
 			defer run.billingRepo.mu.Unlock()
 			require.Len(t, run.billingRepo.commands, 1, "failure guard must settle observed usage exactly once")
 			require.Equal(t, 12, run.billingRepo.commands[0].InputTokens)
-			require.Equal(t, 1, run.billingRepo.commands[0].OutputTokens)
+			require.Equal(t, 4, run.billingRepo.commands[0].OutputTokens)
 			require.Len(t, run.usageRepo.created, 1)
+		})
+	}
+}
+
+func TestGatewayCompatibilityHandlers_KeepNativeInputWithoutPromptTotal(t *testing.T) {
+	for _, endpoint := range []string{"chat/completions", "responses"} {
+		t.Run(endpoint, func(t *testing.T) {
+			stream := strings.Replace(compatStreamUsagePartialStream, `"input_tokens":12`, `"input_tokens":100`, 1) + strings.Replace(compatStreamUsageCompletion, `"output_tokens":7`, `"input_tokens":50,"cache_read_input_tokens":30,"cache_creation_input_tokens":20,"output_tokens":7`, 1)
+			run := runCompatStreamUsageHandler(t, endpoint, stream, true)
+			run.billingRepo.mu.Lock()
+			defer run.billingRepo.mu.Unlock()
+			require.Len(t, run.billingRepo.commands, 1)
+			require.Equal(t, 100, run.billingRepo.commands[0].InputTokens)
+			require.Len(t, run.usageRepo.created, 1)
+		})
+	}
+}
+
+func TestGatewayCompatibilityHandlers_ZeroUsageCannotEraseDeliveredContent(t *testing.T) {
+	for _, endpoint := range []string{"chat/completions", "responses"} {
+		t.Run(endpoint, func(t *testing.T) {
+			stream := strings.Replace(compatStreamUsagePartialStream, `"input_tokens":12,"output_tokens":1`, `"input_tokens":0,"output_tokens":0`, 1) + "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":0}}\n\n"
+			run := runCompatStreamUsageHandler(t, endpoint, stream, true)
+			run.billingRepo.mu.Lock()
+			defer run.billingRepo.mu.Unlock()
+			require.Len(t, run.billingRepo.commands, 1)
+			require.Positive(t, run.billingRepo.commands[0].InputTokens)
+			require.GreaterOrEqual(t, run.billingRepo.commands[0].OutputTokens, 2)
 		})
 	}
 }

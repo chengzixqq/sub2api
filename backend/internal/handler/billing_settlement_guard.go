@@ -10,6 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -18,6 +19,11 @@ import (
 type failureSettlementSink func(service.FailureBillingDecision, *service.Account)
 
 type guardDeps struct {
+	attemptContext     *gin.Context
+	openAIFamily       bool
+	captureAttribution func(*service.Account) service.FailureBillingAttribution
+	meter              func() service.StreamOutputMeterSnapshot
+	attemptBase        string
 	// estimatedPromptTokens 惰性求值：估算要扫描整个请求体（180KB body 实测
 	// 15.5 ms/op、12.1 MB、216106 allocs/op），绝大多数请求是成功的，不该在
 	// 热路径上无条件付这个成本。只有真的走到失败兜底计费时才调用。nil 按 0 处理。
@@ -55,11 +61,15 @@ func failureBillingUpstreamUsageOnlySnapshot(ctx context.Context, settings *serv
 // 因此改为请求内注册一次 defer：无论从哪个 return 退出都必然执行，新增早退点
 // 默认被覆盖而不是默认漏钱。
 type billingSettlementGuard struct {
-	deps    guardDeps
-	settled bool
-	flushed bool
-	account *service.Account
-	ferr    *service.UpstreamFailoverError
+	deps            guardDeps
+	snapshot        service.StreamOutputMeterSnapshot
+	videoCount      int
+	pendingAttempts []pendingBillingAttempt
+	attemptSink     failureSettlementSink
+	settled         bool
+	flushed         bool
+	account         *service.Account
+	ferr            *service.UpstreamFailoverError
 
 	// forwardErr 是 Forward 返回的原始错误快照（含非 UpstreamFailoverError）。
 	// 计费判定本身只用 ferr + outputStarted，这里留原始错误是为了排查
@@ -83,6 +93,7 @@ type billingSettlementGuard struct {
 	imageSizeBreakdown map[string]int
 	clientDisconnect   bool
 	billingMetadata    service.FailureBillingMetadata
+	attribution        service.FailureBillingAttribution
 
 	// Search calls are real upstream work and may be charged on every retry.
 	// Token usage intentionally remains attempt-scoped, while search calls are
@@ -102,16 +113,40 @@ type billingSearchAttemptSnapshot struct {
 }
 
 func newBillingSettlementGuard(deps guardDeps) *billingSettlementGuard {
+	if c := deps.attemptContext; c != nil {
+		deps.resetAttemptOutput = billingAttemptOutputReset(c)
+		deps.meter = func() service.StreamOutputMeterSnapshot { return service.StreamOutputMeterFor(c).Snapshot() }
+		if c.Request != nil {
+			deps.attemptBase = service.FailureBillingAttemptBase(c.Request.Context())
+		}
+		openAIFamily := deps.openAIFamily
+		deps.captureAttribution = func(account *service.Account) service.FailureBillingAttribution {
+			endpoint := GetUpstreamEndpoint(c, account.Platform)
+			if openAIFamily {
+				endpoint = resolveOpenAIUpstreamEndpoint(c, account, nil)
+			}
+			return service.FailureBillingAttribution{AttributionCaptured: true, UpstreamEndpoint: endpoint, RequestedPublicModel: clientRequestedModel(c, "")}
+		}
+		deps.attemptContext = nil
+	}
+	if deps.attemptBase == "" {
+		deps.attemptBase = service.FailureBillingAttemptBase(context.Background())
+	}
+	deps.attemptBase += ":" + uuid.NewString()
 	return &billingSettlementGuard{deps: deps}
 }
 
 // ObserveAttempt 在转发循环内每次选定账号后调用。
 func (g *billingSettlementGuard) ObserveAttempt(account *service.Account) {
 	if g != nil {
+		g.stashAttemptSettlement()
+		g.snapshot = service.StreamOutputMeterSnapshot{}
+		g.videoCount = 0
 		if g.deps.resetAttemptOutput != nil {
 			g.deps.resetAttemptOutput()
 		}
 		g.account = account
+		g.attemptSink = g.deps.sink
 		g.ferr = nil
 		g.forwardErr = nil
 		g.outputStarted = false
@@ -130,6 +165,7 @@ func (g *billingSettlementGuard) ObserveAttempt(account *service.Account) {
 		g.imageSizeBreakdown = nil
 		g.clientDisconnect = false
 		g.billingMetadata = service.FailureBillingMetadata{}
+		g.attribution = service.FailureBillingAttribution{}
 		g.attemptNo++
 		g.attemptSearchCount = 0
 		g.attemptNativeSearchCount = 0
@@ -139,6 +175,7 @@ func (g *billingSettlementGuard) ObserveAttempt(account *service.Account) {
 func billingAttemptOutputReset(c *gin.Context) func() {
 	return func() {
 		if c != nil {
+			service.ResetStreamOutputMeter(c)
 			c.Set(service.GatewayUpstreamDeliveredKey, false)
 		}
 	}
@@ -164,6 +201,12 @@ func (g *billingSettlementGuard) ObserveForwardOutcome(err error, outputStarted 
 	if g == nil {
 		return
 	}
+	if g.deps.meter != nil {
+		g.snapshot = g.deps.meter()
+	}
+	if g.deps.captureAttribution != nil && g.account != nil {
+		g.attribution = g.deps.captureAttribution(g.account)
+	}
 	g.forwardErr = err
 	g.outputStarted = outputStarted || g.responseDelivered
 	if errors.Is(err, context.Canceled) {
@@ -177,8 +220,7 @@ func (g *billingSettlementGuard) ObserveForwardOutcome(err error, outputStarted 
 }
 
 // ObservePartialUsage stages usage observed during the current attempt. A
-// subsequent ObserveAttempt replaces it, so only the final exhausted attempt
-// can reach failure settlement.
+// subsequent ObserveAttempt freezes reported work under a separate billing ID.
 func (g *billingSettlementGuard) ObservePartialUsage(usage service.ClaudeUsage) {
 	if g != nil {
 		g.usage = usage.Clone()
@@ -228,6 +270,7 @@ func (g *billingSettlementGuard) ObserveOpenAIForwardResult(result *service.Open
 		ImageCacheReadTokens:     result.Usage.ImageCacheReadTokens,
 		ImageOutputTokens:        result.Usage.ImageOutputTokens,
 	})
+	g.videoCount = result.VideoCount
 	g.responseDelivered = false
 	g.reportedOutputFloor = 0
 	floorWithoutDelivery := result.Usage.ReportedOutputFloor > 0 && !result.Usage.RetainedAfterZero
@@ -334,7 +377,7 @@ func logBillingSearchAttempt(log *zap.Logger, accountID int64, snapshot billingS
 // 错误事件帧」(gateway_upstream_response.go 的 stream_timeout/stream_read_error 等 sendErrorEvent
 // 写入点，以及 keepalive ping)，用字节启发式必然把后者误判成投递，导致挂死、零投递的上游请求也被
 // 按整个估算 prompt 计费。
-// 标记默认 false：任何未打标记的路径都按「未投递」处理，方向是少算，与「宁可少算，不可多算」同侧。
+// 此标记仅描述投递；上游接受、部分用量及终态用量由 guard 独立观察。
 func forwardDeliveredStreamContent(c *gin.Context) bool {
 	if c == nil {
 		return false
@@ -346,7 +389,22 @@ func forwardDeliveredStreamContent(c *gin.Context) bool {
 // snapshot. Scheduling, probe observation and client bytes use the upstream
 // result. The caller submits the same single usage record as before.
 func (g *billingSettlementGuard) openAISettlementResult(result *service.OpenAIForwardResult) (*service.OpenAIForwardResult, *string) {
-	if result == nil || g.deps.upstreamUsageOnly {
+	if result == nil {
+		return nil, nil
+	}
+	if g.forwardErr != nil && hasFailureBillingUsage(g.usage) && !result.Usage.RetainedAfterZero {
+		in := g.failureBillingInput()
+		if !in.UpstreamUsageOnly {
+			g.addEstimateInputs(&in)
+		}
+		d := service.DecideFailureBilling(in)
+		billed := *result
+		billed.Usage.InputTokens = max(billed.Usage.InputTokens, d.Usage.InputTokens)
+		billed.Usage.OutputTokens = max(billed.Usage.OutputTokens, d.Usage.OutputTokens)
+		provenance := string(d.Provenance)
+		return &billed, &provenance
+	}
+	if g.deps.upstreamUsageOnly {
 		return result, nil
 	}
 	retained := result.Usage.RetainedAfterZero && result.ClientContentDelivered && g.account != nil && !g.account.IsAnthropic()
@@ -355,6 +413,12 @@ func (g *billingSettlementGuard) openAISettlementResult(result *service.OpenAIFo
 	}
 	in := service.FailureBillingInput{OutputStarted: true}
 	g.addEstimateInputs(&in)
+	if retained {
+		// An empty terminal was already classified as a placeholder by the
+		// OpenAI parser. Preserve its ordinary-token floor and media subsets.
+		in.TerminalUsageSeen = false
+		in.ReportedPartialOutput = 0
+	}
 	return estimatedOpenAISettlementResult(result, in, g.reportedOutputFloor, g.forwardErr)
 }
 
@@ -378,6 +442,10 @@ func estimatedOpenAISettlementResult(result *service.OpenAIForwardResult, in ser
 }
 
 func (g *billingSettlementGuard) addEstimateInputs(in *service.FailureBillingInput) {
+	in.MeteredOutputTokens = g.snapshot.MeteredOutputTokens
+	in.ReportedPartialOutput = g.snapshot.ReportedPartialOutput
+	in.UpstreamAccepted = g.snapshot.Accepted
+	in.TerminalUsageSeen = g.snapshot.TerminalUsageSeen && g.snapshot.ReportedPartialOutput > 0
 	if g.deps.estimatedPromptTokens != nil {
 		in.EstimatedPromptTokens = g.deps.estimatedPromptTokens()
 	}
@@ -389,19 +457,24 @@ func (g *billingSettlementGuard) addEstimateInputs(in *service.FailureBillingInp
 // MarkSettled 由成功路径调用，表示已提交正常 RecordUsage。
 func (g *billingSettlementGuard) MarkSettled() {
 	if g != nil {
+		g.flushAttempts()
 		g.settled = true
 	}
 }
 
 // Flush 以 defer 方式调用。幂等。
 func (g *billingSettlementGuard) Flush() {
-	if g == nil || g.settled || g.flushed {
+	if g == nil || g.flushed {
 		return
 	}
 	g.flushed = true
+	g.flushAttempts()
+	if g.settled {
+		return
+	}
 
 	// 从未选到账号 = 从未接触上游，上游不会计费。
-	if g.account == nil || g.deps.sink == nil {
+	if g.account == nil || g.attemptSink == nil {
 		return
 	}
 
@@ -411,30 +484,11 @@ func (g *billingSettlementGuard) Flush() {
 	// 反过来不能简化成「ferr == nil 一律不计费」：gateway_forward.go:846
 	// 是流式已开始后中断的路径，ferr 为 nil 但上游已经投递过 token，
 	// 那是本特性最该计费的场景，由 outputStarted 兜住。
-	if g.ferr == nil && !g.outputStarted && !g.clientDisconnect && !hasFailureBillingUsage(g.usage) && g.imageCount == 0 && g.cumulativeSearchCount == 0 && g.cumulativeNativeSearchCount == 0 && g.reportedOutputFloor <= 0 {
+	if !g.snapshot.Accepted && g.snapshot.ReportedPartialOutput == 0 && g.ferr == nil && !g.outputStarted && !g.clientDisconnect && !hasFailureBillingUsage(g.usage) && g.imageCount == 0 && g.cumulativeSearchCount == 0 && g.cumulativeNativeSearchCount == 0 && g.reportedOutputFloor <= 0 {
 		return
 	}
 
-	in := service.FailureBillingInput{
-		FailureBillingMetadata: g.billingMetadata,
-		RequestID:              g.requestID,
-		BillingModel:           g.billingModel,
-		UpstreamModel:          g.upstreamModel,
-		Usage:                  g.usage,
-		SearchCount:            g.cumulativeSearchCount,
-		NativeSearchCount:      g.cumulativeNativeSearchCount,
-		ImageCount:             g.imageCount,
-		ImageSize:              g.imageSize,
-		ImageInputSize:         g.imageInputSize,
-		ImageOutputSize:        g.imageOutputSize,
-		ImageOutputSizes:       append([]string(nil), g.imageOutputSizes...),
-		ImageSizeSource:        g.imageSizeSource,
-		ImageSizeBreakdown:     cloneBillingImageSizeBreakdown(g.imageSizeBreakdown),
-		Err:                    g.ferr,
-		OutputStarted:          g.outputStarted,
-		ClientDisconnect:       g.clientDisconnect,
-		UpstreamUsageOnly:      g.deps.upstreamUsageOnly,
-	}
+	in := g.failureBillingInput()
 	if !in.UpstreamUsageOnly {
 		g.addEstimateInputs(&in)
 	}
@@ -453,7 +507,34 @@ func (g *billingSettlementGuard) Flush() {
 		return
 	}
 
-	g.deps.sink(decision, g.account)
+	g.attemptSink(decision, g.account)
+}
+
+func (g *billingSettlementGuard) failureBillingInput() service.FailureBillingInput {
+	return service.FailureBillingInput{
+		FailureBillingMetadata:    g.billingMetadata,
+		FailureBillingAttribution: g.attribution,
+		RequestID:                 g.requestID,
+		BillingModel:              g.billingModel,
+		UpstreamModel:             g.upstreamModel,
+		Usage:                     g.usage,
+		SearchCount:               g.cumulativeSearchCount,
+		NativeSearchCount:         g.cumulativeNativeSearchCount,
+		ImageCount:                g.imageCount,
+		ImageSize:                 g.imageSize,
+		ImageInputSize:            g.imageInputSize,
+		ImageOutputSize:           g.imageOutputSize,
+		ImageOutputSizes:          append([]string(nil), g.imageOutputSizes...),
+		ImageSizeSource:           g.imageSizeSource,
+		ImageSizeBreakdown:        cloneBillingImageSizeBreakdown(g.imageSizeBreakdown),
+		Err:                       g.ferr,
+		OutputStarted:             g.outputStarted,
+		ClientDisconnect:          g.clientDisconnect,
+		UpstreamUsageOnly:         g.deps.upstreamUsageOnly,
+		UpstreamAccepted:          g.snapshot.Accepted,
+		ReportedPartialOutput:     g.snapshot.ReportedPartialOutput,
+		TerminalUsageSeen:         g.snapshot.TerminalUsageSeen && g.snapshot.ReportedPartialOutput > 0,
+	}
 }
 
 func cloneBillingImageSizeBreakdown(in map[string]int) map[string]int {
@@ -536,17 +617,21 @@ func (h *GatewayHandler) claudeFailureSink(
 			UpstreamResponseServiceTier:   d.UpstreamResponseServiceTier,
 			UpstreamPriceMultiplier:       d.UpstreamPriceMultiplier,
 		}
-		// Flush() 与本闭包本体都同步跑在请求 goroutine 内（由 defer 触发，
-		// 尚未进入下面的 worker 池闭包），此时访问 c 仍然安全。
-		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
-		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, d.UpstreamModel)
+		upstreamEndpoint := d.UpstreamEndpoint
+		channelUsageFields := channelMapping.ToUsageFields(d.RequestedPublicModel, d.UpstreamModel)
+		if !d.AttributionCaptured {
+			upstreamEndpoint = GetUpstreamEndpoint(c, account.Platform)
+			channelUsageFields = clientRequestedUsageFields(c, channelMapping, reqModel, d.UpstreamModel)
+		} else if d.RequestedPublicModel == "" {
+			channelUsageFields = channelMapping.ToUsageFields(reqModel, d.UpstreamModel)
+		}
 		logger.FromContext(c.Request.Context()).Warn("gateway.failure_billed",
 			zap.String("reason", d.Reason),
 			zap.String("provenance", provenance),
 			zap.Int("input_tokens", d.Usage.InputTokens),
 			zap.Int("output_tokens", d.Usage.OutputTokens),
 		)
-		h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+		h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 				Result:             result,
 				APIKey:             apiKey,

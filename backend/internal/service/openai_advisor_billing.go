@@ -12,6 +12,10 @@ import (
 )
 
 func (u OpenAIUsage) Clone() OpenAIUsage {
+	if u.StopDetails != nil {
+		d := *u.StopDetails
+		u.StopDetails = &d
+	}
 	if u.IterationUsage != nil {
 		u.IterationUsage = cloneClaudeIterations(u.IterationUsage)
 	}
@@ -35,6 +39,7 @@ func (u OpenAIUsage) ToClaudeUsage() ClaudeUsage {
 func openAIUsageToClaudeUsage(u OpenAIUsage) ClaudeUsage {
 	tokens := u.billingUsageTokens()
 	return ClaudeUsage{
+		StopReason: u.StopReason, StopDetails: u.StopDetails,
 		ImageInputTokens: u.ImageInputTokens, ImageCacheReadTokens: u.ImageCacheReadTokens, ImageOutputTokens: u.ImageOutputTokens,
 		cacheCreationInputTokensPresent: u.cacheCreationInputTokensPresent,
 		InputTokens:                     tokens.InputTokens,

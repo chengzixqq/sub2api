@@ -26,12 +26,14 @@ func TestAnthropicPromptTotalSnapshots(t *testing.T) {
 		deltas []string
 		inputs []int
 	}{
-		{"prompt total", `"prompt_tokens":100`, []string{`{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":0}}`, `{"cache_read_input_tokens":10}`, `{"prompt_tokens":120}`, `{"output_tokens":2}`}, []int{50, 50, 70, 60, 80, 80}},
+		{"prompt total", `"prompt_tokens":100`, []string{`{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_5m_input_tokens":0}}`, `{"cache_read_input_tokens":10}`, `{"prompt_tokens":120}`, `{"output_tokens":2}`}, []int{50, 50, 50, 40, 60, 60}},
 		{"independent input", `"input_tokens":80`, []string{`{"cache_creation":{"ephemeral_1h_input_tokens":30}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{80, 80}},
-		{"miss overrides total", `"prompt_tokens":100`, []string{`{"prompt_tokens":100,"prompt_cache_miss_tokens":40}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{40, 40}},
+		// Start: 100-20=80. A miss of 40 leaves max(40,100-20)=80.
+		// With the sparse 1h report, cc=20+30 and max(40,100-50)=50.
+		{"miss waits for sufficient merged cache", `"prompt_tokens":100`, []string{`{"prompt_tokens":100,"prompt_cache_miss_tokens":40}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{80, 50}},
 		{"late read aliases", `"prompt_tokens":100`, []string{`{"cached_tokens":10}`, `{"cached_tokens":15}`, `{"prompt_tokens_details":{"cached_tokens":20}}`, `{"prompt_cache_hit_tokens":25}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{70, 65, 60, 55, 25}},
 		{"aggregate survives zero placeholder", `"prompt_tokens":100`, []string{`{"cache_creation_input_tokens":50}`, `{"cache_creation_input_tokens":0}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{50, 50, 50}},
-		{"cache exceeds prompt", `"prompt_tokens":100`, []string{`{"cache_creation":{"ephemeral_1h_input_tokens":100}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{0, 50}},
+		{"cache exceeds prompt", `"prompt_tokens":100`, []string{`{"cache_creation":{"ephemeral_1h_input_tokens":100}}`, `{"cache_creation":{"ephemeral_1h_input_tokens":30}}`}, []int{0, 0}},
 	} {
 		for _, parser := range []string{"typed", "raw", "generic"} {
 			t.Run(test.name+"/"+parser, func(t *testing.T) {
@@ -76,10 +78,11 @@ func TestAnthropicPromptTotalCacheReadPresence(t *testing.T) {
 		{"hit zero", `{"prompt_cache_hit_tokens":0}`, 20},
 		{"missing", `{"output_tokens":2}`, 20},
 		{"null", `{"cache_read_input_tokens":null,"cached_tokens":null,"prompt_tokens_details":{"cached_tokens":null},"prompt_cache_hit_tokens":null}`, 20},
-		{"canonical precedence", `{"cache_read_input_tokens":12,"cached_tokens":13,"prompt_tokens_details":{"cached_tokens":14},"prompt_cache_hit_tokens":15}`, 12},
-		{"zero falls back", `{"cache_read_input_tokens":0,"cached_tokens":13,"prompt_tokens_details":{"cached_tokens":14},"prompt_cache_hit_tokens":15}`, 13},
-		{"alias zero falls back", `{"cached_tokens":0,"prompt_tokens_details":{"cached_tokens":14},"prompt_cache_hit_tokens":15}`, 14},
-		{"details zero falls back", `{"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":15}`, 15},
+		{"smaller read retained", `{"cache_read_input_tokens":12}`, 20},
+		{"canonical precedence", `{"cache_read_input_tokens":22,"cached_tokens":23,"prompt_tokens_details":{"cached_tokens":24},"prompt_cache_hit_tokens":25}`, 22},
+		{"zero falls back", `{"cache_read_input_tokens":0,"cached_tokens":23,"prompt_tokens_details":{"cached_tokens":24},"prompt_cache_hit_tokens":25}`, 23},
+		{"alias zero falls back", `{"cached_tokens":0,"prompt_tokens_details":{"cached_tokens":24},"prompt_cache_hit_tokens":25}`, 24},
+		{"details zero falls back", `{"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":25}`, 25},
 	} {
 		for _, parser := range []string{"typed", "raw", "generic"} {
 			t.Run(test.name+"/"+parser, func(t *testing.T) {

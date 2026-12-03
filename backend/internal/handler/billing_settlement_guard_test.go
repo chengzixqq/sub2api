@@ -530,7 +530,7 @@ func TestBillingSettlementGuardPartialUsage(t *testing.T) {
 		g.ObserveForwardOutcome(errors.New("last attempt failed before output"), false)
 		g.Flush()
 
-		assert.Zero(t, called, "prior retry usage must not leak into final settlement")
+		assert.Equal(t, 1, called, "prior reported usage must settle separately")
 	})
 
 	t.Run("later non failover error clears stale failover classification", func(t *testing.T) {

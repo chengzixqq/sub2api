@@ -232,17 +232,10 @@ func TestAnthropicZeroCacheDeltaPromptReconciliation(t *testing.T) {
 				case "antigravity":
 					(&AntigravityGatewayService{}).extractSSEUsage("data: "+event, usage)
 				}
-				creation := 20
-				if index > 0 {
-					creation = 30
-				}
+				const creation = 20 // The explicit zero aggregate makes these complete frames.
 				require.Equal(t, 30, usage.CacheReadInputTokens)
-				if parser == "antigravity" {
-					require.Equal(t, 100, usage.InputTokens)
-				} else {
-					require.Equal(t, creation, usage.CacheCreationInputTokens)
-					require.Equal(t, 100-30-creation, usage.InputTokens)
-				}
+				require.Equal(t, creation, usage.CacheCreationInputTokens)
+				require.Equal(t, 100-30-creation, usage.InputTokens)
 				cache5m, cache1h := normalizeCacheCreationBreakdown(usage.billingUsageTokens())
 				require.Equal(t, creation, cache5m+cache1h)
 			}
@@ -281,7 +274,7 @@ func TestMessagesTerminalRawUsage(t *testing.T) {
 		name, extra        string
 		write, short, long int
 	}{
-		{"raw split", `,"cache_write_tokens_details":{"ttl_30m_tokens":4,"ttl_12h_tokens":6}`, 10, 4, 6},
+		{"raw split", `,"cache_write_tokens_details":{"ttl_30m_tokens":4,"ttl_12h_tokens":6}`, 10, 3, 7},
 		{"inherit same write total", "", 10, 3, 7},
 		{"changed write total", "", 11, 0, 0},
 		{"invalid split blocks inheritance", `,"cache_write_tokens_details":{"ttl_30m_tokens":4,"ttl_12h_tokens":7}`, 10, 0, 0},

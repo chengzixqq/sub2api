@@ -152,13 +152,14 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 			if firstTokenMs == nil {
 				ms := int(time.Since(startTime).Milliseconds())
 				firstTokenMs = &ms
-				c.Set(GatewayUpstreamDeliveredKey, true)
 			}
 
 			// 转换 Bedrock 特有的 amazon-bedrock-invocationMetrics 为标准 Anthropic usage 格式
 			// 同时移除该字段避免透传给客户端
 			raw := sseData
 			sseData, metrics := transformBedrockInvocationMetrics(raw)
+			lookupStreamOutputMeter(c).observeAnthropic(sseData)
+			markClaudeContentDelivery(c, openAIWSPayloadStringView(sseData))
 			event := gjson.ParseBytes(sseData)
 			eventType := event.Get("type").String()
 			// Only synthesized message_delta counters can contaminate the
@@ -171,7 +172,7 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 			if native != nil {
 				parseSSEUsagePassthrough(string(raw), native)
 			}
-			parseSSEUsagePassthrough(string(sseData), usage)
+			accumulateBedrockStreamUsage(sseData, raw, metrics, eventType, usage)
 			totals.observe(metrics)
 			if eventType == "message_stop" {
 				stopUsage := gjson.GetBytes(raw, "usage")

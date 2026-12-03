@@ -1136,9 +1136,9 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		}
 	} else {
 		if useUpstreamStream {
-			collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, true)
+			collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, true, lookupStreamOutputMeter(c))
 			collectedBytes, _ := json.Marshal(collected)
-			upstreamResponseModelObserverFromContext(c).ObserveGemini(collectedBytes)
+			upstreamResponseModelObserverFromContext(c).observeGeminiMetadata(collectedBytes)
 			observeGeminiImageOutputs(c, collectedBytes)
 			if err != nil {
 				usage = usageObj
@@ -1684,13 +1684,14 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		if useUpstreamStream {
 			var best geminiResponseSignal
 			collected, usageObj, stats, err := collectGeminiSSEObserved(s.cfg, resp.Body, isOAuth, func(rawBytes []byte) {
+				lookupStreamOutputMeter(c).observeGemini(rawBytes)
 				if sig, ok := detectGeminiResponseSignal(rawBytes); ok && sig.Kind > best.Kind {
 					best = sig
 				}
 			})
 			s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
 			b, _ := json.Marshal(collected)
-			upstreamResponseModelObserverFromContext(c).ObserveGemini(b)
+			upstreamResponseModelObserverFromContext(c).observeGeminiMetadata(b)
 			observeGeminiImageOutputs(c, b)
 			if err != nil {
 				usage = usageObj
@@ -2273,7 +2274,7 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
 	}
-	observer.ObserveGemini(unwrappedBody)
+	observer.observeGeminiMetadata(unwrappedBody)
 	observeGeminiImageOutputs(c, unwrappedBody)
 
 	var geminiResp map[string]any
@@ -2663,8 +2664,8 @@ func unwrapIfNeeded(isOAuth bool, raw []byte) []byte {
 	return inner
 }
 
-func collectGeminiSSE(cfg *config.Config, body io.Reader, isOAuth bool) (map[string]any, *ClaudeUsage, error) {
-	collected, usage, _, err := collectGeminiSSEObserved(cfg, body, isOAuth, nil)
+func collectGeminiSSE(cfg *config.Config, body io.Reader, isOAuth bool, meter *StreamOutputMeter) (map[string]any, *ClaudeUsage, error) {
+	collected, usage, _, err := collectGeminiSSEObserved(cfg, body, isOAuth, meter.observeGemini)
 	return collected, usage, err
 }
 
@@ -2953,7 +2954,7 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
 	}
-	observer.ObserveGemini(respBody)
+	observer.observeGeminiMetadata(respBody)
 	observeGeminiImageOutputs(c, respBody)
 	if sig, ok := detectGeminiResponseSignalInBody(respBody); ok {
 		s.markGeminiResponseSignal(c, account, sig, false, upstreamRequestID)

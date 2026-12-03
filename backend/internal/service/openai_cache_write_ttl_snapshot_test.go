@@ -26,7 +26,7 @@ func testOpenAICacheWriteTTLSnapshots(t *testing.T, parse func([]byte, *OpenAIUs
 	}{
 		{"missing details preserve known split", `{"input_tokens":100,"input_tokens_details":{"cache_write_tokens":100},"output_tokens":2}`, 100, 20, 80},
 		{"changed total falls back to aggregate", `{"input_tokens":120,"input_tokens_details":{"cache_write_tokens":120},"output_tokens":2}`, 120, 0, 0},
-		{"reported split replaces old split", `{"input_tokens":100,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}},"output_tokens":2}`, 100, 70, 30},
+		{"reported split preserves longest TTL", `{"input_tokens":100,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}},"output_tokens":2}`, 100, 20, 80},
 		{"changed total with reported split", `{"input_tokens":120,"input_tokens_details":{"cache_write_tokens":120,"cache_write_tokens_details":{"ttl_30m_tokens":20,"ttl_12h_tokens":100}},"output_tokens":2}`, 120, 20, 100},
 		{"partial details fall back to aggregate", `{"input_tokens":100,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_12h_tokens":80}},"output_tokens":2}`, 100, 0, 0},
 		{"inconsistent details fall back to aggregate", `{"input_tokens":100,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":20,"ttl_12h_tokens":70}},"output_tokens":2}`, 100, 0, 0},

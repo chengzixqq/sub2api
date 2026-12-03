@@ -1333,15 +1333,23 @@ func mergeRelayUsageNonZero(dst *Usage, src Usage) {
 }
 
 func inheritRelayCacheCreationTTL(current *Usage, previous Usage) {
-	if current.cacheCreationTTLDetailsPresent || current.CacheCreation30mInputTokens != 0 || current.CacheCreation12hInputTokens != 0 ||
-		current.CacheCreationInputTokens != previous.CacheCreationInputTokens {
+	total := current.CacheCreationInputTokens
+	if total <= 0 || total != previous.CacheCreationInputTokens {
 		return
 	}
-	short, long, total := previous.CacheCreation30mInputTokens, previous.CacheCreation12hInputTokens, previous.CacheCreationInputTokens
-	if total > 0 && short >= 0 && long >= 0 && short <= total && long == total-short {
-		current.CacheCreation30mInputTokens = short
-		current.CacheCreation12hInputTokens = long
+	short, long := previous.CacheCreation30mInputTokens, previous.CacheCreation12hInputTokens
+	if short < 0 || long < 0 || short > total || long != total-short {
+		return
 	}
+	if current.cacheCreationTTLDetailsPresent || current.CacheCreation30mInputTokens != 0 || current.CacheCreation12hInputTokens != 0 {
+		currentShort, currentLong := current.CacheCreation30mInputTokens, current.CacheCreation12hInputTokens
+		if currentShort < 0 || currentLong < 0 || currentShort > total || currentLong != total-currentShort {
+			return
+		}
+		long = max(long, currentLong)
+	}
+	current.CacheCreation12hInputTokens = long
+	current.CacheCreation30mInputTokens = total - long
 }
 
 func finalizeRelayTurnUsage(state *relayState) Usage {

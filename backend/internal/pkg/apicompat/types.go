@@ -169,18 +169,25 @@ func AnthropicStopReasonString(p *string) string {
 // AnthropicPromptTokensDetails holds OpenAI-compatible prompt token details
 // occasionally included by Anthropic-compatible providers.
 type AnthropicPromptTokensDetails struct {
-	CachedTokens        int  `json:"cached_tokens,omitempty"`
-	CachedTokensPresent bool `json:"-"`
+	CachedTokens            int                      `json:"cached_tokens,omitempty"`
+	CachedTokensPresent     bool                     `json:"-"`
+	CacheWriteTokensDetails *CacheWriteTokensDetails `json:"cache_write_tokens_details,omitempty"`
+}
+
+type CacheWriteTokensDetails struct {
+	TTL30mTokens int `json:"ttl_30m_tokens,omitempty"`
+	TTL12hTokens int `json:"ttl_12h_tokens,omitempty"`
 }
 
 func (details *AnthropicPromptTokensDetails) UnmarshalJSON(data []byte) error {
 	var decoded struct {
-		CachedTokens *int `json:"cached_tokens"`
+		CachedTokens            *int                     `json:"cached_tokens"`
+		CacheWriteTokensDetails *CacheWriteTokensDetails `json:"cache_write_tokens_details"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	*details = AnthropicPromptTokensDetails{}
+	*details = AnthropicPromptTokensDetails{CacheWriteTokensDetails: decoded.CacheWriteTokensDetails}
 	if decoded.CachedTokens != nil {
 		details.CachedTokens = *decoded.CachedTokens
 		details.CachedTokensPresent = true
@@ -194,16 +201,19 @@ func (details AnthropicPromptTokensDetails) MarshalJSON() ([]byte, error) {
 		cachedTokens = &details.CachedTokens
 	}
 	return json.Marshal(struct {
-		CachedTokens *int `json:"cached_tokens,omitempty"`
-	}{CachedTokens: cachedTokens})
+		CachedTokens            *int                     `json:"cached_tokens,omitempty"`
+		CacheWriteTokensDetails *CacheWriteTokensDetails `json:"cache_write_tokens_details,omitempty"`
+	}{CachedTokens: cachedTokens, CacheWriteTokensDetails: details.CacheWriteTokensDetails})
 }
 
 // AnthropicCacheCreation holds Anthropic's cache creation TTL breakdown.
 // Pointers preserve the distinction between an omitted field and an explicit
 // zero in streaming usage events.
 type AnthropicCacheCreation struct {
-	Ephemeral5mInputTokens *int `json:"ephemeral_5m_input_tokens,omitempty"`
-	Ephemeral1hInputTokens *int `json:"ephemeral_1h_input_tokens,omitempty"`
+	Ephemeral5mInputTokens  *int `json:"ephemeral_5m_input_tokens,omitempty"`
+	Ephemeral1hInputTokens  *int `json:"ephemeral_1h_input_tokens,omitempty"`
+	Ephemeral30mInputTokens *int `json:"ephemeral_30m_input_tokens,omitempty"`
+	Ephemeral12hInputTokens *int `json:"ephemeral_12h_input_tokens,omitempty"`
 }
 
 // AnthropicOutputTokensDetails is Anthropic's usage.output_tokens_details.
@@ -226,6 +236,7 @@ type AnthropicUsage struct {
 	// into Anthropic's mutually-exclusive billing buckets.
 	PromptTokens          int                           `json:"prompt_tokens,omitempty"`
 	CachedTokens          int                           `json:"cached_tokens,omitempty"`
+	InputTokensDetails    *AnthropicPromptTokensDetails `json:"input_tokens_details,omitempty"`
 	PromptTokensDetails   *AnthropicPromptTokensDetails `json:"prompt_tokens_details,omitempty"`
 	PromptCacheHitTokens  *int                          `json:"prompt_cache_hit_tokens,omitempty"`
 	PromptCacheMissTokens *int                          `json:"prompt_cache_miss_tokens,omitempty"`

@@ -1189,7 +1189,7 @@ func TestNativeMessagesErrorFrameRetainsLargestObservedUsage(t *testing.T) {
 			}{
 				{"smaller", `{"input_tokens":12,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}`, 100, 60, 20, 30, 10, 20},
 				{"larger", `{"input_tokens":120,"output_tokens":70,"cache_read_input_tokens":25,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":25}}`, 120, 70, 25, 40, 15, 25},
-				{"mixed", `{"input_tokens":12,"output_tokens":70,"cache_read_input_tokens":4,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":25}}`, 100, 70, 20, 40, 10, 25},
+				{"mixed", `{"input_tokens":12,"output_tokens":70,"cache_read_input_tokens":4,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":25}}`, 100, 70, 20, 40, 15, 25},
 			} {
 				t.Run(fmt.Sprintf("passthrough=%t/stream=%t/%s", passthrough, stream, tc.name), func(t *testing.T) {
 					c, _ := nativeMessagesErrorContext()
@@ -1224,8 +1224,8 @@ func TestNativeMessagesErrorFrameRetainsDerivedCacheCreationTotal(t *testing.T) 
 		cacheCreationInputTokensFromDetails: true,
 	}
 	(&GatewayService{}).mergeNativeMessagesErrorUsage(`{"type":"error","usage":{"cache_creation":{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":3}}}`, usage)
-	require.Equal(t, 35, usage.CacheCreationInputTokens)
-	require.Equal(t, 15, usage.CacheCreation5mTokens)
+	require.Equal(t, 30, usage.CacheCreationInputTokens)
+	require.Equal(t, 10, usage.CacheCreation5mTokens)
 	require.Equal(t, 20, usage.CacheCreation1hTokens)
 }
 
@@ -1403,11 +1403,11 @@ func TestNativeMessagesDisconnectedErrorFramePreservesUsage(t *testing.T) {
 func TestNativeMessagesErrorUsageKeepsExplicitCacheAggregate(t *testing.T) {
 	usage := &ClaudeUsage{CacheCreationInputTokens: 200, CacheCreation5mTokens: 50, CacheCreation1hTokens: 150, cacheCreationInputTokensFromDetails: true}
 	(&GatewayService{}).mergeNativeMessagesErrorUsage(`{"type":"error","usage":{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":25,"ephemeral_1h_input_tokens":75}}}`, usage)
-	require.Equal(t, 100, usage.CacheCreationInputTokens)
+	require.Equal(t, 200, usage.CacheCreationInputTokens)
 	require.True(t, usage.cacheCreationInputTokensPresent)
 	require.False(t, usage.cacheCreationInputTokensFromDetails)
 	fiveMinute, oneHour := normalizeCacheCreationBreakdown(usage.billingUsageTokens())
-	require.Equal(t, 100, fiveMinute+oneHour)
+	require.Equal(t, 200, fiveMinute+oneHour)
 }
 
 func TestNativeMessagesErrorUsageRetainsPreviousExplicitCacheAggregate(t *testing.T) {
@@ -1425,10 +1425,10 @@ func TestNativeMessagesErrorUsageMergesMultipleLocations(t *testing.T) {
 	require.Equal(t, 12, usage.InputTokens)
 	require.Equal(t, 3, usage.OutputTokens)
 	require.Equal(t, 4, usage.CacheReadInputTokens)
-	require.Equal(t, 100, usage.CacheCreationInputTokens)
+	require.Equal(t, 150, usage.CacheCreationInputTokens)
 	require.Equal(t, 150, usage.CacheCreation5mTokens)
 	fiveMinute, oneHour := normalizeCacheCreationBreakdown(usage.billingUsageTokens())
-	require.Equal(t, 100, fiveMinute+oneHour)
+	require.Equal(t, 150, fiveMinute+oneHour)
 }
 
 func TestNativeMessagesErrorUsageNormalizesPromptAcrossLocations(t *testing.T) {
@@ -1493,7 +1493,7 @@ func TestNativeMessagesErrorPromptUsageAfterStreamUsage(t *testing.T) {
 		{"delta input before ordinary prompt", `{}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"input_tokens":25}}` + "\n\n" + "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"prompt_tokens":100}}` + "\n\n", `{"cached_tokens":90}`, 25},
 		{"delta input after prompt", `{"prompt_tokens":100}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"input_tokens":25}}` + "\n\n", `{"cached_tokens":90}`, 25},
 		{"cache miss before ordinary prompt", `{}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"prompt_cache_miss_tokens":25}}` + "\n\n" + "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"prompt_tokens":100}}` + "\n\n", `{"cached_tokens":90}`, 25},
-		{"cache miss overrides delta input", `{}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"input_tokens":100,"prompt_cache_miss_tokens":25}}` + "\n\n", `{"prompt_tokens":100,"cached_tokens":90}`, 25},
+		{"later billed read accounts for the earlier miss", `{}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"input_tokens":100,"prompt_cache_miss_tokens":25}}` + "\n\n", `{"prompt_tokens":100,"cached_tokens":90}`, 25},
 		{"delta input with prompt may be total", `{}`, "event: message_delta\ndata: " + `{"type":"message_delta","usage":{"input_tokens":100,"prompt_tokens":100}}` + "\n\n", `{"cached_tokens":90}`, 10},
 	} {
 		for _, passthrough := range []bool{false, true} {

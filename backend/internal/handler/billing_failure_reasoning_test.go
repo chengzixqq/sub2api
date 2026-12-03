@@ -47,7 +47,12 @@ func TestFailureSettlementPreservesReasoningPricing(t *testing.T) {
 					svc := service.NewOpenAIGatewayService(nil, repo, nil, &fakeFailureSinkUserRepo{}, &fakeFailureSinkSubRepo{}, nil, nil, cfg, nil, nil, pricing, nil, &service.BillingCacheService{}, nil, &service.DeferredService{}, nil, nil, resolver, nil, nil, nil, nil, nil)
 					sink = (&OpenAIGatewayHandler{gatewayService: svc}).openAIFailureSink(c, openAIFailureSinkParams{APIKey: key, ReqModel: model})
 				}
-				guard := newBillingSettlementGuard(guardDeps{sink: sink})
+				var charges []*service.UsageLog
+				guard := newBillingSettlementGuard(guardDeps{sink: func(d service.FailureBillingDecision, a *service.Account) {
+					sink(d, a)
+					_, log := repo.snapshot()
+					charges = append(charges, log)
+				}})
 				requested, initial := "max", "max"
 				observe := func(effort *string) {
 					if platform == service.PlatformAnthropic {
@@ -67,7 +72,14 @@ func TestFailureSettlementPreservesReasoningPricing(t *testing.T) {
 				guard.Flush()
 				guard.Flush()
 				calls, usage := repo.snapshot()
-				require.Equal(t, 1, calls)
+				if tc.finalEffort != initial {
+					require.Equal(t, 2, calls)
+					require.Equal(t, &initial, charges[0].ReasoningEffort)
+					require.InDelta(t, .5, charges[0].TotalCost, 1e-8)
+					require.NotEqual(t, charges[0].RequestID, usage.RequestID)
+				} else {
+					require.Equal(t, 1, calls)
+				}
 				require.NotNil(t, usage)
 				require.Equal(t, "partial-request", usage.RequestID)
 				require.Equal(t, failureBillingStringPointer(model+"-routed"), usage.UpstreamModel)

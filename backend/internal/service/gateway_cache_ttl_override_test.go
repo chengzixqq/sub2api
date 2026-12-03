@@ -33,6 +33,7 @@ func TestApplyCacheTTLOverrideAuthoritativeTotal(t *testing.T) {
 		{"synthetic positive aggregate", ClaudeUsage{CacheCreationInputTokens: 11000, CacheCreation1hTokens: 3000}, 11000, true},
 		{"synthetic detail only", ClaudeUsage{CacheCreation5mTokens: 50, CacheCreation1hTokens: 200}, 250, true},
 		{"synthetic negative detail", ClaudeUsage{CacheCreation5mTokens: -50, CacheCreation1hTokens: 200}, 200, true},
+		{"mixed TTLs", ClaudeUsage{CacheCreationInputTokens: 100, CacheCreation1hTokens: 30, CacheCreation30mTokens: 20, CacheCreation12hTokens: 50}, 100, true},
 		{"aggregate only", ClaudeUsage{CacheCreationInputTokens: 11000}, 11000, true},
 		{"empty", ClaudeUsage{}, 0, false},
 	} {
@@ -46,6 +47,8 @@ func TestApplyCacheTTLOverrideAuthoritativeTotal(t *testing.T) {
 				}
 				require.Equal(t, want5m, usage.CacheCreation5mTokens)
 				require.Equal(t, want1h, usage.CacheCreation1hTokens)
+				require.Zero(t, usage.CacheCreation30mTokens)
+				require.Zero(t, usage.CacheCreation12hTokens)
 				require.Equal(t, test.usage.CacheCreationInputTokens, usage.CacheCreationInputTokens)
 				require.Equal(t, test.usage.cacheCreationInputTokensPresent, usage.cacheCreationInputTokensPresent)
 				snapshot := usage
@@ -53,6 +56,25 @@ func TestApplyCacheTTLOverrideAuthoritativeTotal(t *testing.T) {
 				require.Equal(t, snapshot, usage)
 			})
 		}
+	}
+}
+
+func TestCacheTTLOverrideRewritesAllocatedRemainderAndProviderDetails(t *testing.T) {
+	for _, raw := range []string{
+		`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":0}}`,
+		`{"cache_creation_input_tokens":100,"input_tokens_details":{"cache_write_tokens_details":{"ttl_12h_tokens":50}}}`,
+	} {
+		body := []byte(`{"usage":` + raw + `}`)
+		rewritten := rewriteResponseCacheTTL(body, "usage", "5m")
+		require.EqualValues(t, 100, gjson.GetBytes(rewritten, "usage.cache_creation.ephemeral_5m_input_tokens").Int())
+		require.Zero(t, gjson.GetBytes(rewritten, "usage.input_tokens_details.cache_write_tokens_details.ttl_12h_tokens").Int())
+		var streamUsage map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &streamUsage))
+		require.True(t, rewriteCacheCreationJSON(streamUsage, "5m"))
+		encoded, err := json.Marshal(streamUsage)
+		require.NoError(t, err)
+		require.EqualValues(t, 100, gjson.GetBytes(encoded, "cache_creation.ephemeral_5m_input_tokens").Int())
+		require.Zero(t, gjson.GetBytes(encoded, "input_tokens_details.cache_write_tokens_details.ttl_12h_tokens").Int())
 	}
 }
 
@@ -68,13 +90,13 @@ type cacheTTLOverrideBoundaryCase struct {
 
 func cacheTTLOverrideBoundaryCases() []cacheTTLOverrideBoundaryCase {
 	return []cacheTTLOverrideBoundaryCase{
-		{"growing aggregate", []string{`{"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}}`, `{"cache_creation_input_tokens":11000}`}, 11000, true, 0, 3000, 28},
+		{"growing aggregate", []string{`{"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}}`, `{"cache_creation_input_tokens":11000}`}, 11000, true, 8000, 3000, 28},
 		{"explicit zero delta", []string{`{"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}}`, `{"cache_creation_input_tokens":0}`}, 3000, true, 0, 3000, 12},
-		{"oversized details", []string{`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`}, 100, true, 50, 200, 0.36},
+		{"oversized details", []string{`{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`}, 250, true, 50, 200, 0.9},
 		{"explicit zero snapshot", []string{`{"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`}, 250, true, 50, 200, 0.9},
 		{"detail only", []string{`{"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`}, 250, false, 50, 200, 0.9},
 		{"null aggregate", []string{`{"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":200}}`}, 250, false, 50, 200, 0.9},
-		{"aggregate only", []string{`{"cache_creation_input_tokens":11000}`}, 11000, true, 0, 0, 22},
+		{"aggregate only", []string{`{"cache_creation_input_tokens":11000}`}, 11000, true, 11000, 0, 22},
 	}
 }
 
@@ -209,9 +231,8 @@ func TestCacheTTLOverrideForwardBillingBoundary(t *testing.T) {
 							require.Equal(t, originalUsage.Get("cache_creation_input_tokens").Raw, rewrittenUsage.Get("cache_creation_input_tokens").Raw)
 							if originalUsage.Get("cache_creation").IsObject() {
 								total := int(originalUsage.Get("cache_creation_input_tokens").Int())
-								if total <= 0 {
-									total = int(originalUsage.Get("cache_creation.ephemeral_5m_input_tokens").Int() + originalUsage.Get("cache_creation.ephemeral_1h_input_tokens").Int())
-								}
+								details := int(originalUsage.Get("cache_creation.ephemeral_5m_input_tokens").Int() + originalUsage.Get("cache_creation.ephemeral_1h_input_tokens").Int())
+								total = max(total, details)
 								forward5m, forward1h = 0, total
 								if target == "5m" {
 									forward5m, forward1h = total, 0
@@ -220,8 +241,8 @@ func TestCacheTTLOverrideForwardBillingBoundary(t *testing.T) {
 								require.EqualValues(t, forward1h, rewrittenUsage.Get("cache_creation.ephemeral_1h_input_tokens").Int())
 							}
 						}
-						require.Equal(t, forward5m, result.Usage.CacheCreation5mTokens)
-						require.Equal(t, forward1h, result.Usage.CacheCreation1hTokens)
+						require.Equal(t, want5m, result.Usage.CacheCreation5mTokens)
+						require.Equal(t, want1h, result.Usage.CacheCreation1hTokens)
 					}
 					if target != "" && route == "nonstream" {
 						require.Equal(t, want5m, result.Usage.CacheCreation5mTokens)

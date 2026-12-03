@@ -263,7 +263,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
 	}
-	observer.ObserveAnthropic(body)
+	observer.observeAnthropicMetadata(body)
 
 	var raw json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -611,6 +611,7 @@ func claudeUsageToOpenAIUsage(u *ClaudeUsage) OpenAIUsage {
 	}
 	creation := u.billingUsageTokens().CacheCreationTokens
 	return OpenAIUsage{
+		StopReason: u.StopReason, StopDetails: u.StopDetails,
 		ImageInputTokens:                u.ImageInputTokens,
 		ImageCacheReadTokens:            u.ImageCacheReadTokens,
 		ImageOutputTokens:               u.ImageOutputTokens,

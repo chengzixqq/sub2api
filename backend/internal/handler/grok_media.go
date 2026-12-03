@@ -243,7 +243,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	// 就是按每 rune 1 token 给二进制计价，而 Grok media 按张/按时长计费，属多算方向。
 	// 代价（少算方向，明确接受）：本端点失败请求只在上游给了真实 usage 时才有非零用量。
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput:    billingAttemptOutputReset(c),
+		attemptContext:        c,
+		openAIFamily:          true,
 		upstreamUsageOnly:     failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil),
 		estimatedPromptTokens: openAIBinaryBodyEndpointPromptTokens,
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{

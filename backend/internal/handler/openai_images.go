@@ -180,7 +180,8 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 	// openAIBinaryBodyEndpointPromptTokens 的文档。
 	// 代价（少算方向，明确接受）：本端点失败请求只在上游给了真实 usage 时才有非零用量。
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput:    billingAttemptOutputReset(c),
+		attemptContext:        c,
+		openAIFamily:          true,
 		upstreamUsageOnly:     failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), nil),
 		estimatedPromptTokens: openAIBinaryBodyEndpointPromptTokens,
 		sink: h.openAIFailureSink(c, openAIFailureSinkParams{

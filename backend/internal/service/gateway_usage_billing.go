@@ -297,7 +297,7 @@ func resolveUsageBillingRequestID(ctx context.Context, upstreamRequestID string)
 
 func isForcedUsageBillingRequestID(requestID string) bool {
 	id := strings.TrimSpace(requestID)
-	return strings.HasPrefix(id, "web_search:") ||
+	return strings.HasPrefix(id, "attempt:") || strings.HasPrefix(id, "web_search:") ||
 		strings.HasPrefix(id, "grok-video:") ||
 		strings.HasPrefix(id, "grok_audio:") ||
 		strings.HasPrefix(id, "grok_realtime:") ||
@@ -1065,6 +1065,13 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		}
 	}
 
+	// Flat pricing applies once to the downstream request. Earlier attempts
+	// contribute separate charges only under the resolved token pricing mode.
+	if input.BillingProvenance != nil && *input.BillingProvenance == string(BillingProvenanceFailedUpstream) &&
+		strings.HasPrefix(result.RequestID, "attempt:") && cost != nil && cost.BillingMode != "" && cost.BillingMode != string(BillingModeToken) {
+		return nil
+	}
+
 	// 判断计费方式：订阅模式 vs 余额模式
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
 	billingType := BillingTypeBalance
@@ -1278,6 +1285,8 @@ func applyBillingCacheTTLOverride(usage *ClaudeUsage, target string) {
 		compact.CacheCreationTokens += entry.CacheCreationInputTokens
 		compact.CacheCreation5mTokens += entry.CacheCreation5mTokens
 		compact.CacheCreation1hTokens += entry.CacheCreation1hTokens
+		compact.CacheCreation30mTokens += entry.CacheCreation30mTokens
+		compact.CacheCreation12hTokens += entry.CacheCreation12hTokens
 	})
 	message := ClaudeUsage{
 		CacheCreationInputTokens: usage.CacheCreationInputTokens - compact.CacheCreationTokens,
@@ -1287,6 +1296,8 @@ func applyBillingCacheTTLOverride(usage *ClaudeUsage, target string) {
 	applyCacheTTLOverride(&message, target)
 	usage.CacheCreation5mTokens = message.CacheCreation5mTokens + compact.CacheCreation5mTokens
 	usage.CacheCreation1hTokens = message.CacheCreation1hTokens + compact.CacheCreation1hTokens
+	usage.CacheCreation30mTokens, usage.CacheCreation12hTokens = compact.CacheCreation30mTokens, compact.CacheCreation12hTokens
+	usage.IterationUsage.default5mTokens = 0
 }
 
 // Apply executor cache policies to both the billable aggregate and its iterations.
@@ -1307,6 +1318,7 @@ func (s *GatewayService) applyBillingCachePolicy(ctx context.Context, usage *Cla
 			applyCacheTTLOverride(&scalar, target)
 			original.CacheCreation5mTokens = scalar.CacheCreation5mTokens
 			original.CacheCreation1hTokens = scalar.CacheCreation1hTokens
+			original.CacheCreation30mTokens, original.CacheCreation12hTokens = scalar.CacheCreation30mTokens, scalar.CacheCreation12hTokens
 		}
 		updated := *state
 		updated.originalExecutor = &original
@@ -1612,7 +1624,7 @@ func (s *GatewayService) calculateImageCost(
 func (usage ClaudeUsage) billingUsageTokens() UsageTokens {
 	creationTokens := usage.CacheCreationInputTokens
 	if creationTokens <= 0 {
-		creationTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
+		creationTokens = creationSum(usage.CacheCreation5mTokens, usage.CacheCreation1hTokens, usage.CacheCreation30mTokens, usage.CacheCreation12hTokens)
 	}
 	tokens := claudeUsageTokens(usage)
 	tokens.CacheCreationTokens = creationTokens

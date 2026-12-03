@@ -5,6 +5,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,6 +81,7 @@ type unexpectedEOFReader struct{}
 func (unexpectedEOFReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 type preContentFailoverScenario struct {
+	usageRepo       service.UsageLogRepository
 	ops             *service.OpsService
 	accounts        []service.Account
 	respond         func(call int) (*http.Response, error)
@@ -126,7 +128,7 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)
 	gateway := service.NewOpenAIGatewayService(
-		repo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
+		repo, sc.usageRepo, nil, nil, nil, nil, nil, cfg, nil, nil,
 		service.NewBillingService(cfg, nil), nil, billingCache, upstream,
 		&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
@@ -186,6 +188,43 @@ func TestOpenAIMessagesFailsOverAfterKeepaliveOnlyWrite(t *testing.T) {
 	require.Equal(t, 2, upstream.calls(), "body: %q", body)
 	require.Equal(t, 1, strings.Count(body, "event: message_start"), "body: %q", body)
 	require.Contains(t, body, "answer from second account")
+}
+
+func TestOpenAIMessagesInputOnlyFailoverAttemptBilling(t *testing.T) {
+	for _, input := range []int{0, 23} {
+		t.Run(fmt.Sprintf("reported_input=%d", input), func(t *testing.T) {
+			repo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 3)}
+			rec, upstream := serveMessagesScenario(t, preContentFailoverScenario{
+				usageRepo: repo,
+				accounts:  preContentAccounts(2),
+				respond: func(call int) (*http.Response, error) {
+					stream := preContentHandlerSuccess
+					if call == 1 {
+						stream = fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":%d,\"output_tokens\":0},\"error\":{\"code\":\"server_error\",\"message\":\"An error occurred while processing your request.\"}}}\n\n", input)
+					}
+					return preContentSSEResponse(io.NopCloser(strings.NewReader(stream))), nil
+				},
+			})
+			require.Equal(t, 2, upstream.calls())
+			require.Contains(t, rec.Body.String(), "answer from second account")
+			wantRows := 1
+			if input > 0 {
+				wantRows++
+			}
+			require.Len(t, repo.created, wantRows)
+			attempts := 0
+			for len(repo.created) > 0 {
+				log := <-repo.created
+				if strings.HasPrefix(log.RequestID, "attempt:") {
+					attempts++
+					require.Equal(t, input, log.InputTokens)
+					require.Zero(t, log.OutputTokens)
+					require.Equal(t, int64(9201), log.AccountID)
+				}
+			}
+			require.Equal(t, wantRows-1, attempts)
+		})
+	}
 }
 
 func TestOpenAIMessagesKeepaliveThenFailoverExhaustedEndsWithSSEError(t *testing.T) {

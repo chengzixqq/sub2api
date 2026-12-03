@@ -399,8 +399,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	hasBoundSession := sessionKey != "" && sessionBoundAccountID > 0
 
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput: billingAttemptOutputReset(c),
-		upstreamUsageOnly:  failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), h.settingService),
+		attemptContext:    c,
+		upstreamUsageOnly: failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), h.settingService),
 		estimatedPromptTokens: func() int {
 			return service.EstimateFailurePromptTokens(effectiveAPIKeyPlatform(c, apiKey), body)
 		},

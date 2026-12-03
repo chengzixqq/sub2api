@@ -192,7 +192,7 @@ func (s *OpenAIGatewayService) shouldBridgeOpenAIWSPassthroughFirstMessage(accou
 	return eventType == "response.create" && previousResponseID == ""
 }
 
-func skipOpenAIWSJSONSpace(payload []byte, i int) int {
+func skipOpenAIWSJSONSpace[T ~[]byte | ~string](payload T, i int) int {
 	for i < len(payload) {
 		switch payload[i] {
 		case ' ', '\t', '\r', '\n':
@@ -204,19 +204,29 @@ func skipOpenAIWSJSONSpace(payload []byte, i int) int {
 	return i
 }
 
-func scanOpenAIWSJSONString(payload []byte, i int) int {
-	for i++; i < len(payload); i++ {
-		switch payload[i] {
-		case '\\':
-			i++
-		case '"':
+func scanOpenAIWSJSONString[T ~[]byte | ~string](payload T, i int) int {
+	var view string
+	switch p := any(payload).(type) {
+	case []byte:
+		view = openAIWSPayloadStringView(p)
+	default:
+		view = string(payload)
+	}
+	for i++; i < len(view); {
+		n := strings.IndexAny(view[i:], "\\\"")
+		if n < 0 {
+			return len(payload)
+		}
+		i += n
+		if payload[i] == '"' {
 			return i + 1
 		}
+		i += 2
 	}
 	return len(payload)
 }
 
-func skipOpenAIWSJSONValue(payload []byte, i int) int {
+func skipOpenAIWSJSONValue[T ~[]byte | ~string](payload T, i int) int {
 	if payload[i] == '"' {
 		return scanOpenAIWSJSONString(payload, i)
 	}

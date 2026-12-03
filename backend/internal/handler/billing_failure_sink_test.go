@@ -294,12 +294,14 @@ func TestClaudeFailureSink_NotBillableDecisionNeverReachesSink(t *testing.T) {
 
 func TestRetriedOpenAIFailureSettlesFinalCacheAndImageUsageOnce(t *testing.T) {
 	var settled []service.OpenAIUsage
+	var accounts []int64
 	guard := newBillingSettlementGuard(guardDeps{sink: func(d service.FailureBillingDecision, a *service.Account) {
-		require.EqualValues(t, 2, a.ID)
+		accounts = append(accounts, a.ID)
 		settled = append(settled, openAIFailureUsageFromDecision(d))
 	}})
 	guard.ObserveAttempt(&service.Account{ID: 1})
-	guard.ObserveOpenAIForwardResult(&service.OpenAIForwardResult{Usage: service.OpenAIUsage{InputTokens: 900, CacheCreationInputTokens: 800, CacheCreation12hInputTokens: 800}})
+	first := service.OpenAIUsage{InputTokens: 900, CacheCreationInputTokens: 800, CacheCreation12hInputTokens: 800}
+	guard.ObserveOpenAIForwardResult(&service.OpenAIForwardResult{Usage: first})
 	guard.ObserveForwardOutcome(&service.UpstreamFailoverError{StatusCode: 503}, false)
 	guard.ObserveAttempt(&service.Account{ID: 2})
 	final := service.OpenAIUsage{InputTokens: 50, OutputTokens: 7, CacheReadInputTokens: 8, CacheCreationInputTokens: 10, CacheCreation30mInputTokens: 3, CacheCreation12hInputTokens: 7, ImageInputTokens: 4, ImageCacheReadTokens: 2, ImageOutputTokens: 1}
@@ -307,5 +309,6 @@ func TestRetriedOpenAIFailureSettlesFinalCacheAndImageUsageOnce(t *testing.T) {
 	guard.ObserveForwardOutcome(context.DeadlineExceeded, true)
 	guard.Flush()
 	guard.Flush()
-	require.Equal(t, []service.OpenAIUsage{final}, settled)
+	require.Equal(t, []int64{1, 2}, accounts)
+	require.Equal(t, []service.OpenAIUsage{first, final}, settled)
 }

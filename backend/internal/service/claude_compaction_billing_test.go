@@ -440,6 +440,36 @@ func TestClaudeCompactionBillingOptionalMessageTTL(t *testing.T) {
 	checkCompactionLog(t, recordCompactionUsage(t, *u, false, false, ""))
 }
 
+func TestCompactionCacheTTLOverridePreservesSeparatelyMeteredProviderBuckets(t *testing.T) {
+	const message = `"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":30,"ephemeral_30m_input_tokens":20,"ephemeral_12h_input_tokens":50}`
+	raw := `{"type":"message","stop_reason":"end_turn","usage":{` + message + `,"iterations":[{"type":"message",` + message + `},{"type":"compaction","input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_12h_input_tokens":10}}]}}`
+	result := &ForwardResult{Usage: *parseClaudeUsageFromResponseBody([]byte(raw))}
+	bill := result.withCompactionUsage(context.Background())
+	require.Equal(t, 110, bill.Usage.CacheCreationInputTokens)
+	require.Equal(t, 60, bill.Usage.CacheCreation12hTokens)
+	applyBillingCacheTTLOverride(&bill.Usage, "5m")
+	require.Equal(t, [4]int{100, 0, 0, 10}, [4]int{bill.Usage.CacheCreation5mTokens, bill.Usage.CacheCreation1hTokens, bill.Usage.CacheCreation30mTokens, bill.Usage.CacheCreation12hTokens})
+}
+
+func TestCompactionPricesEachProviderWriteBucketOnce(t *testing.T) {
+	const raw = `{"type":"message","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":100,"iterations":[{"type":"message","input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":30,"ephemeral_30m_input_tokens":20,"ephemeral_12h_input_tokens":50}},{"type":"compaction","input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_30m_input_tokens":3,"ephemeral_12h_input_tokens":7}}]}}`
+	result := &ForwardResult{Usage: *parseClaudeUsageFromResponseBody([]byte(raw))}
+	usage := result.withCompactionUsage(context.Background()).Usage
+	require.Equal(t, [4]int{0, 30, 23, 57}, [4]int{usage.CacheCreation5mTokens, usage.CacheCreation1hTokens, usage.CacheCreation30mTokens, usage.CacheCreation12hTokens})
+	parts := make(map[int]executorCharge)
+	price := func(tokens UsageTokens, _ *int) (*CostBreakdown, error) {
+		cost := float64(tokens.CacheCreation5mTokens + 2*tokens.CacheCreation1hTokens + tokens.CacheCreation30mTokens + 3*tokens.CacheCreation12hTokens)
+		return &CostBreakdown{TotalCost: cost}, nil
+	}
+	total, err := priceCompactedExecutor(usage, usage.billingUsageTokens(), false, price, parts)
+	require.NoError(t, err)
+	require.Equal(t, 254.0, total.TotalCost)
+	require.Equal(t, 20, parts[0].tokens.CacheCreation30mTokens)
+	require.Equal(t, 50, parts[0].tokens.CacheCreation12hTokens)
+	require.Equal(t, 3, parts[1].tokens.CacheCreation30mTokens)
+	require.Equal(t, 7, parts[1].tokens.CacheCreation12hTokens)
+}
+
 func TestClaudeCompactionBillingWithAdvisorAndCacheOverrides(t *testing.T) {
 	advisor := `{"type":"advisor_message","model":"advisor-test","input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":7}}`
 	body := `{"type":"message","stop_reason":"end_turn","usage":{` + compactionMessageFields + `,"iterations":[` + compactionFirst + `,` + advisor + `,` + compactionMessage + `]}}`

@@ -1456,15 +1456,23 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 // it only for the same aggregate; a changed aggregate or explicitly invalid
 // breakdown must use the aggregate price rather than an unproven TTL mix.
 func inheritOpenAICacheCreationTTL(current *OpenAIUsage, previous OpenAIUsage) {
-	if current.cacheCreationTTLDetailsPresent || current.CacheCreation30mInputTokens != 0 || current.CacheCreation12hInputTokens != 0 ||
-		current.CacheCreationInputTokens != previous.CacheCreationInputTokens {
+	total := current.CacheCreationInputTokens
+	if total <= 0 || total != previous.CacheCreationInputTokens {
 		return
 	}
-	short, long, total := previous.CacheCreation30mInputTokens, previous.CacheCreation12hInputTokens, previous.CacheCreationInputTokens
-	if total > 0 && short >= 0 && long >= 0 && short <= total && long == total-short {
-		current.CacheCreation30mInputTokens = short
-		current.CacheCreation12hInputTokens = long
+	short, long := previous.CacheCreation30mInputTokens, previous.CacheCreation12hInputTokens
+	if short < 0 || long < 0 || short > total || long != total-short {
+		return
 	}
+	if current.cacheCreationTTLDetailsPresent || current.CacheCreation30mInputTokens != 0 || current.CacheCreation12hInputTokens != 0 {
+		currentShort, currentLong := current.CacheCreation30mInputTokens, current.CacheCreation12hInputTokens
+		if currentShort < 0 || currentLong < 0 || currentShort > total || currentLong != total-currentShort {
+			return
+		}
+		long = max(long, currentLong)
+	}
+	current.CacheCreation12hInputTokens = long
+	current.CacheCreation30mInputTokens = total - long
 }
 
 func openAIUsageHasTokens(usage *OpenAIUsage) bool {
@@ -1870,7 +1878,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	if bodyHasSSEFraming(body) {
 		observeOpenAISSEBody(observer, string(body))
 	} else {
-		observer.ObserveOpenAI(body, strings.TrimSpace(gjson.GetBytes(body, "type").String()))
+		observer.observeOpenAIMetadata(body, strings.TrimSpace(gjson.GetBytes(body, "type").String()))
 	}
 
 	// Detect SSE responses for ALL account types via Content-Type header.

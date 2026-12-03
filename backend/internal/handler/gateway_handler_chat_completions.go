@@ -238,7 +238,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 
 	// 计费结算守卫：保证下面的转发循环无论从哪个 return 退出都恰好结算一次。
 	guard := newBillingSettlementGuard(guardDeps{
-		resetAttemptOutput:    billingAttemptOutputReset(c),
+		attemptContext:        c,
 		upstreamUsageOnly:     failureBillingUpstreamUsageOnlySnapshot(c.Request.Context(), h.settingService),
 		estimatedPromptTokens: func() int { return service.EstimateFailurePromptTokens(groupPlatform, body) },
 		sink:                  h.claudeFailureSink(c, apiKey, subscription, reqModel, channelMapping, body),

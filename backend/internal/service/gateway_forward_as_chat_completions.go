@@ -405,7 +405,6 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 
 	var usage ClaudeUsage
 	var firstTokenMs *int
-	firstChunk := true
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_cc", requestID)
 	defer stream.stop()
@@ -439,6 +438,9 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		if _, err := fmt.Fprint(c.Writer, out); err != nil {
 			return true // client disconnected
 		}
+		if chatChunkHasContent(chunk) {
+			c.Set(GatewayUpstreamDeliveredKey, true)
+		}
 		return false
 	}
 
@@ -456,10 +458,6 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 			}
 			c.Writer.Flush()
 			return
-		}
-		if firstChunk {
-			firstChunk = false
-			c.Set(GatewayUpstreamDeliveredKey, true)
 		}
 
 		if stream.clientDisconnected {

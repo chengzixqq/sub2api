@@ -24,7 +24,7 @@ func TestOpenAICompatUsageSnapshot_PreservesRawBillingDetails(t *testing.T) {
 		wantOutput, wantImageInput  int
 		wantImageOutput             int
 	}{
-		{name: "terminal details", terminal: `{"input_tokens":200,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}}}`, wantTotal: 100, want30m: 70, want12h: 30, wantOutput: 2},
+		{name: "terminal details", terminal: `{"input_tokens":200,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":70,"ttl_12h_tokens":30}}}`, wantTotal: 100, want30m: 20, want12h: 80, wantOutput: 2},
 		{name: "missing details same total", terminal: `{"input_tokens":200,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":100}}`, wantTotal: 100, want30m: 20, want12h: 80, wantOutput: 2},
 		{name: "changed aggregate", terminal: `{"input_tokens":200,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":120}}`, wantTotal: 120, wantOutput: 2},
 		{name: "explicit invalid split", terminal: `{"input_tokens":200,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":100,"cache_write_tokens_details":{"ttl_30m_tokens":20,"ttl_12h_tokens":70}}}`, wantTotal: 100, wantOutput: 2},

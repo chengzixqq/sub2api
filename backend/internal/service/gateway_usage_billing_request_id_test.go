@@ -90,3 +90,10 @@ func TestResolveUsageBillingRequestID_ForcedGrokAudioBeatsClientID(t *testing.T)
 	got := resolveUsageBillingRequestID(ctx, StableGrokAudioBillingRequestID("up-9"))
 	require.Equal(t, "grok_audio:up-9", got)
 }
+
+func TestDerivedAttemptIDWinsOverClientID(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxkey.ClientRequestID, "example")
+	id := FailureBillingAttemptID(FailureBillingAttemptBase(ctx), 1)
+	require.Equal(t, "attempt:client:example:1", resolveUsageBillingRequestID(ctx, id))
+	require.Equal(t, "client:example", resolveUsageBillingRequestID(ctx, "upstream-final"))
+}

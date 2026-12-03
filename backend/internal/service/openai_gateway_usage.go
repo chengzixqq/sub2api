@@ -423,6 +423,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
+	if input.BillingProvenance != nil && *input.BillingProvenance == string(BillingProvenanceFailedUpstream) &&
+		strings.HasPrefix(result.RequestID, "attempt:") && cost != nil && cost.BillingMode != "" && cost.BillingMode != string(BillingModeToken) {
+		return nil
+	}
+
 	// Free Fast changes only the customer charge. Keep priority TotalCost and
 	// service_tier for upstream accounting, but evaluate ActualCost once more at
 	// the Standard tier using the same channel, peak, and long-context policy.

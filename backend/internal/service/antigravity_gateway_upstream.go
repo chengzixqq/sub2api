@@ -139,9 +139,8 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		}
 
 		// 提取 usage
-		upstreamResponseModelObserverFromContext(c).ObserveAnthropic(respBody)
+		upstreamResponseModelObserverFromContext(c).observeAnthropicMetadata(respBody)
 		usage = s.extractClaudeUsage(respBody)
-		observeClaudeIterationEvent(string(respBody), usage)
 
 		prepareOfficialResponse(c, policy, resp.Header, nil)
 		c.Header("Content-Type", resp.Header.Get("Content-Type"))
@@ -173,15 +172,6 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 // streamUpstreamResponse 透传上游 SSE 流并提取 Claude usage
 func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp *http.Response, startTime time.Time) *antigravityStreamResult {
 	usage := &ClaudeUsage{}
-	// The production scalar parser recognizes "data: ". Keep normalized SSE
-	// counters for compacted streams that use the equally valid "data:" form.
-	var normalized *ClaudeUsage
-	defer func() {
-		if normalized != nil && usage.HasCompactionUsage() {
-			normalized.IterationUsage = usage.IterationUsage
-			*usage = *normalized
-		}
-	}()
 	var firstTokenMs *int
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -285,23 +275,13 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 			line := ev.line
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
 				upstreamResponseModelObserverFromContext(c).ObserveAnthropic([]byte(strings.TrimSpace(data)))
-				if normalized == nil && !strings.HasPrefix(line, "data: ") {
-					snapshot := *usage
-					normalized = &snapshot
-				}
-				if normalized != nil {
-					s.extractSSEUsage("data: "+data, normalized)
-				}
-				observed := *usage
-				observeClaudeIterationEvent(data, &observed)
-				usage.IterationUsage = observed.IterationUsage
+				markClaudeContentDelivery(c, data)
 			}
 
 			// 记录首 token 时间
 			if firstTokenMs == nil && len(line) > 0 {
 				ms := int(time.Since(startTime).Milliseconds())
 				firstTokenMs = &ms
-				c.Set(GatewayUpstreamDeliveredKey, true)
 			}
 
 			// 尝试从 message_delta 或 message_stop 事件提取 usage
@@ -361,79 +341,12 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 // 仅读取顶层 event.usage 会漏掉 message_start 的输入侧字段，导致流式透传请求落库的
 // usage_logs 记录 input_tokens=0。
 func (s *AntigravityGatewayService) extractSSEUsage(line string, usage *ClaudeUsage) {
-	if !strings.HasPrefix(line, "data: ") {
-		return
-	}
-	dataStr := strings.TrimPrefix(line, "data: ")
-	var event map[string]any
-	if json.Unmarshal([]byte(dataStr), &event) != nil {
-		return
-	}
-	var u map[string]any
-	if eventType, _ := event["type"].(string); eventType == "message_start" {
-		if msg, ok := event["message"].(map[string]any); ok {
-			u, _ = msg["usage"].(map[string]any)
-		}
-	} else {
-		u, _ = event["usage"].(map[string]any)
-	}
-	if u == nil {
-		return
-	}
-	if v, ok := u["input_tokens"].(float64); ok && int(v) > 0 {
-		usage.InputTokens = int(v)
-	}
-	if v, ok := u["output_tokens"].(float64); ok && int(v) > 0 {
-		usage.OutputTokens = int(v)
-	}
-	if v, ok := u["cache_read_input_tokens"].(float64); ok && int(v) > 0 {
-		usage.CacheReadInputTokens = int(v)
-	}
-	if v, ok := u["cache_creation_input_tokens"].(float64); ok && (int(v) > 0 || usage.CacheCreationInputTokens <= 0) {
-		usage.CacheCreationInputTokens = int(v)
-		usage.cacheCreationInputTokensPresent = true
-	}
-	// 解析嵌套的 cache_creation 对象中的 5m/1h 明细
-	if cc, ok := u["cache_creation"].(map[string]any); ok {
-		if v, ok := cc["ephemeral_5m_input_tokens"].(float64); ok {
-			usage.CacheCreation5mTokens = int(v)
-		}
-		if v, ok := cc["ephemeral_1h_input_tokens"].(float64); ok {
-			usage.CacheCreation1hTokens = int(v)
-		}
+	if data, ok := extractAnthropicSSEDataLine(line); ok {
+		accumulateClaudeUsage(data, usage)
 	}
 }
 
 // extractClaudeUsage 从非流式 Claude 响应提取 usage
 func (s *AntigravityGatewayService) extractClaudeUsage(body []byte) *ClaudeUsage {
-	usage := &ClaudeUsage{}
-	var resp map[string]any
-	if json.Unmarshal(body, &resp) != nil {
-		return usage
-	}
-	if u, ok := resp["usage"].(map[string]any); ok {
-		if v, ok := u["input_tokens"].(float64); ok {
-			usage.InputTokens = int(v)
-		}
-		if v, ok := u["output_tokens"].(float64); ok {
-			usage.OutputTokens = int(v)
-		}
-		if v, ok := u["cache_read_input_tokens"].(float64); ok {
-			usage.CacheReadInputTokens = int(v)
-		}
-		if v, ok := u["cache_creation_input_tokens"].(float64); ok {
-			usage.CacheCreationInputTokens = int(v)
-			usage.cacheCreationInputTokensPresent = true
-		}
-		// 解析嵌套的 cache_creation 对象中的 5m/1h 明细
-		if cc, ok := u["cache_creation"].(map[string]any); ok {
-			if v, ok := cc["ephemeral_5m_input_tokens"].(float64); ok {
-				usage.CacheCreation5mTokens = int(v)
-			}
-			if v, ok := cc["ephemeral_1h_input_tokens"].(float64); ok {
-				usage.CacheCreation1hTokens = int(v)
-			}
-		}
-	}
-	return usage
+	return parseClaudeUsageFromResponseBody(body)
 }

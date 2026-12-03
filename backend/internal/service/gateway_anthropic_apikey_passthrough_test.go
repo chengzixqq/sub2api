@@ -1369,8 +1369,8 @@ func TestGatewayService_ParseSSEUsagePassthrough_MessageDeltaSelectiveOverwrite(
 	require.Equal(t, 5, usage.OutputTokens)
 	require.Equal(t, 463184, usage.CacheCreationInputTokens)
 	require.Equal(t, 11, usage.CacheReadInputTokens, "cache_read_input_tokens 为空时应回退到 cached_tokens")
-	require.Equal(t, 463184, usage.CacheCreation5mTokens)
-	require.Equal(t, 0, usage.CacheCreation1hTokens)
+	require.Equal(t, 0, usage.CacheCreation5mTokens)
+	require.Equal(t, 463184, usage.CacheCreation1hTokens)
 }
 
 func TestGatewayService_ParseSSEUsagePassthrough_NoopCases(t *testing.T) {
@@ -1461,7 +1461,7 @@ func TestGatewayService_ParseSSEUsagePassthrough_OtherEventCacheCreation(t *test
 					require.Equal(t, previous, *usage, "repeated cumulative snapshots must be idempotent")
 				}
 				require.Equal(t, test.wantAggregate, usage.CacheCreationInputTokens)
-				require.Equal(t, 2, usage.CacheCreation5mTokens)
+				require.Equal(t, test.wantAggregate-1, usage.CacheCreation5mTokens)
 				require.Equal(t, 1, usage.CacheCreation1hTokens)
 			})
 		}
