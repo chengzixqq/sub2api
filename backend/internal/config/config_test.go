@@ -850,6 +850,64 @@ func TestLoadDefaultBatchImageQueueDisabled(t *testing.T) {
 	require.False(t, cfg.BatchImage.QueueEnabled)
 }
 
+func TestLoadShutdownConfigDefaults(t *testing.T) {
+	resetViperWithJWTSecret(t)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, 120, cfg.Server.Shutdown.TimeoutSeconds)
+	require.Equal(t, 30, cfg.Server.Shutdown.WSGraceSeconds)
+	require.Zero(t, cfg.Server.Shutdown.ReadinessDelaySeconds)
+	require.Equal(t, 30, cfg.Server.Shutdown.CleanupTimeoutSeconds)
+}
+
+func TestShutdownConfigValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		message string
+	}{
+		{
+			name: "timeout must be positive",
+			mutate: func(cfg *Config) {
+				cfg.Server.Shutdown.TimeoutSeconds = 0
+			},
+			message: "server.shutdown.timeout_seconds",
+		},
+		{
+			name: "websocket grace must be shorter than total timeout",
+			mutate: func(cfg *Config) {
+				cfg.Server.Shutdown.WSGraceSeconds = cfg.Server.Shutdown.TimeoutSeconds
+			},
+			message: "server.shutdown.ws_grace_seconds",
+		},
+		{
+			name: "readiness delay cannot be negative",
+			mutate: func(cfg *Config) {
+				cfg.Server.Shutdown.ReadinessDelaySeconds = -1
+			},
+			message: "server.shutdown.readiness_delay_seconds",
+		},
+		{
+			name: "cleanup timeout cannot exceed total timeout",
+			mutate: func(cfg *Config) {
+				cfg.Server.Shutdown.CleanupTimeoutSeconds = cfg.Server.Shutdown.TimeoutSeconds + 1
+			},
+			message: "server.shutdown.cleanup_timeout_seconds",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resetViperWithJWTSecret(t)
+			cfg, err := Load()
+			require.NoError(t, err)
+			test.mutate(cfg)
+			require.ErrorContains(t, cfg.Validate(), test.message)
+		})
+	}
+}
+
 func TestLoadIdempotencyConfigFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("IDEMPOTENCY_OBSERVE_ONLY", "false")

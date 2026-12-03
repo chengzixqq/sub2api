@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -369,7 +370,9 @@ func (h *OpsHandler) QPSWSHandler(c *gin.Context) {
 		_ = conn.Close()
 	}()
 
-	handleQPSWebSocket(c.Request.Context(), conn)
+	ctx, done := lifecycle.TrackWebSocket(c.Request.Context(), lifecycle.AdminOpsQPS)
+	defer done()
+	handleQPSWebSocket(ctx, conn)
 }
 
 func tryAcquireOpsWSTotalSlot(limit int32) bool {

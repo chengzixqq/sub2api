@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -160,6 +161,54 @@ func TestAsyncImageHandlerSubmitAndPoll(t *testing.T) {
 	}
 	require.Empty(t, events)
 	require.Eventually(t, func() bool { return lifecycle.inFlight.Load() == 0 }, time.Second, time.Millisecond)
+}
+
+func TestAsyncImageHandlerFailsTaskWhenShutdownCancelsDetachedWork(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
+	tasks := service.NewImageTaskServiceWithUploader(store, nil, time.Hour, time.Minute)
+	tracker := lifecycle.NewTracker()
+	started := make(chan struct{})
+	h := &AsyncImageHandler{tasks: tasks, tracker: tracker}
+	h.execute = func(_ string, c *gin.Context) {
+		close(started)
+		<-c.Request.Context().Done()
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		groupID := int64(3)
+		c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+			ID:      9,
+			UserID:  7,
+			GroupID: &groupID,
+			Group:   &service.Group{ID: groupID, Platform: service.PlatformOpenAI, AllowImageGeneration: true},
+		})
+		c.Next()
+	})
+	router.POST("/v1/images/generations/async", h.Submit)
+	request := httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", strings.NewReader(`{"model":"gpt-image-1","prompt":"cat"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusAccepted, response.Code)
+	var accepted struct {
+		TaskID string `json:"task_id"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &accepted))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("detached image task did not start")
+	}
+
+	require.Equal(t, 1, tracker.CancelGoroutines(lifecycle.ErrServerShutdown))
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), time.Second)
+	defer cancelWait()
+	require.NoError(t, tracker.Wait(waitCtx))
+	got, err := tasks.Get(context.Background(), service.ImageTaskOwner{UserID: 7, APIKeyID: 9}, accepted.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, service.ImageTaskStatusFailed, got.Status)
+	require.JSONEq(t, `{"type":"timeout_error","message":"image generation task timed out"}`, string(got.Error))
 }
 
 // The background task runs after Submit has released the ingress reservation;

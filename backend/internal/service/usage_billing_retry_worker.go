@@ -24,6 +24,10 @@ const (
 )
 const billingRetryVersion = 1
 
+// ErrBillingRetrySpilled accompanies a queue delivery error when the local
+// spool has safely retained the undelivered entries for the next process.
+var ErrBillingRetrySpilled = errors.New("billing retries persisted in spool")
+
 // BillingRetryEntry is also the spool record. Payload stays opaque during claim
 // and import so an older instance can hand future versions back to the queue.
 type BillingRetryEntry struct {
@@ -90,6 +94,7 @@ type UsageBillingRetryWorker struct {
 	cache     *BillingCacheService
 	instance  string
 	spool     *billingSpool
+	flushMu   sync.Mutex // only one importer may consume the memory buffer
 	mu        sync.Mutex
 	buffer    []bufferedBillingRetry
 	lastError string
@@ -136,7 +141,9 @@ func (w *UsageBillingRetryWorker) Start() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := w.ProcessBatch(ctx); err != nil && ctx.Err() == nil {
+				// A shutdown stops future claims but lets this batch finish so its
+				// leases are finalized before the queue connection is closed.
+				if err := w.ProcessBatch(context.Background()); err != nil && ctx.Err() == nil {
 					w.report("claim or update billing retry", err)
 				}
 			}
@@ -150,27 +157,107 @@ func (w *UsageBillingRetryWorker) Start() {
 }
 
 func (w *UsageBillingRetryWorker) Stop() {
+	_ = w.StopGracefully(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if err := w.FlushOrSpill(ctx); err != nil {
+		w.report("ALERT: final billing retry flush failed", err)
+	}
+	cancel()
+}
+
+// StopGracefully prevents new retry claims and waits for an in-flight batch to
+// finish. Each claim and replay operation has its own bounded context.
+func (w *UsageBillingRetryWorker) StopGracefully(ctx context.Context) error {
+	if w == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	activeBillingRetry.CompareAndSwap(w, nil)
 	if w.cancel != nil {
 		w.cancel()
+	}
+	done := make(chan struct{})
+	go func() {
 		w.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		// Do not close the queue's database connection while a claimed batch
+		// may still be committing or releasing its lease.
+		<-done
+		return ctx.Err()
 	}
-	// Gracefully retain entries whose write-ahead fallback was unavailable.
-	w.mu.Lock()
-	buffered := len(w.buffer) > 0
-	w.mu.Unlock()
-	if buffered {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if err := w.flush(ctx, false); err != nil {
-			w.report("ALERT: final billing retry flush failed", err)
+}
+
+// FlushOrSpill transfers buffered retry entries to the durable queue when it
+// is available and retains them in the write-ahead spool when it is not.
+func (w *UsageBillingRetryWorker) FlushOrSpill(ctx context.Context) error {
+	if w == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var deliveryErr error
+	if w.flushMu.TryLock() {
+		defer w.flushMu.Unlock()
+		deliveryCtx := ctx
+		if deadline, ok := ctx.Deadline(); ok {
+			// Reserve time for the spool if a queue operation needs its entire timeout.
+			var cancel context.CancelFunc
+			deliveryCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+			defer cancel()
 		}
-		cancel()
+		deliveryErr = w.flushLocked(deliveryCtx, false)
 	}
+	// A forced shutdown can reach this point while the background importer
+	// still owns a batch. Persist the memory copy without consuming its head.
+	spillErr := w.spillBuffered()
 	if w.spool != nil {
-		if err := w.syncSpool(); err != nil {
-			w.report("ALERT: sync billing spool", err)
+		spillErr = errors.Join(spillErr, w.syncSpool())
+		if spillErr == nil && onlyRetryDeliveryErrors(deliveryErr) {
+			return errors.Join(ErrBillingRetrySpilled, deliveryErr)
 		}
 	}
+	return errors.Join(deliveryErr, spillErr)
+}
+
+func (w *UsageBillingRetryWorker) spillBuffered() error {
+	w.mu.Lock()
+	if len(w.buffer) == 0 {
+		w.mu.Unlock()
+		return nil
+	}
+	if w.spool == nil {
+		w.mu.Unlock()
+		err := errors.New("billing retry buffer cannot be persisted because spool is disabled")
+		w.report("ALERT: persist buffered billing retry", err)
+		return err
+	}
+
+	var failures []error
+	for index := range w.buffer {
+		item := &w.buffer[index]
+		if item.onDisk {
+			continue
+		}
+		if err := w.spool.append(item.entry); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		item.onDisk = true
+	}
+	w.mu.Unlock()
+	err := errors.Join(failures...)
+	if err != nil {
+		w.report("ALERT: persist buffered billing retry", err)
+	}
+	return err
 }
 
 func (w *UsageBillingRetryWorker) report(message string, err error, attrs ...any) {

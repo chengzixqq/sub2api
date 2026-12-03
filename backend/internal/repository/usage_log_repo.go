@@ -148,10 +148,14 @@ type usageLogRepository struct {
 	sql    sqlExecutor
 	db     *sql.DB
 
+	batchMu             sync.Mutex
+	batchClosed         bool
 	createBatchOnce     sync.Once
 	createBatchCh       chan usageLogCreateRequest
+	createBatchDone     chan struct{}
 	bestEffortBatchOnce sync.Once
 	bestEffortBatchCh   chan usageLogBestEffortRequest
+	bestEffortBatchDone chan struct{}
 	bestEffortRecent    *gocache.Cache
 	// dashboardHistoryCache holds dashboard history before today's start. It is
 	// enabled only by NewUsageLogRepository; nil means every call queries inline.

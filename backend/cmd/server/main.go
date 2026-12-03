@@ -91,7 +91,11 @@ func main() {
 	}
 
 	// Normal server mode
-	runMainServer()
+	if err := runMainServer(); err != nil {
+		log.Printf("[Shutdown] server exited with errors: %v", err)
+		logger.Sync()
+		os.Exit(1)
+	}
 }
 
 func runSetupServer() {
@@ -131,7 +135,7 @@ func runSetupServer() {
 	}
 }
 
-func runMainServer() {
+func runMainServer() error {
 	cfg, err := config.LoadForBootstrap()
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
@@ -152,7 +156,6 @@ func runMainServer() {
 	if err != nil {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}
-	defer app.Cleanup()
 	if app.PluginManager != nil {
 		if err := app.PluginManager.Start(context.Background()); err != nil {
 			log.Printf("Plugin manager started in degraded state: %v", err)
@@ -178,18 +181,16 @@ func runMainServer() {
 	log.Printf("Server started on %s", app.Server.Addr)
 
 	// 等待中断信号
-	quit := make(chan os.Signal, 1)
+	quit := make(chan os.Signal, 2)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(quit)
 	<-quit
 
 	log.Println("Shutting down server...")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := app.Server.Shutdown(ctx); err != nil {
-		log.Printf("Server forced to shutdown: %v", err)
+	if err := runGracefulShutdown(app, cfg, quit); err != nil {
+		return err
 	}
 
 	log.Println("Server exited")
+	return nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
@@ -2937,6 +2938,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	defer func() {
 		_ = wsConn.CloseNow()
 	}()
+	wsCtx, wsDone := trackWebSocket(ctx, lifecycle.Default(), wsConn, "openai_responses")
+	defer wsDone()
+	ctx = wsCtx
+	c.Request = c.Request.WithContext(ctx)
 	wsConn.SetReadLimit(service.ResolveOpenAIWSClientReadLimitBytes(h.cfg))
 
 	firstMessageTimeout := service.ResolveOpenAIWSClientFirstMessageTimeout(h.cfg)
@@ -5216,7 +5221,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedObserved(c *gin.Context,
 			cancel()
 		}
 	}
-	go func() {
+	lifecycle.Go("cyber_policy_record", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if cmSvc != nil {
@@ -5244,7 +5249,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedObserved(c *gin.Context,
 		if opsSvc != nil {
 			enqueueOpsErrorLog(opsSvc, buildCyberPolicyOpsErrorEntry(opsMeta, mark))
 		}
-	}()
+	})
 	return recordsCyberUsageLog
 }
 

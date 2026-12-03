@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	coderws "github.com/coder/websocket"
@@ -235,8 +236,13 @@ func (h *OpenAIGatewayHandler) LiveSideband(c *gin.Context) {
 		return
 	}
 	defer func() { _ = downstream.CloseNow() }()
-	if err := h.gatewayService.ProxyLiveSideband(c.Request.Context(), record, downstream); err != nil {
-		_ = downstream.Close(coderws.StatusInternalError, "live sideband closed")
+	wsCtx, wsDone := trackWebSocket(c.Request.Context(), lifecycle.Default(), downstream, "openai_live_sideband")
+	defer wsDone()
+	c.Request = c.Request.WithContext(wsCtx)
+	if err := h.gatewayService.ProxyLiveSideband(wsCtx, record, downstream); err != nil {
+		if shouldSendOpenAILiveSidebandFailureClose(wsCtx) {
+			_ = downstream.Close(coderws.StatusInternalError, "live sideband closed")
+		}
 		return
 	}
 	_ = downstream.Close(coderws.StatusNormalClosure, "")

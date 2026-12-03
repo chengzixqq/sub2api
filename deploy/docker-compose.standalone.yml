@@ -15,6 +15,7 @@ services:
     image: ${SUB2API_IMAGE:-weishaw/sub2api:latest}
     container_name: sub2api
     restart: unless-stopped
+    stop_grace_period: 180s
     security_opt:
       - no-new-privileges:true
     ulimits:

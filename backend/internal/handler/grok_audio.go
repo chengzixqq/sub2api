@@ -11,6 +11,7 @@ import (
 
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -141,21 +142,36 @@ func (h *OpenAIGatewayHandler) GrokRealtime(c *gin.Context) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+	wsCtx, wsDone := trackWebSocket(c.Request.Context(), lifecycle.Default(), conn, "grok_realtime")
+	defer wsDone()
+	c.Request = c.Request.WithContext(wsCtx)
 
 	started := time.Now()
-	audioObserved, proxyErr := h.gatewayService.ProxyGrokRealtimeConn(c.Request.Context(), c, conn, upstream)
+	audioObserved, proxyErr := h.gatewayService.ProxyGrokRealtimeConn(wsCtx, c, conn, upstream)
 	elapsed := time.Since(started)
 	if proxyErr != nil {
 		reqLog.Info("grok_realtime.proxy_failed", zap.Error(proxyErr))
-		if !isExpectedGrokRealtimeClose(proxyErr) {
-			_ = conn.Close(coderws.StatusInternalError, "upstream realtime websocket failed")
-			return
-		}
 	}
-	if result := grokRealtimeBillingResult(model, elapsed, audioObserved); result != nil {
-		h.recordAccountRPM(c.Request.Context(), selection.Account, result, nil)
+	result, shouldClose := grokRealtimeProxyOutcome(wsCtx, model, elapsed, audioObserved, proxyErr)
+	if result != nil {
+		h.recordAccountRPM(wsCtx, selection.Account, result, nil)
 		h.recordGrokVoiceUsage(c, apiKey, selection.Account, subscription, "realtime", nil, result)
 	}
+	if shouldClose {
+		_ = conn.Close(coderws.StatusInternalError, "upstream realtime websocket failed")
+	}
+}
+
+func grokRealtimeProxyOutcome(
+	ctx context.Context,
+	model string,
+	elapsed time.Duration,
+	audioObserved bool,
+	proxyErr error,
+) (*service.OpenAIForwardResult, bool) {
+	shutdownRequested := ctx != nil && errors.Is(context.Cause(ctx), lifecycle.ErrServerShutdown)
+	shouldClose := proxyErr != nil && !isExpectedGrokRealtimeClose(proxyErr) && !shutdownRequested
+	return grokRealtimeBillingResult(model, elapsed, audioObserved), shouldClose
 }
 
 func grokRealtimeBillingResult(model string, elapsed time.Duration, audioObserved bool) *service.OpenAIForwardResult {

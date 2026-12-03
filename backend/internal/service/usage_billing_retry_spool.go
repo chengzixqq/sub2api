@@ -205,11 +205,38 @@ func (s *billingSpool) retainLine(line []byte, suffix string) error {
 }
 
 func (w *UsageBillingRetryWorker) enqueueSpoolRecord(ctx context.Context, entry BillingRetryEntry) (err error) {
+	defer func() {
+		if err != nil {
+			err = retryDeliveryError{err}
+		}
+	}()
 	defer w.recoverPanic("spool enqueue", &err)
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_, err = w.Queue.Enqueue(writeCtx, entry)
 	return err
+}
+
+type retryDeliveryError struct{ error }
+
+func (e retryDeliveryError) Unwrap() error { return e.error }
+
+// A failed import may join a queue error with a spool read, rename or
+// close error. Only delivery failures can be satisfied by a successful spill.
+func onlyRetryDeliveryErrors(err error) bool {
+	switch e := err.(type) {
+	case retryDeliveryError:
+		return true
+	case interface{ Unwrap() []error }:
+		for _, cause := range e.Unwrap() {
+			if !onlyRetryDeliveryErrors(cause) {
+				return false
+			}
+		}
+		return true
+	default:
+		return err == errBillingSpoolDeferred
+	}
 }
 
 // Other integrity errors can reflect schema drift, so keep those records retryable.
@@ -294,7 +321,13 @@ func (w *UsageBillingRetryWorker) importFile(ctx context.Context, path string) (
 	}
 }
 
-func (w *UsageBillingRetryWorker) flush(ctx context.Context, all bool) (err error) {
+func (w *UsageBillingRetryWorker) flush(ctx context.Context, all bool) error {
+	w.flushMu.Lock()
+	defer w.flushMu.Unlock()
+	return w.flushLocked(ctx, all)
+}
+
+func (w *UsageBillingRetryWorker) flushLocked(ctx context.Context, all bool) (err error) {
 	defer w.recoverPanic("flush", &err)
 	w.mu.Lock()
 	count := len(w.buffer)

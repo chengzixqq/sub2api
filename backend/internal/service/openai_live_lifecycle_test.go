@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -85,6 +86,7 @@ type liveTestDialer struct {
 	conn    *liveTestFrameConn
 	url     string
 	headers http.Header
+	called  chan struct{}
 }
 
 func (d *liveTestDialer) Dial(
@@ -95,6 +97,9 @@ func (d *liveTestDialer) Dial(
 ) (openAIWSClientConn, int, http.Header, error) {
 	d.url = wsURL
 	d.headers = headers.Clone()
+	if d.called != nil {
+		close(d.called)
+	}
 	return d.conn, http.StatusSwitchingProtocols, nil, nil
 }
 
@@ -561,6 +566,114 @@ func TestObserveLiveCallStoreOutageFallsBackToExpiryFinalize(t *testing.T) {
 			usageRepo.mu.Unlock()
 		})
 	}
+}
+
+func TestLiveShutdownDetachesSidebandAndFinalizesUsage(t *testing.T) {
+	for _, controller := range []string{LiveControllerObserver, LiveControllerProxy} {
+		t.Run(controller, func(t *testing.T) { testLiveControllerShutdown(t, controller) })
+	}
+}
+
+func testLiveControllerShutdown(t *testing.T, controller string) {
+	t.Helper()
+	account := &Account{
+		ID:          11,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"access_token":       "test-access-token",
+			"chatgpt_account_id": "acct_test",
+		},
+	}
+	record := &LiveCallRecord{
+		CallID:     "call_shutdown",
+		CallHash:   hashLiveCallID("call_shutdown"),
+		AccountID:  account.ID,
+		APIKeyID:   22,
+		UserID:     33,
+		LeaseID:    "lease-shutdown",
+		CreatedAt:  time.Now().Add(-time.Minute),
+		ExpiresAt:  time.Now().Add(time.Hour),
+		Controller: LiveControllerPending,
+	}
+	attestationCipher := newLiveAttestationCipher(&config.Config{
+		JWT: config.JWTConfig{Secret: "live-shutdown-test-secret"},
+	})
+	var err error
+	record.AttestationCiphertext, err = attestationCipher.Encrypt(`{"v":1,"s":0,"t":"v1.sideband"}`)
+	require.NoError(t, err)
+	store := &liveTestStore{}
+	require.NoError(t, store.SaveLiveCall(context.Background(), record, time.Hour))
+	upstream := newLiveTestFrameConn()
+	dialer := &liveTestDialer{conn: upstream, called: make(chan struct{})}
+	concurrencyCache := &liveTestConcurrencyCache{}
+	usageRepo := &liveTestUsageRepo{}
+	svc := &OpenAIGatewayService{
+		accountRepo:               &liveTestAccountRepo{account: account},
+		cache:                     store,
+		concurrencyService:        NewConcurrencyService(concurrencyCache),
+		openaiWSPassthroughDialer: dialer,
+		liveAttestationCipher:     attestationCipher,
+		usageLogRepo:              usageRepo,
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	done := make(chan struct{})
+	if controller == LiveControllerProxy {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(done)
+			conn, acceptErr := coderws.Accept(w, r, nil)
+			if acceptErr != nil {
+				t.Errorf("accept: %v", acceptErr)
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			_ = svc.ProxyLiveSideband(ctx, record, conn)
+		}))
+		defer server.Close()
+		client, _, dialErr := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+		require.NoError(t, dialErr)
+		defer func() { _ = client.CloseNow() }()
+	} else {
+		go func() {
+			defer close(done)
+			svc.observeLiveCallContext(ctx, record)
+		}()
+	}
+	select {
+	case <-dialer.called:
+	case <-time.After(3 * time.Second):
+		t.Fatal("live controller did not connect")
+	}
+	cancel(lifecycle.ErrServerShutdown)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("live controller did not stop")
+	}
+	select {
+	case frame := <-upstream.writes:
+		t.Fatalf("shutdown sent an upstream frame: %s", frame.payload)
+	default:
+	}
+	select {
+	case <-upstream.closed:
+	default:
+		t.Fatal("shutdown left the sideband connection open")
+	}
+
+	store.mu.Lock()
+	require.Equal(t, LiveControllerClosed, store.record.Controller)
+	store.mu.Unlock()
+	concurrencyCache.mu.Lock()
+	require.Equal(t, 1, concurrencyCache.releases)
+	concurrencyCache.mu.Unlock()
+	usageRepo.mu.Lock()
+	require.Len(t, usageRepo.logs, 1)
+	require.Equal(t, RequestTypeLive, usageRepo.logs[0].RequestType)
+	require.Zero(t, usageRepo.logs[0].ActualCost)
+	usageRepo.mu.Unlock()
 }
 
 type liveTestBestEffortUsageRepo struct {

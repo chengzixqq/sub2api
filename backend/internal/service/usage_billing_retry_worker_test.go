@@ -201,6 +201,102 @@ func TestBillingRetrySpoolClaimAndFlush(t *testing.T) {
 	require.Empty(t, files)
 }
 
+func TestBillingRetryFlushOrSpillPersistsUndeliveredBuffer(t *testing.T) {
+	dir := t.TempDir()
+	q := &retryQueueStub{fail: driver.ErrBadConn}
+	w := NewUsageBillingRetryWorker(q, nil, nil, BillingSpoolDirectory(dir))
+	entry := BillingRetryEntry{
+		RequestID: "shutdown-buffered",
+		Payload:   json.RawMessage(`{"request_id":"shutdown-buffered"}`),
+		CreatedAt: time.Now(),
+	}
+	w.buffer = append(w.buffer, bufferedBillingRetry{entry: entry})
+
+	flushErr := w.FlushOrSpill(context.Background())
+	require.ErrorIs(t, flushErr, driver.ErrBadConn)
+	require.ErrorIs(t, flushErr, ErrBillingRetrySpilled)
+	require.Len(t, w.buffer, 1)
+	require.True(t, w.buffer[0].onDisk)
+	spoolData, err := os.ReadFile(w.spool.active)
+	require.NoError(t, err)
+	require.Contains(t, string(spoolData), entry.RequestID)
+
+	q.fail = nil
+	restarted := NewUsageBillingRetryWorker(q, nil, nil, BillingSpoolDirectory(dir))
+	require.NoError(t, restarted.flush(context.Background(), true))
+	require.Len(t, q.entries, 1)
+	require.Equal(t, entry.RequestID, q.entries[0].RequestID)
+}
+
+type blockedRetryEnqueue struct {
+	BillingRetryQueue
+	started chan struct{}
+	release chan struct{}
+}
+
+func (q *blockedRetryEnqueue) Enqueue(ctx context.Context, _ BillingRetryEntry) (bool, error) {
+	select {
+	case q.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-q.release:
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func TestBillingRetryShutdownSpillsDuringActiveFlush(t *testing.T) {
+	q := &blockedRetryEnqueue{started: make(chan struct{}, 1), release: make(chan struct{})}
+	w := NewUsageBillingRetryWorker(q, nil, nil, BillingSpoolDirectory(t.TempDir()))
+	w.buffer = append(w.buffer, bufferedBillingRetry{entry: BillingRetryEntry{RequestID: "active"}})
+	backgroundDone := make(chan error, 1)
+	go func() { backgroundDone <- w.flush(t.Context(), false) }()
+	defer func() {
+		close(q.release)
+		require.NoError(t, <-backgroundDone)
+	}()
+	select {
+	case <-q.started:
+	case <-time.After(time.Second):
+		t.Fatal("background delivery did not start")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	require.NoError(t, w.FlushOrSpill(ctx))
+	data, err := os.ReadFile(w.spool.active)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"request_id":"active"`)
+}
+
+func TestBillingRetrySpillBufferedReturnsWhenSpoolWriteFails(t *testing.T) {
+	w := NewUsageBillingRetryWorker(&retryQueueStub{}, nil, nil, BillingSpoolDirectory(t.TempDir()))
+	require.NoError(t, os.Mkdir(w.spool.active, 0700))
+	w.buffer = append(w.buffer, bufferedBillingRetry{entry: BillingRetryEntry{RequestID: "spool-write-failure"}})
+
+	result := make(chan error, 1)
+	go func() { result <- w.spillBuffered() }()
+
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("spool write failure blocked while reporting the error")
+	}
+}
+
+func TestBillingRetryFailedSpillReportsPersistenceFailure(t *testing.T) {
+	w := NewUsageBillingRetryWorker(&retryQueueStub{fail: driver.ErrBadConn}, nil, nil, BillingSpoolDirectory(t.TempDir()))
+	w.buffer = append(w.buffer, bufferedBillingRetry{entry: BillingRetryEntry{RequestID: "unpersisted"}})
+	require.NoError(t, os.Mkdir(w.spool.active, 0700))
+	err := w.FlushOrSpill(t.Context())
+	require.ErrorIs(t, err, driver.ErrBadConn)
+	require.NotErrorIs(t, err, ErrBillingRetrySpilled)
+	var diskErr *os.PathError
+	require.ErrorAs(t, err, &diskErr)
+}
+
 func TestBillingRetrySpoolCapKeepsMemoryFallback(t *testing.T) {
 	q := &retryQueueStub{fail: driver.ErrBadConn}
 	w := NewUsageBillingRetryWorker(q, nil, nil, BillingSpoolDirectory(t.TempDir()))

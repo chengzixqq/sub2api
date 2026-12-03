@@ -13,6 +13,7 @@ import (
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/lifecycle"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -23,6 +24,7 @@ import (
 type AsyncImageHandler struct {
 	tasks   *service.ImageTaskService
 	openAI  *OpenAIGatewayHandler
+	tracker *lifecycle.Tracker
 	execute func(platform string, c *gin.Context)
 }
 
@@ -135,7 +137,18 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		"poll_url":   pollURL,
 	})
 
-	go h.run(task.ID, platform, taskCtx, recorder, cancel)
+	tracker := h.tracker
+	if tracker == nil {
+		tracker = lifecycle.Default()
+	}
+	tracker.Go("async_image_task", func(shutdownCtx context.Context) {
+		stopCancel := context.AfterFunc(shutdownCtx, cancel)
+		defer stopCancel()
+		if shutdownCtx.Err() != nil {
+			cancel()
+		}
+		h.run(task.ID, platform, taskCtx, recorder, cancel)
+	})
 }
 
 func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKey *service.APIKey, platform string, body []byte) bool {
