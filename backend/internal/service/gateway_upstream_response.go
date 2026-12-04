@@ -577,6 +577,9 @@ func (s *GatewayService) handleRetryExhaustedSideEffects(ctx context.Context, re
 	body, _ := s.readUpstreamErrorBody(resp)
 	statusCode := resp.StatusCode
 
+	if s.rateLimitService != nil && s.rateLimitService.handleUpstreamRefusalRestriction(ctx, account, statusCode, resp.Header, body) {
+		return
+	}
 	// OAuth/Setup Token 账号的 403：标记账号异常
 	if account.IsOAuth() && statusCode == 403 {
 		if len(requestedModel) > 0 {

@@ -153,3 +153,18 @@
 - Webhook：`POST` JSON，字段为 `type`、`title`、`body`、`occurred_at`、`site`、`severity`、`delivery_id` 加上述 ID；请求头 `X-Sub2-Event`、`X-Sub2-Delivery`（同一投递重试时不变，可用于去重）、`X-Sub2-Timestamp`（Unix 秒），设置了 secret 时再带 `X-Sub2-Signature: sha256=<hex>`，值为 `HMAC-SHA256(secret, X-Sub2-Timestamp + "." + 原始请求体)`。2xx 视为成功，410 停用设备，408 / 429 / 5xx 重试，不跟随重定向。
 - Bark：`POST {endpoint}/push`，JSON 含 `device_key`、`title`、`body`、`group`、`level`。ntfy：以 JSON 方式发布到 `{endpoint}/`，含 `topic`、`title`、`message`、`priority`（P0→5、P1→4、P2→3、P3→2，其他事件为 3）、`tags`，有 secret 时带 `Authorization: Bearer`。
 - Bark / ntfy / Webhook 发送时在连接层再次校验目标 IP，且不走代理；没开 `security.push_targets.allow_private_hosts` 时解析到本机、内网或链路本地地址会被拒绝（`last_error` 为 blocked by SSRF policy）。设备的令牌、secret 与 endpoint 在配置了固定 `TOTP_ENCRYPTION_KEY` 时加密保存（`credentials_encrypted=true`），否则明文保存；更换密钥后已加密的设备会被停用为 `secret_undecryptable`，重新注册即可。
+
+## Refusal penalty restrictions
+
+Refusal penalties return machine-readable markers so API gateways can temporarily pause an upstream account and fail over to another account.
+
+| Condition | HTTP status | `X-Sub2API-Restriction` | Error code |
+| --- | --- | --- | --- |
+| Active refusal block | 403 | `refusal_penalty` | `refusal_penalty_active` |
+| User disabled by an active refusal penalty | 401 | `refusal_penalty_disabled` | `refusal_penalty_disabled` |
+
+Both responses include `Retry-After` as the remaining restriction duration in seconds. Anthropic and OpenAI responses carry the error code in `error.code`. Google responses retain the numeric HTTP status in `error.code` and carry the error code in `error.details[].reason`, using `type.googleapis.com/google.rpc.ErrorInfo` with domain `sub2api`.
+
+Downstream handling checks the exact restriction header values or the two exact `error.code` values on 401 and 403 responses before account-specific error policies. Google responses use the restriction header for downstream detection. A recognized response pauses account scheduling and triggers failover. It skips permanent authentication-error handling and consecutive-403 escalation.
+
+The cooldown follows `Retry-After` seconds or an HTTP date, defaults to five minutes when absent or invalid, and is capped at 24 hours. The cap matches the default disable duration. Longer restrictions can be detected again when the cooldown expires. Disabled-user ownership is queried only after authentication has identified a disabled user.

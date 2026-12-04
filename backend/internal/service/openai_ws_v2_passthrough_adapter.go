@@ -1623,12 +1623,16 @@ func (s *OpenAIGatewayService) mapOpenAIWSPassthroughDialError(
 		if errors.As(err, &handshakeErr) && handshakeErr != nil {
 			responseBody = append([]byte(nil), handshakeErr.Body...)
 		}
-		wrappedErr = &openAIWSDialError{
+		dialErr = &openAIWSDialError{
 			StatusCode:      statusCode,
 			ResponseHeaders: cloneHeader(handshakeHeaders),
 			ResponseBody:    responseBody,
 			Err:             err,
 		}
+		wrappedErr = dialErr
+	}
+	if dialErr != nil && isUpstreamRefusalRestriction(dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody) {
+		return newOpenAIUpstreamFailoverError(dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody, "", false)
 	}
 
 	if errors.Is(err, context.Canceled) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -42,16 +43,54 @@ func RefusalPenalty(check refusalBlockChecker) gin.HandlerFunc {
 			return
 		}
 		message := fmt.Sprintf("Access is temporarily restricted due to repeated policy refusals. Try again in %d minutes.", int(math.Ceil(wait.Minutes())))
-		c.Header("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		c.Abort()
-		switch {
-		case UsesAnthropicGatewayErrors(c):
-			c.JSON(403, gin.H{"type": "error", "error": gin.H{"type": "permission_error", "message": message}})
-		case strings.Contains(path, "/v1beta/"):
-			GoogleErrorWriter(c, 403, message)
-		default:
-			c.JSON(403, gin.H{"error": gin.H{"type": "permission_error", "code": "permission_denied", "message": message}})
-		}
+		writeRefusalRestriction(c, http.StatusForbidden, service.RefusalRestrictionActive, service.RefusalPenaltyActiveCode, message, wait)
 	}
+}
+
+func writeRefusalRestriction(c *gin.Context, status int, marker, code, message string, wait time.Duration) {
+	c.Header(service.RefusalRestrictionHeader, marker)
+	c.Header("Retry-After", strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10))
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	c.Abort()
+	switch {
+	case UsesAnthropicGatewayErrors(c):
+		c.JSON(status, gin.H{
+			"type":  "error",
+			"error": gin.H{"type": AnthropicErrorType(status), "code": code, "message": message},
+		})
+	case strings.Contains(c.FullPath(), "/v1beta/"):
+		c.JSON(status, gin.H{"error": gin.H{
+			"code":    status,
+			"message": message,
+			"status":  googleapi.HTTPStatusToGoogleStatus(status),
+			"details": []gin.H{{
+				"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+				"reason": code,
+				"domain": "sub2api",
+			}},
+		}})
+	default:
+		c.JSON(status, gin.H{"error": gin.H{"type": AnthropicErrorType(status), "code": code, "message": message}})
+	}
+}
+
+func abortIfRefusalDisabled(c *gin.Context, svc *service.APIKeyService, user *service.User, settings *service.SettingService) bool {
+	wait := time.Until(svc.RefusalDisableUntil(c.Request.Context(), user))
+	if wait <= 0 {
+		return false
+	}
+	const message = "User account is not active"
+	if UsesAnthropicGatewayErrors(c) {
+		c.Header(service.RefusalRestrictionHeader, service.RefusalRestrictionDisabled)
+		c.Header("Retry-After", strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10))
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		c.Set(string(ContextKeyOpsAPIKeyAuthErrorCode), "USER_INACTIVE")
+		service.PreserveOpsErrorResponse(c, NewErrorResponse("USER_INACTIVE", service.OpsOriginalErrorMessage(c, message)), "")
+		id := settings.FillAnthropicAuthRequestID(c)
+		service.WriteAnthropicError(c, http.StatusUnauthorized, AnthropicStatusOpsType(http.StatusUnauthorized), AnthropicErrorType(http.StatusUnauthorized), service.RefusalPenaltyDisabledCode, message, id, false)
+		c.Abort()
+		return true
+	}
+	writeRefusalRestriction(c, http.StatusUnauthorized, service.RefusalRestrictionDisabled, service.RefusalPenaltyDisabledCode, message, wait)
+	return true
 }

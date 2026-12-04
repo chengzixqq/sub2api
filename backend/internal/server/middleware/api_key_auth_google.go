@@ -115,6 +115,9 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 		}
 		if !apiKey.User.IsActive() {
 			MarkIngressRejected(c, IngressRejectUserInactive)
+			if abortIfRefusalDisabled(c, apiKeyService, apiKey.User, nil) {
+				return
+			}
 			abortWithGoogleError(c, 401, "User account is not active")
 			return
 		}

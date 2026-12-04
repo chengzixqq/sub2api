@@ -24,8 +24,8 @@ func TestRefusalProtocol(t *testing.T) {
 		status                    int
 	}{
 		{"POST", "/v1/messages", "type", "permission_error", 403},
-		{"POST", "/v1/chat/completions", "code", "permission_denied", 403},
-		{"POST", "/v1/responses", "code", "permission_denied", 403},
+		{"POST", "/v1/chat/completions", "code", "refusal_penalty_active", 403},
+		{"POST", "/v1/responses", "code", "refusal_penalty_active", 403},
 		{"POST", "/v1beta/models/*modelAction", "status", "PERMISSION_DENIED", 403},
 		{"GET", "/v1/models", "", "", 200}, {"GET", "/v1/usage", "", "", 200},
 	} {
@@ -46,12 +46,26 @@ func TestRefusalProtocol(t *testing.T) {
 		if tc.status == 403 {
 			require.Equal(t, service.OpsClientBusinessLimitedReasonLocalPolicyDenied, reason)
 			require.Equal(t, "65", w.Header().Get("Retry-After"))
+			require.Equal(t, "refusal_penalty", w.Header().Get("X-Sub2API-Restriction"))
 			var body struct {
 				Error map[string]any `json:"error"`
 			}
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 			require.Equal(t, tc.want, body.Error[tc.field])
+			if tc.field == "status" {
+				details, ok := body.Error["details"].([]any)
+				require.True(t, ok)
+				require.Len(t, details, 1)
+				detail, ok := details[0].(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, "refusal_penalty_active", detail["reason"])
+			} else {
+				require.Equal(t, "refusal_penalty_active", body.Error["code"])
+			}
 			require.Equal(t, "Access is temporarily restricted due to repeated policy refusals. Try again in 2 minutes.", body.Error["message"])
+		} else {
+			require.Empty(t, w.Header().Get("X-Sub2API-Restriction"))
+			require.Empty(t, w.Header().Get("Retry-After"))
 		}
 	}
 }

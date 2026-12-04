@@ -93,6 +93,11 @@ func isOpenAIAccount(account *Account) bool {
 // handleOpenAIAccountUpstreamError expects canonicalModel to be the model used
 // for scheduling after applying account mapping exactly once.
 func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, canonicalModel ...string) bool {
+	if s != nil && s.rateLimitService != nil && account != nil && isUpstreamRefusalRestriction(statusCode, headers, responseBody) {
+		stateCtx, cancel := openAIAccountStateContext(ctx)
+		defer cancel()
+		return s.rateLimitService.handleUpstreamRefusalRestriction(stateCtx, account, statusCode, headers, responseBody)
+	}
 	if account != nil && account.Platform == PlatformGrok && isGrokContentPolicyRejection(statusCode, responseBody) {
 		return false
 	}

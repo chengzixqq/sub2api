@@ -377,7 +377,7 @@ func messagesHTTPFailoverError(c *gin.Context, account *Account, resp *http.Resp
 	return (&UpstreamFailoverError{
 		StatusCode:              resp.StatusCode,
 		ResponseBody:            body,
-		RetryableOnSameAccount:  account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
+		RetryableOnSameAccount:  !isUpstreamRefusalRestriction(resp.StatusCode, resp.Header, body) && account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
 		nativeMessagesHTTPError: account.Platform == PlatformAnthropic && IsAnthropicMessagesRequest(c),
 	}).withOfficialHeaders(c, resp.Header)
 }
@@ -418,7 +418,7 @@ func (s *GatewayService) nativeMessagesFailure(c *gin.Context, account *Account,
 	})
 	failure := &UpstreamFailoverError{
 		StatusCode: status, ResponseBody: body, ResponseHeaders: resp.Header,
-		RetryableOnSameAccount: account.IsPoolMode() && account.IsPoolModeRetryableStatus(status),
+		RetryableOnSameAccount: !isUpstreamRefusalRestriction(status, resp.Header, body) && account.IsPoolMode() && account.IsPoolModeRetryableStatus(status),
 	}
 	if outputStarted || !s.shouldFailoverUpstreamError(status) {
 		failure.NextAccountAction = NextAccountStop

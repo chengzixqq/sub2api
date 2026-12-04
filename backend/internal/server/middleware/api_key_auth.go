@@ -154,6 +154,9 @@ func NewAPIKeyAuthMiddlewareWithSettings(apiKeyService *service.APIKeyService, s
 		// 检查用户状态
 		if !apiKey.User.IsActive() {
 			MarkIngressRejected(c, IngressRejectUserInactive)
+			if abortIfRefusalDisabled(c, apiKeyService, apiKey.User, authErrors.settings) {
+				return
+			}
 			authErrors.abortWithAPIKeyAuthError(c, 401, "USER_INACTIVE", "User account is not active")
 			return
 		}

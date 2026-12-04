@@ -309,7 +309,15 @@ func (s *OpenAIGatewayService) shouldFailoverUpstreamError(statusCode int) bool 
 	}
 }
 
-func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte) bool {
+func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte, responseHeaders ...http.Header) bool {
+	var headers http.Header
+	if len(responseHeaders) > 0 {
+		headers = responseHeaders[0]
+	}
+	if isUpstreamRefusalRestriction(statusCode, headers, upstreamBody) {
+		return true
+	}
+
 	// cyber_policy is request-scoped even when an intermediary wraps the
 	// provider response in a retryable 5xx status. Never punish or rotate the
 	// selected credential for it.
@@ -387,6 +395,15 @@ func newOpenAIUpstreamFailoverError(
 	upstreamMsg string,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
+	if isUpstreamRefusalRestriction(statusCode, responseHeaders, responseBody) {
+		return &UpstreamFailoverError{
+			StatusCode:        statusCode,
+			ResponseBody:      responseBody,
+			ResponseHeaders:   responseHeaders.Clone(),
+			Scope:             GatewayFailureScopeAccount,
+			NextAccountAction: NextAccountRetry,
+		}
+	}
 	requestScopedCapacity := isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody)
 	failoverErr := &UpstreamFailoverError{
 		StatusCode:             statusCode,
