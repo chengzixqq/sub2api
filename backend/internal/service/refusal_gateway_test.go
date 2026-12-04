@@ -287,6 +287,92 @@ func TestRefusalBlockGroupModesUseCachedConfig(t *testing.T) {
 	}
 }
 
+func TestRefusalRestrictionGroupSelectionByKind(t *testing.T) {
+	listed, other := int64(101), int64(102)
+	end := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		group     *int64
+		wantBlock bool
+	}{
+		{"include listed", "include", &listed, true},
+		{"include other", "include", &other, false},
+		{"include ungrouped", "include", nil, false},
+		{"exclude listed", "exclude", &listed, false},
+		{"exclude other", "exclude", &other, true},
+		{"exclude ungrouped", "exclude", nil, true},
+	} {
+		for _, kind := range []string{"block", "disable"} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				store := &refusalLookupFixture{blocks: []RefusalBlock{{Kind: kind, ScopeType: "all", EndsAt: end}}}
+				s := NewRefusalPenaltyService(store, nil, nil)
+				cfg := DefaultRefusalPenaltyConfig()
+				cfg.GroupMode, cfg.GroupIDs = tc.mode, []int64{listed}
+				s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
+				key := &APIKey{UserID: 103, GroupID: tc.group}
+				got := s.Restriction(t.Context(), key, PlatformAnthropic)
+				if kind == "disable" || tc.wantBlock {
+					require.Equal(t, kind, got.Kind)
+					require.Equal(t, end, got.EndsAt)
+					require.Equal(t, end, s.BlockUntil(t.Context(), key, PlatformAnthropic))
+				} else {
+					require.Empty(t, got.Kind)
+					require.True(t, got.EndsAt.IsZero())
+				}
+			})
+		}
+	}
+}
+
+func TestRefusalRestrictionBypasses(t *testing.T) {
+	for _, kind := range []string{"block", "disable"} {
+		for _, bypass := range []string{"feature disabled", "exempt", "admin"} {
+			t.Run(kind+"/"+bypass, func(t *testing.T) {
+				store := &refusalLookupFixture{blocks: []RefusalBlock{{Kind: kind, ScopeType: "all", EndsAt: time.Now().Add(time.Hour)}}}
+				s := NewRefusalPenaltyService(store, nil, nil)
+				cfg := DefaultRefusalPenaltyConfig()
+				key := &APIKey{UserID: 103}
+				switch bypass {
+				case "feature disabled":
+					cfg.Enabled = false
+				case "exempt":
+					cfg.ExemptUserIDs = []int64{key.UserID}
+				case "admin":
+					key.User = &User{ID: key.UserID, Role: RoleAdmin}
+				}
+				s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
+				require.Empty(t, s.Restriction(t.Context(), key, PlatformAnthropic))
+				require.True(t, s.BlockUntil(t.Context(), key, PlatformAnthropic).IsZero())
+			})
+		}
+	}
+}
+
+func TestRefusalDisableIgnoresBlocksOutsideEnabledGroups(t *testing.T) {
+	end := time.Now().Add(time.Hour)
+	group, channel := int64(101), int64(102)
+	for _, mode := range []string{"include", "exclude"} {
+		t.Run(mode, func(t *testing.T) {
+			store := &refusalLookupFixture{blocks: []RefusalBlock{
+				{Kind: "block", ScopeType: "channel", ScopeID: &channel, EndsAt: end.Add(time.Hour)},
+				{Kind: "disable", ScopeType: "all", EndsAt: end},
+			}}
+			s := NewRefusalPenaltyService(store, nil, nil)
+			cfg := DefaultRefusalPenaltyConfig()
+			cfg.GroupMode, cfg.GroupIDs = mode, []int64{group}
+			key := &APIKey{UserID: 103}
+			if mode == "exclude" {
+				key.GroupID = &group
+			}
+			s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
+			got := s.Restriction(t.Context(), key, PlatformAnthropic)
+			require.Equal(t, "disable", got.Kind)
+			require.Equal(t, end, got.EndsAt)
+		})
+	}
+}
+
 func TestRefusalBlockUsesUpdatedGroupSettings(t *testing.T) {
 	cfg := DefaultRefusalPenaltyConfig()
 	raw, err := json.Marshal(cfg)
@@ -326,6 +412,100 @@ func TestRefusalSaveMinuteCompatibility(t *testing.T) {
 		loaded, err := s.Config(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, saved, loaded)
+	}
+}
+
+func TestRefusalSavedConfigPassesLegacyValidation(t *testing.T) {
+	// Freeze the fields and validation limits from the pre-minute configuration.
+	// Using the current config type would apply its new decoding defaults.
+	type legacyConfig struct {
+		GroupMode             string  `json:"group_mode"`
+		GroupIDs              []int64 `json:"group_ids"`
+		Enabled               bool    `json:"enabled"`
+		BlockScope            string  `json:"block_scope"`
+		BlockDurationsMinutes []int   `json:"block_durations_minutes"`
+		DisableAfterStrikes   int     `json:"disable_after_strikes"`
+		DisableHours          int     `json:"disable_hours"`
+		CountWindowHours      int     `json:"count_window_hours"`
+		Categories            struct {
+			FrontierLLM         bool `json:"frontier_llm"`
+			ReasoningExtraction bool `json:"reasoning_extraction"`
+			Cyber               bool `json:"cyber"`
+			Bio                 bool `json:"bio"`
+			GeneralHarms        bool `json:"general_harms"`
+			Unknown             bool `json:"unknown"`
+		} `json:"categories"`
+		ExemptUserIDs []int64 `json:"exempt_user_ids"`
+	}
+	for _, tc := range []struct {
+		minutes, hours int
+		mode, scope    string
+	}{
+		{1, 1, "all", "group"},
+		{30, 1, "include", "channel"},
+		{61, 2, "exclude", "platform"},
+		{525600, 8760, "all", "all"},
+	} {
+		t.Run(fmt.Sprintf("minutes=%d", tc.minutes), func(t *testing.T) {
+			settings := &legacyRefusalSettings{}
+			s := NewRefusalPenaltyService(nil, settings, nil)
+			cfg := DefaultRefusalPenaltyConfig()
+			cfg.GroupMode, cfg.BlockScope = tc.mode, tc.scope
+			if tc.mode != "all" {
+				cfg.GroupIDs = []int64{101}
+			}
+			cfg.BlockMode, cfg.BlockDurationsMinutes = "fixed", []int{5}
+			cfg.DisableEnabled = false
+			cfg.DisableMinutes, cfg.CountWindowMinutes = tc.minutes, tc.minutes
+			cfg.DisableHours, cfg.CountWindowHours = 9999, 9999
+			cfg.ExemptUserIDs = []int64{102}
+			rule := cfg.DefaultRule()
+			rule.DisableEnabled, rule.DisableMinutes, rule.CountWindowMinutes = true, 525600, 1
+			cfg.UserPolicies = []RefusalUserPolicy{{ID: "example-policy", UserIDs: []int64{103}, RefusalPenaltyRule: rule}}
+			require.NoError(t, s.SaveConfig(t.Context(), cfg))
+			var saved legacyConfig
+			require.NoError(t, json.Unmarshal([]byte(settings.raw), &saved))
+			require.Equal(t, tc.hours, saved.DisableHours)
+			require.Equal(t, tc.hours, saved.CountWindowHours)
+			require.True(t, saved.Enabled)
+			require.Equal(t, tc.mode, saved.GroupMode)
+			require.Equal(t, tc.scope, saved.BlockScope)
+			require.True(t, saved.Categories.FrontierLLM && saved.Categories.ReasoningExtraction && saved.Categories.Cyber &&
+				saved.Categories.Bio && saved.Categories.GeneralHarms && saved.Categories.Unknown)
+
+			// These checks mirror every validation constraint in the old reader.
+			require.Contains(t, []string{"all", "include", "exclude"}, saved.GroupMode)
+			if saved.GroupMode == "all" {
+				require.Empty(t, saved.GroupIDs)
+			} else {
+				require.NotEmpty(t, saved.GroupIDs)
+			}
+			for _, field := range []struct {
+				ids   []int64
+				limit int
+			}{{saved.GroupIDs, 500}, {saved.ExemptUserIDs, 1000}} {
+				require.LessOrEqual(t, len(field.ids), field.limit)
+				seen := make(map[int64]bool)
+				for _, id := range field.ids {
+					require.Positive(t, id)
+					require.False(t, seen[id])
+					seen[id] = true
+				}
+			}
+			require.Contains(t, []string{"group", "channel", "platform", "all"}, saved.BlockScope)
+			require.GreaterOrEqual(t, len(saved.BlockDurationsMinutes), 1)
+			require.LessOrEqual(t, len(saved.BlockDurationsMinutes), 20)
+			for _, duration := range saved.BlockDurationsMinutes {
+				require.GreaterOrEqual(t, duration, 1)
+				require.LessOrEqual(t, duration, 10080)
+			}
+			require.GreaterOrEqual(t, saved.DisableAfterStrikes, 1)
+			require.LessOrEqual(t, saved.DisableAfterStrikes, 100)
+			for _, hours := range []int{saved.DisableHours, saved.CountWindowHours} {
+				require.GreaterOrEqual(t, hours, 1)
+				require.LessOrEqual(t, hours, 8760)
+			}
+		})
 	}
 }
 

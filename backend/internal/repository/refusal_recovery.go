@@ -82,21 +82,24 @@ func (r *refusalPenaltyRepository) recoverOne(ctx context.Context, id, user int6
 func restoreOwnedDisable(ctx context.Context, tx *sql.Tx, user, id int64, transition bool) (bool, error) {
 	var endsAt time.Time
 	var status string
-	err := tx.QueryRowContext(ctx, `SELECT p.ends_at,u.status
+	var deleted bool
+	err := tx.QueryRowContext(ctx, `SELECT p.ends_at,u.status,u.deleted_at IS NOT NULL
  FROM refusal_user_state s JOIN refusal_penalties p ON p.id=s.disabled_by_penalty_id
  JOIN users u ON u.id=s.user_id
- WHERE u.id=$1 AND u.deleted_at IS NULL AND p.id=$2 AND p.user_id=u.id
+ WHERE u.id=$1 AND p.id=$2 AND p.user_id=u.id
  AND p.kind='disable' AND p.overridden_at IS NULL AND p.lifted_at IS NULL
- FOR UPDATE OF s,p`, user, id).Scan(&endsAt, &status)
+ FOR UPDATE OF s,p`, user, id).Scan(&endsAt, &status, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if status == "disabled" {
-		if _, err = tx.ExecContext(ctx, `UPDATE users SET status='active',updated_at=clock_timestamp() WHERE id=$1`, user); err != nil {
-			return false, err
+	if status == "disabled" || deleted {
+		if !deleted {
+			if _, err = tx.ExecContext(ctx, `UPDATE users SET status='active',updated_at=clock_timestamp() WHERE id=$1`, user); err != nil {
+				return false, err
+			}
 		}
 		// The API suspension survives account restoration. Counting resumes at
 		// its expiry, including when this worker runs before that expiry.

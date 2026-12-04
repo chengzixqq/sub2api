@@ -194,12 +194,17 @@ func (s *RefusalPenaltyService) restriction(ctx context.Context, key *APIKey, pl
 		return restriction, err
 	}
 	cfg, err := s.Config(ctx)
-	if err != nil || !cfg.Enabled || !cfg.GroupEnabled(key.GroupID) || slices.Contains(cfg.ExemptUserIDs, key.UserID) {
+	if err != nil || !cfg.Enabled || slices.Contains(cfg.ExemptUserIDs, key.UserID) {
 		return restriction, err
 	}
 	var channelID *int64
 	for _, b := range blocks {
 		if !b.EndsAt.After(time.Now()) {
+			continue
+		}
+		// API suspensions apply to every key owned by the user. Group selection
+		// still limits ordinary blocks.
+		if b.Kind != "disable" && !cfg.GroupEnabled(key.GroupID) {
 			continue
 		}
 		switch b.ScopeType {
