@@ -2,7 +2,7 @@ import { mount, type MountingOptions } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Component } from 'vue'
 import type { PaginatedResponse } from '@/types'
-import type { Penalty, RefusalEvent, RefusalPenaltyConfig, RiskOverview, RiskUserProfile } from '@/types/riskCenter'
+import type { Penalty, RefusalEvent, RefusalPenaltyConfig, RefusalPenaltyConfigResponse, RiskOverview, RiskUserProfile } from '@/types/riskCenter'
 
 export function mountTab(component: Component, options: MountingOptions<Record<string, unknown>> = {}) {
   return mount(component, {
@@ -49,7 +49,20 @@ export const profile: RiskUserProfile = {
 
 export const config: RefusalPenaltyConfig = {
   enabled: true, group_mode: 'all', group_ids: [], block_scope: 'channel', block_durations_minutes: [5, 10],
-  disable_after_strikes: 5, disable_hours: 24, count_window_hours: 24,
+  block_mode: 'ladder', disable_enabled: true, disable_after_strikes: 5,
+  disable_minutes: 1440, count_window_minutes: 1440, user_policies: [],
   categories: { frontier_llm: true, reasoning_extraction: true, cyber: true, bio: true, general_harms: true, unknown: true },
   exempt_user_ids: [],
+}
+
+export const userPolicy = {
+  id: 'p-test', name: 'Special policy', user_ids: [7],
+  block_scope: 'all' as const, block_mode: 'fixed' as const, block_durations_minutes: [15],
+  disable_enabled: false, disable_after_strikes: 3, disable_minutes: 90, count_window_minutes: 60,
+}
+
+export const legacyConfig: RefusalPenaltyConfigResponse = {
+  enabled: true, group_mode: 'all', group_ids: [], block_scope: 'channel', block_durations_minutes: [5, 10],
+  disable_after_strikes: 5, disable_hours: 24, count_window_hours: 2,
+  categories: { ...config.categories }, exempt_user_ids: [],
 }

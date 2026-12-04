@@ -7,6 +7,7 @@ import type {
   RefusalEvent,
   RefusalEventFilters,
   RefusalPenaltyConfig,
+  RefusalPenaltyConfigResponse,
   RiskOverview,
   RiskPageParams,
   RiskUserProfile,
@@ -14,13 +15,13 @@ import type {
 
 const base = '/admin/risk-center'
 
-export async function getConfig(signal?: AbortSignal): Promise<RefusalPenaltyConfig> {
-  const { data } = await apiClient.get<RefusalPenaltyConfig>(`${base}/config`, { signal })
+export async function getConfig(signal?: AbortSignal): Promise<RefusalPenaltyConfigResponse> {
+  const { data } = await apiClient.get<RefusalPenaltyConfigResponse>(`${base}/config`, { signal })
   return data
 }
 
-export async function updateConfig(config: RefusalPenaltyConfig): Promise<RefusalPenaltyConfig> {
-  const { data } = await apiClient.put<RefusalPenaltyConfig>(`${base}/config`, config)
+export async function updateConfig(config: RefusalPenaltyConfig): Promise<RefusalPenaltyConfigResponse> {
+  const { data } = await apiClient.put<RefusalPenaltyConfigResponse>(`${base}/config`, config)
   return data
 }
 

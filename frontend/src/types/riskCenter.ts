@@ -14,17 +14,41 @@ export type PenaltyScope = typeof penaltyScopes[number]
 export type PenaltyKind = 'block' | 'disable'
 export type OverviewRange = '24h' | '7d'
 
-export interface RefusalPenaltyConfig {
+export interface RefusalPenaltyRule {
+  block_scope: PenaltyScope
+  block_mode: 'fixed' | 'ladder'
+  block_durations_minutes: number[]
+  disable_enabled: boolean
+  disable_after_strikes: number
+  disable_minutes: number
+  count_window_minutes: number
+}
+
+export interface UserRefusalPolicy extends RefusalPenaltyRule {
+  id: string
+  name?: string
+  user_ids: number[]
+}
+
+export interface RefusalPenaltyConfig extends RefusalPenaltyRule {
   enabled: boolean
   group_mode: 'all' | 'include' | 'exclude'
   group_ids: number[]
-  block_scope: PenaltyScope
-  block_durations_minutes: number[]
-  disable_after_strikes: number
-  disable_hours: number
-  count_window_hours: number
   categories: Record<RefusalCategory, boolean>
   exempt_user_ids: number[]
+  user_policies: UserRefusalPolicy[]
+}
+
+type NewConfigField = 'block_mode' | 'disable_enabled' | 'disable_minutes' | 'count_window_minutes' | 'user_policies'
+
+export type RefusalPenaltyConfigResponse = Omit<RefusalPenaltyConfig, NewConfigField>
+  & Partial<Pick<RefusalPenaltyConfig, NewConfigField>>
+  & { disable_hours?: number; count_window_hours?: number }
+
+export interface EffectiveRiskPolicy extends RefusalPenaltyRule {
+  source: 'default' | 'user' | 'exempt'
+  id: string | null
+  name: string | null
 }
 
 export interface PenaltyBrief {
@@ -102,6 +126,7 @@ export interface RiskUserProfile {
   current_strikes: number
   window_hours: number
   strike_reset_at: string | null
+  policy?: EffectiveRiskPolicy | null
   next_action: { kind: PenaltyKind; duration_minutes: number | null; hours: number | null }
   active_penalties: Penalty[]
   recent_events: RefusalEvent[]

@@ -25,9 +25,9 @@ async function mountActive(kind: PenaltyKind = 'block', locale: 'en' | 'zh' = 'e
 }
 
 it.each([
-  ['disable', 'zh', '解除后将恢复账号并清零拒绝计数'],
+  ['disable', 'zh', '解除后将恢复 API 请求并清零拒绝计数'],
   ['block', 'zh', '解除后保留当前拒绝计数'],
-  ['disable', 'en', 'Lifting this penalty will restore the account and reset the strike count.'],
+  ['disable', 'en', 'Lifting this penalty will restore API access and reset the strike count.'],
   ['block', 'en', 'Lifting this penalty will keep the current strike count.'],
 ] as const)('explains the effect of lifting a %s penalty in %s', async (kind, locale, message) => {
   const wrapper = await mountActive(kind, locale)
@@ -36,14 +36,14 @@ it.each([
   wrapper.unmount()
 })
 
-it('requires a nonblank lift note and reloads active penalties after confirmation', async () => {
+it('accepts an optional lift note and reloads active penalties after confirmation', async () => {
   vi.mocked(liftPenalty).mockResolvedValue({ ...penalty, status: 'lifted' })
   const wrapper = await mountActive()
   await wrapper.get('[data-test="lift"]').trigger('click')
   const submit = wrapper.get('[data-test="confirm-note"]')
-  expect(submit.attributes('disabled')).toBeDefined()
+  expect(submit.attributes('disabled')).toBeUndefined()
   await wrapper.get('textarea').setValue('   ')
-  expect(submit.attributes('disabled')).toBeDefined()
+  expect(submit.attributes('disabled')).toBeUndefined()
   await wrapper.get('textarea').setValue('a'.repeat(501))
   expect(submit.attributes('disabled')).toBeDefined()
   expect(liftPenalty).not.toHaveBeenCalled()
@@ -62,7 +62,7 @@ it('resets strikes by user ID and keeps the note when the write fails', async ()
   const wrapper = await mountActive()
   await wrapper.get('[data-test="reset-strikes"]').trigger('click')
   const submit = wrapper.get('[data-test="confirm-note"]')
-  expect(submit.attributes('disabled')).toBeDefined()
+  expect(submit.attributes('disabled')).toBeUndefined()
   await wrapper.get('textarea').setValue('Verified duplicate')
   await submit.trigger('click')
   await flushPromises()
@@ -76,3 +76,16 @@ it('resets strikes by user ID and keeps the note when the write fails', async ()
 })
 
 beforeEach(() => vi.clearAllMocks())
+
+it.each(['lift', 'reset-strikes'])('submits an empty note for %s', async action => {
+  vi.mocked(liftPenalty).mockResolvedValue({ ...penalty, status: 'lifted' })
+  vi.mocked(resetStrikes).mockResolvedValue({ current_strikes: 0, strike_reset_at: null })
+  const wrapper = await mountActive('disable', 'zh')
+  expect(wrapper.text()).toContain('禁止 API 请求')
+  await wrapper.get(`[data-test="${action}"]`).trigger('click')
+  expect(wrapper.get('[role="dialog"]').text()).toContain('备注（可选）')
+  await wrapper.get('[data-test="confirm-note"]').trigger('click')
+  await flushPromises()
+  expect(action === 'lift' ? liftPenalty : resetStrikes).toHaveBeenCalledWith(action === 'lift' ? 12 : 7, '')
+  wrapper.unmount()
+})

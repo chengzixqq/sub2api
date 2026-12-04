@@ -19,9 +19,8 @@
           v-model="note"
           class="input"
           rows="3"
-          required
           :disabled="saving"
-          :aria-invalid="trimmedNote.length > 0 && !valid"
+          :aria-invalid="!valid"
           :aria-describedby="hintId"
         />
       </label>
@@ -67,7 +66,7 @@ const note = ref('')
 const saving = ref(false)
 const failed = ref(false)
 const trimmedNote = computed(() => note.value.trim())
-const valid = computed(() => trimmedNote.value.length > 0 && Array.from(trimmedNote.value).length <= 500)
+const valid = computed(() => Array.from(trimmedNote.value).length <= 500)
 const title = computed(() => props.action?.kind === 'reset'
   ? t('admin.riskCenter.penalties.reset')
   : t('admin.riskCenter.penalties.lift'))

@@ -27,7 +27,9 @@
           </div>
           <dl class="grid gap-3 text-sm sm:grid-cols-3">
             <div>
-              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.profile.windowStrikes', { hours: data.window_hours }) }}</dt>
+              <dt class="text-gray-500 dark:text-gray-400">{{ data.policy
+                ? t('admin.riskCenter.profile.windowStrikesMinutes', { minutes: data.policy.count_window_minutes })
+                : t('admin.riskCenter.profile.windowStrikes', { hours: data.window_hours }) }}</dt>
               <dd class="mt-1 font-semibold tabular-nums" data-test="profile-strikes">{{ data.current_strikes }}</dd>
             </div>
             <div>
@@ -37,6 +39,47 @@
             <div>
               <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.profile.nextAction') }}</dt>
               <dd class="mt-1 font-medium" data-test="profile-next-action">{{ nextAction }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section v-if="data.policy" class="card space-y-4 p-4 sm:p-5" data-test="profile-policy">
+          <h2 class="text-lg font-semibold">{{ t('admin.riskCenter.profile.policy') }}</h2>
+          <dl class="grid gap-4 text-sm sm:grid-cols-2">
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.profile.policySource') }}</dt>
+              <dd class="mt-1 break-words font-medium">{{ policySource }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.blockScope') }}</dt>
+              <dd class="mt-1 font-medium">{{ label('scopes', data.policy.block_scope) }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.blockMode') }}</dt>
+              <dd class="mt-1 font-medium">{{ t(`admin.riskCenter.settings.blockModes.${data.policy.block_mode}`) }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.durations') }}</dt>
+              <dd class="mt-1 font-medium" data-test="policy-durations">
+                {{ t('admin.riskCenter.profile.minutes', { minutes: data.policy.block_durations_minutes.join(', ') }) }}
+                <span v-if="data.policy.block_mode === 'ladder'" class="block text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.durationsHint') }}</span>
+              </dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.actions.disable') }}</dt>
+              <dd class="mt-1 font-medium" data-test="policy-disable">{{ data.policy.disable_enabled ? t('common.yes') : t('common.no') }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.disableAfter') }}</dt>
+              <dd class="mt-1 font-medium" data-test="policy-disable-threshold">{{ data.policy.disable_after_strikes }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.disableDuration') }}</dt>
+              <dd class="mt-1 font-medium" data-test="policy-disable-duration">{{ t('admin.riskCenter.profile.minutes', { minutes: data.policy.disable_minutes }) }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.countWindow') }}</dt>
+              <dd class="mt-1 font-medium" data-test="policy-window">{{ t('admin.riskCenter.profile.minutes', { minutes: data.policy.count_window_minutes }) }}</dd>
             </div>
           </dl>
         </section>
@@ -131,6 +174,13 @@ const userLabel = computed(() => {
   return user ? user.email || user.username || `#${user.id}` : ''
 })
 
+const policySource = computed(() => {
+  const policy = data.value?.policy
+  if (!policy) return ''
+  if (policy.source === 'user' && policy.name) return policy.name
+  return t(`admin.riskCenter.profile.policySources.${policy.source}`)
+})
+
 function openReset() {
   const user = data.value?.user
   if (!user) return
@@ -146,7 +196,7 @@ const nextAction = computed(() => {
   const action = data.value?.next_action
   if (!action) return '—'
   return action.kind === 'disable'
-    ? t('admin.riskCenter.profile.nextDisable', { hours: action.hours })
+    ? t('admin.riskCenter.profile.nextDisable', { minutes: data.value?.policy?.disable_minutes ?? action.duration_minutes ?? (action.hours ?? 0) * 60 })
     : t('admin.riskCenter.profile.nextBlock', { minutes: action.duration_minutes })
 })
 </script>
