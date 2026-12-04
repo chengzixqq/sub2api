@@ -429,13 +429,23 @@ func TestAntigravityRefusalRestrictionPaths(t *testing.T) {
 
 type refusalDisableLookupRepo struct {
 	UserRepository
-	until time.Time
-	err   error
-	reads atomic.Int64
+	until   time.Time
+	err     error
+	reads   atomic.Int64
+	started chan struct{}
+	release chan struct{}
 }
 
-func (r *refusalDisableLookupRepo) RefusalDisableUntil(context.Context, int64) (time.Time, error) {
+func (r *refusalDisableLookupRepo) RefusalDisableUntil(ctx context.Context, _ int64) (time.Time, error) {
 	r.reads.Add(1)
+	if r.started != nil {
+		close(r.started)
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		}
+	}
 	return r.until, r.err
 }
 
@@ -542,4 +552,23 @@ func TestRefusalCooldownDoesNotEscalateOrdinary401(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestRefusalDisableUntilLeaderCancellationDoesNotAffectWaiters(t *testing.T) {
+	repo := &refusalDisableLookupRepo{until: time.Now().Add(time.Hour), started: make(chan struct{}), release: make(chan struct{})}
+	svc := NewAPIKeyService(nil, repo, nil, nil, nil, nil, &config.Config{})
+	user := &User{ID: 1, Status: StatusDisabled}
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	leader := make(chan time.Time, 1)
+	go func() { leader <- svc.RefusalDisableUntil(leaderCtx, user) }()
+	<-repo.started
+	follower := make(chan time.Time, 1)
+	go func() { follower <- svc.RefusalDisableUntil(t.Context(), user) }()
+	// The leader's client disconnects while the shared lookup is still running.
+	cancelLeader()
+	time.Sleep(20 * time.Millisecond)
+	close(repo.release)
+	require.True(t, (<-leader).Equal(repo.until))
+	require.True(t, (<-follower).Equal(repo.until))
+	require.EqualValues(t, 1, repo.reads.Load())
 }

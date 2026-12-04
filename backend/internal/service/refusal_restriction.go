@@ -105,6 +105,9 @@ func (s *AccountTestService) handleAccountTestRefusalRestriction(ctx context.Con
 	return limits.handleUpstreamRefusalRestriction(stateCtx, account, resp.StatusCode, resp.Header, body)
 }
 
+// refusalDisableLookupTimeout bounds the shared lookup that no longer follows request cancellation.
+const refusalDisableLookupTimeout = 3 * time.Second
+
 // RefusalDisableRepository reads the active penalty that owns a user's disabled state.
 type RefusalDisableRepository interface {
 	RefusalDisableUntil(context.Context, int64) (time.Time, error)
@@ -133,7 +136,12 @@ func (s *APIKeyService) RefusalDisableUntil(ctx context.Context, user *User) tim
 				return cached, nil
 			}
 		}
-		until, err := repo.RefusalDisableUntil(ctx, user.ID)
+		// The lookup is shared by every waiting request, so it must not inherit the
+		// first caller's cancellation: a client that disconnects early would
+		// otherwise hand the others an unmarked 401.
+		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refusalDisableLookupTimeout)
+		defer cancel()
+		until, err := repo.RefusalDisableUntil(lookupCtx, user.ID)
 		if err == nil && s.refusalDisableCache != nil {
 			// Reclaim expired entries without adding a service-lifetime goroutine.
 			s.refusalDisableCache.DeleteExpired()
