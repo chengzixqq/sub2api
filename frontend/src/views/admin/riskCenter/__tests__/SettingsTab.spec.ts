@@ -70,3 +70,13 @@ it('hides group picker for all and clears its IDs in the payload', async () => {
   expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({ group_mode: 'all', group_ids: [] }))
   wrapper.unmount()
 })
+
+it('shows the server validation message when saving fails', async () => {
+  vi.mocked(updateConfig).mockRejectedValue({ response: { status: 400, data: { code: 400, message: 'group_ids: group 9 does not exist' } } })
+  const wrapper = mountTab(Tab)
+  await flushPromises()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('group 9 does not exist')
+  wrapper.unmount()
+})

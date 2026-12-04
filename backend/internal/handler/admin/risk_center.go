@@ -59,7 +59,7 @@ func parseRiskConfig(raw json.RawMessage) (service.RefusalPenaltyConfig, error) 
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return cfg, err
 	}
-	if err := requiredFields(fields, "enabled", "block_scope", "block_durations_minutes", "disable_after_strikes", "disable_hours", "count_window_hours", "categories", "exempt_user_ids"); err != nil {
+	if err := requiredFields(fields, "enabled", "block_scope", "block_durations_minutes", "disable_after_strikes", "disable_hours", "count_window_hours", "categories", "group_mode", "group_ids", "exempt_user_ids"); err != nil {
 		return cfg, err
 	}
 	if err := json.Unmarshal(fields["categories"], &categories); err != nil {

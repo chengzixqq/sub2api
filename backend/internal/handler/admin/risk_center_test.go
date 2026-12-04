@@ -92,3 +92,28 @@ func TestRiskConfigPutGroupValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestRiskConfigPutRequiresGroupFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := service.NewRefusalPenaltyService(nil, riskSettingsStub{}, nil)
+	router := gin.New()
+	RiskCenterHandler{Service: s, Groups: riskGroupsStub{}}.Register(router.Group("/admin"))
+	// A page loaded before the group fields existed must not silently reset the group scope.
+	for _, field := range []string{"group_mode", "group_ids"} {
+		t.Run(field, func(t *testing.T) {
+			raw, err := json.Marshal(service.DefaultRefusalPenaltyConfig())
+			require.NoError(t, err)
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(raw, &body))
+			delete(body, field)
+			raw, err = json.Marshal(body)
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/admin/risk-center/config", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), field+" is required")
+		})
+	}
+}

@@ -101,7 +101,7 @@
         <ul v-if="submitted && validationErrors.length" class="space-y-1 text-sm text-red-600 dark:text-red-400" role="alert">
           <li v-for="message in validationErrors" :key="message">{{ message }}</li>
         </ul>
-        <p v-if="saveFailed" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ t('common.saveFailed') }}</p>
+        <p v-if="saveFailed" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ saveError || t('common.saveFailed') }}</p>
         <p v-if="saved" class="text-sm text-green-700 dark:text-green-400" role="status">{{ t('common.saveSuccess') }}</p>
 
         <button type="submit" class="btn btn-primary" :disabled="saving">
@@ -121,6 +121,7 @@ import RiskLoadState from './RiskLoadState.vue'
 import EntityMultiPicker from '@/components/admin/riskCenter/EntityMultiPicker.vue'
 import { useRiskLabels } from './riskLabels'
 import { useRiskQuery } from './useRiskQuery'
+import { extractApiErrorMessage } from '@/utils/apiError'
 
 const groupModes = ['all', 'include', 'exclude'] as const
 const numericFields = [
@@ -141,6 +142,7 @@ const draft = ref<SettingsDraft | null>(null)
 const submitted = ref(false)
 const saving = ref(false)
 const saveFailed = ref(false)
+const saveError = ref('')
 const saved = ref(false)
 
 watch(data, config => {
@@ -186,6 +188,7 @@ async function save() {
   submitted.value = true
   saved.value = false
   saveFailed.value = false
+  saveError.value = ''
   if (validationErrors.value.length) return
 
   const payload: RefusalPenaltyConfig = {
@@ -205,7 +208,9 @@ async function save() {
     data.value = await updateConfig(payload)
     submitted.value = false
     saved.value = true
-  } catch {
+  } catch (err) {
+    // Show the server's validation message (for example an unknown group or an invalid exemption list).
+    saveError.value = extractApiErrorMessage(err, t('common.saveFailed'))
     saveFailed.value = true
   } finally {
     saving.value = false
