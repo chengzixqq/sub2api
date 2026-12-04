@@ -251,6 +251,15 @@ func (s *AntigravityGatewayService) checkErrorPolicy(ctx context.Context, accoun
 // applyErrorPolicy 应用错误策略结果，返回是否应终止当前循环及应返回的状态码。
 // ErrorPolicySkipped 时 outStatus 为 500（前端约定：未命中的错误返回 500）。
 func (s *AntigravityGatewayService) applyErrorPolicy(p antigravityRetryLoopParams, statusCode int, headers http.Header, respBody []byte) (handled bool, outStatus int, retErr error) {
+	if isUpstreamRefusalRestriction(statusCode, headers, respBody) {
+		if s.rateLimitService != nil {
+			s.rateLimitService.HandleUpstreamError(p.ctx, p.account, statusCode, headers, respBody)
+		}
+		return true, statusCode, &AntigravityAccountSwitchError{
+			OriginalAccountID: p.account.ID, IsStickySession: p.isStickySession,
+			UpstreamStatus: statusCode, ResponseHeaders: headers.Clone(), ResponseBody: respBody,
+		}
+	}
 	modelKey := resolveFinalAntigravityModelKey(p.ctx, p.account, p.requestedModel)
 	switch s.checkErrorPolicy(p.ctx, p.account, statusCode, respBody, modelKey) {
 	case ErrorPolicySkipped:

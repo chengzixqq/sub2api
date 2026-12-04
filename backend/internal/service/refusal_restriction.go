@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +14,14 @@ import (
 
 // Refusal restriction markers distinguish temporary policy restrictions from invalid credentials.
 const (
-	RefusalRestrictionHeader          = "X-Sub2API-Restriction"
-	RefusalRestrictionActive          = "refusal_penalty"
-	RefusalRestrictionDisabled        = "refusal_penalty_disabled"
-	RefusalPenaltyActiveCode          = "refusal_penalty_active"
-	RefusalPenaltyDisabledCode        = "refusal_penalty_disabled"
+	RefusalRestrictionHeader   = "X-Sub2API-Restriction"
+	RefusalRestrictionActive   = "refusal_penalty"
+	RefusalRestrictionDisabled = "refusal_penalty_disabled"
+	RefusalPenaltyActiveCode   = "refusal_penalty_active"
+	RefusalPenaltyDisabledCode = "refusal_penalty_disabled"
+	refusalRestrictionReason   = "upstream refusal penalty"
+	// Cached disable ownership can lag an administrator lifting a ban by at most 30 seconds.
+	refusalDisableCacheTTL            = 30 * time.Second
 	refusalRestrictionDefaultCooldown = 5 * time.Minute
 	refusalRestrictionMaxCooldown     = 24 * time.Hour
 )
@@ -41,13 +45,17 @@ func isUpstreamRefusalRestriction(status int, headers http.Header, body []byte) 
 	return envelope.Error.Code == RefusalPenaltyActiveCode || envelope.Error.Code == RefusalPenaltyDisabledCode
 }
 
+var refusalRetryAfterDecimal = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+
 func refusalRestrictionCooldown(headers http.Header, now time.Time) time.Duration {
 	raw := strings.TrimSpace(headers.Get("Retry-After"))
-	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(seconds) && seconds > 0 {
-		return time.Duration(math.Min(seconds, refusalRestrictionMaxCooldown.Seconds()) * float64(time.Second))
+	if refusalRetryAfterDecimal.MatchString(raw) {
+		if seconds, err := strconv.ParseFloat(raw, 64); err == nil {
+			return time.Duration(math.Max(1, math.Min(seconds, refusalRestrictionMaxCooldown.Seconds())) * float64(time.Second))
+		}
 	}
 	if until, err := http.ParseTime(raw); err == nil && until.After(now) {
-		return min(until.Sub(now), refusalRestrictionMaxCooldown)
+		return max(time.Second, min(until.Sub(now), refusalRestrictionMaxCooldown))
 	}
 	return refusalRestrictionDefaultCooldown
 }
@@ -58,7 +66,7 @@ func (s *RateLimitService) handleUpstreamRefusalRestriction(ctx context.Context,
 	}
 	now := time.Now()
 	until := now.Add(refusalRestrictionCooldown(headers, now))
-	const reason = "upstream refusal penalty"
+	const reason = refusalRestrictionReason
 	state := &TempUnschedState{
 		UntilUnix:       until.Unix(),
 		TriggeredAtUnix: now.Unix(),
@@ -111,10 +119,42 @@ func (s *APIKeyService) RefusalDisableUntil(ctx context.Context, user *User) tim
 	if !ok {
 		return time.Time{}
 	}
-	until, err := repo.RefusalDisableUntil(ctx, user.ID)
+	key := strconv.FormatInt(user.ID, 10)
+	if s.refusalDisableCache != nil {
+		if cached, found := s.refusalDisableCache.Get(key); found {
+			until, _ := cached.(time.Time)
+			return until
+		}
+	}
+	value, err, _ := s.refusalDisableGroup.Do(key, func() (any, error) {
+		// A concurrent lookup may have filled the cache while this caller waited.
+		if s.refusalDisableCache != nil {
+			if cached, found := s.refusalDisableCache.Get(key); found {
+				return cached, nil
+			}
+		}
+		until, err := repo.RefusalDisableUntil(ctx, user.ID)
+		if err == nil && s.refusalDisableCache != nil {
+			// Reclaim expired entries without adding a service-lifetime goroutine.
+			s.refusalDisableCache.DeleteExpired()
+			s.refusalDisableCache.SetDefault(key, until)
+		}
+		return until, err
+	})
 	if err != nil {
 		slog.Warn("refusal_disable_lookup_failed", "user_id", user.ID, "error", err)
 		return time.Time{}
 	}
+	until, _ := value.(time.Time)
 	return until
+}
+
+func (s *GeminiMessagesCompatService) refusalRestrictionFailoverError(ctx context.Context, account *Account, resp *http.Response, body []byte) *UpstreamFailoverError {
+	if !isUpstreamRefusalRestriction(resp.StatusCode, resp.Header, body) {
+		return nil
+	}
+	if s.rateLimitService != nil {
+		s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, body)
+	}
+	return &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseHeaders: resp.Header.Clone(), ResponseBody: body}
 }

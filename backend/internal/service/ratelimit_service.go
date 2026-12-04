@@ -2889,6 +2889,11 @@ func wasTempUnschedByStatusCode(reason string, statusCode int) bool {
 	if err := json.Unmarshal([]byte(reason), &state); err != nil {
 		return false
 	}
+	// Refusal restrictions are policy cooldowns and must not count as a prior
+	// authentication-rule hit. This also recognizes already persisted markers.
+	if state.RuleIndex == -1 && state.ErrorMessage == refusalRestrictionReason {
+		return false
+	}
 	return state.StatusCode == statusCode
 }
 
