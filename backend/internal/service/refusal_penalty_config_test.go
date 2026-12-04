@@ -108,3 +108,37 @@ func TestRefusalPenaltyScope(t *testing.T) {
 	require.Equal(t, "platform", got)
 	require.Nil(t, gotID)
 }
+
+func TestRefusalPenaltyGroupSelectionAndValidation(t *testing.T) {
+	one, two := int64(1), int64(2)
+	for _, tc := range []struct {
+		mode  string
+		group *int64
+		want  bool
+	}{
+		{"all", &one, true}, {"all", &two, true}, {"all", nil, true},
+		{"include", &one, true}, {"include", &two, false}, {"include", nil, false},
+		{"exclude", &one, false}, {"exclude", &two, true}, {"exclude", nil, true},
+	} {
+		cfg := DefaultRefusalPenaltyConfig()
+		cfg.GroupMode = tc.mode
+		if tc.mode != "all" {
+			cfg.GroupIDs = []int64{one}
+		}
+		require.Equal(t, tc.want, cfg.GroupEnabled(tc.group), "%s", tc.mode)
+	}
+	for _, mutate := range []func(*RefusalPenaltyConfig){
+		func(c *RefusalPenaltyConfig) { c.GroupMode = "invalid" },
+		func(c *RefusalPenaltyConfig) { c.GroupMode = "include" },
+		func(c *RefusalPenaltyConfig) { c.GroupMode = "exclude"; c.GroupIDs = []int64{0} },
+		func(c *RefusalPenaltyConfig) { c.GroupMode = "include"; c.GroupIDs = []int64{1, 1} },
+		func(c *RefusalPenaltyConfig) { c.GroupMode = "include"; c.GroupIDs = make([]int64, 501) },
+		func(c *RefusalPenaltyConfig) { c.ExemptUserIDs = []int64{0} },
+		func(c *RefusalPenaltyConfig) { c.ExemptUserIDs = []int64{1, 1} },
+		func(c *RefusalPenaltyConfig) { c.ExemptUserIDs = make([]int64, 1001) },
+	} {
+		cfg := DefaultRefusalPenaltyConfig()
+		mutate(&cfg)
+		require.Error(t, cfg.Validate())
+	}
+}

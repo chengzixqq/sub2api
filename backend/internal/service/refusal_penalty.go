@@ -58,7 +58,14 @@ func (s *RefusalPenaltyService) Config(ctx context.Context) (RefusalPenaltyConfi
 			return cfg, err
 		}
 	}
-	if err = cfg.Validate(); err != nil {
+	if cfg.GroupIDs == nil {
+		cfg.GroupIDs = []int64{}
+	}
+	// Older settings could contain duplicate or more than 1000 exempt IDs.
+	// Preserve their effect when reading; new writes enforce the current limits.
+	readValidation := cfg
+	readValidation.ExemptUserIDs = nil
+	if err = readValidation.Validate(); err != nil {
 		return cfg, err
 	}
 	s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
@@ -66,6 +73,9 @@ func (s *RefusalPenaltyService) Config(ctx context.Context) (RefusalPenaltyConfi
 }
 
 func (s *RefusalPenaltyService) SaveConfig(ctx context.Context, cfg RefusalPenaltyConfig) error {
+	if cfg.GroupMode == "all" {
+		cfg.GroupIDs = []int64{}
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -178,7 +188,7 @@ func (s *RefusalPenaltyService) blockUntil(ctx context.Context, key *APIKey, pla
 		return until, err
 	}
 	cfg, err := s.Config(ctx)
-	if err != nil || !cfg.Enabled || slices.Contains(cfg.ExemptUserIDs, key.UserID) {
+	if err != nil || !cfg.Enabled || !cfg.GroupEnabled(key.GroupID) || slices.Contains(cfg.ExemptUserIDs, key.UserID) {
 		return until, err
 	}
 	var channelID *int64

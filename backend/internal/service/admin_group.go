@@ -220,6 +220,14 @@ func (s *adminServiceImpl) GetGroup(ctx context.Context, id int64) (*Group, erro
 	return &one[0], nil
 }
 
+// GetRiskGroup checks group access and existence for risk settings.
+func (s *adminServiceImpl) GetRiskGroup(ctx context.Context, id int64) (*Group, error) {
+	if err := s.requireGroupAccess(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.groupRepo.GetByIDLite(ctx, id)
+}
+
 func (s *adminServiceImpl) validateSimpleModeGroupAccess(group *Group) error {
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !IsGroupBindableInSimpleMode(group) {
 		return infraerrors.BadRequest("SIMPLE_MODE_GROUP_NOT_BINDABLE", "composite groups are not supported in simple mode")

@@ -1287,3 +1287,13 @@ func (h *GroupHandler) UpdateSortOrder(c *gin.Context) {
 
 	response.Success(c, gin.H{"message": "Sort order updated successfully"})
 }
+
+// GetRiskGroup resolves a group for risk settings validation.
+func (h *GroupHandler) GetRiskGroup(ctx context.Context, id int64) (*service.Group, error) {
+	if lookup, ok := h.adminService.(interface {
+		GetRiskGroup(context.Context, int64) (*service.Group, error)
+	}); ok {
+		return lookup.GetRiskGroup(ctx, id)
+	}
+	return h.adminService.GetGroup(ctx, id)
+}

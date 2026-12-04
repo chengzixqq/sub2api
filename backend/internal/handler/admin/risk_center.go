@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -16,6 +18,9 @@ import (
 
 type RiskCenterHandler struct {
 	Service *service.RefusalPenaltyService
+	Groups  interface {
+		GetRiskGroup(context.Context, int64) (*service.Group, error)
+	}
 }
 
 func (h RiskCenterHandler) Register(admin *gin.RouterGroup) {
@@ -49,7 +54,7 @@ func requiredFields(raw map[string]json.RawMessage, fields ...string) error {
 	return nil
 }
 func parseRiskConfig(raw json.RawMessage) (service.RefusalPenaltyConfig, error) {
-	var cfg service.RefusalPenaltyConfig
+	cfg := service.DefaultRefusalPenaltyConfig()
 	var fields, categories map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return cfg, err
@@ -66,10 +71,8 @@ func parseRiskConfig(raw json.RawMessage) (service.RefusalPenaltyConfig, error) 
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
 	}
-	for _, id := range cfg.ExemptUserIDs {
-		if id <= 0 {
-			return cfg, fmt.Errorf("exempt_user_ids must contain positive user IDs")
-		}
+	if cfg.GroupMode == "all" {
+		cfg.GroupIDs = []int64{}
 	}
 	return cfg, cfg.Validate()
 }
@@ -83,6 +86,20 @@ func (h RiskCenterHandler) saveConfig(c *gin.Context) {
 	if err != nil {
 		response.BadRequest(c, err.Error())
 		return
+	}
+	for _, id := range cfg.GroupIDs {
+		if h.Groups == nil {
+			response.ErrorFrom(c, errors.New("group lookup unavailable"))
+			return
+		}
+		_, err = h.Groups.GetRiskGroup(c.Request.Context(), id)
+		if errors.Is(err, service.ErrGroupNotFound) {
+			response.BadRequest(c, fmt.Sprintf("group_ids contains a nonexistent group: %d", id))
+			return
+		}
+		if response.ErrorFrom(c, err) {
+			return
+		}
 	}
 	riskResult(c, cfg, h.Service.SaveConfig(c.Request.Context(), cfg))
 }

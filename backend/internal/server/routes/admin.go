@@ -40,7 +40,7 @@ func RegisterAdminRoutes(
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
-		adminhandler.RiskCenterHandler{Service: h.RefusalPenalty}.Register(admin)
+		adminhandler.RiskCenterHandler{Service: h.RefusalPenalty, Groups: h.Admin.Group}.Register(admin)
 		admin.GET("/me", h.Admin.Me.Get)
 		admin.GET("/meta/catalog", h.Admin.Meta.Catalog)
 

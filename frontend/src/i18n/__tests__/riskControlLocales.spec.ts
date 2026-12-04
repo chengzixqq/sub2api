@@ -21,4 +21,18 @@ describe('risk control locale copy', () => {
     expect(zh.admin.riskControl.preBlockAPIKeyLoadHint).not.toContain('Worker 池')
     expect(en.admin.riskControl.preBlockAPIKeyLoadHint).not.toContain('worker pool')
   })
+  it('provides refusal group settings and reason labels in both locales', () => {
+    for (const locale of [en, zh]) {
+      const risk = locale.admin.riskCenter
+      expect(risk.reasons.group_not_enabled).toBeTruthy()
+      expect(risk.settings.groupModes.all).toBeTruthy()
+      expect(risk.settings.groupModes.include).toBeTruthy()
+      expect(risk.settings.groupModes.exclude).toBeTruthy()
+      expect(risk.settings.disableAccountHint).toBeTruthy()
+      expect(risk.settings.searchUsers).toBeTruthy()
+      expect(risk.settings.searchGroups).toBeTruthy()
+      expect(risk.settings.notFound).toBeTruthy()
+    }
+  })
+
 })

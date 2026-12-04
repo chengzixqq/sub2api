@@ -25,7 +25,10 @@ func newRefusalPenaltyRepository(db *sql.DB) *refusalPenaltyRepository {
 
 // Observe serializes decisions for each user across all application instances.
 func (r *refusalPenaltyRepository) Observe(ctx context.Context, event service.RefusalEventInput, cfg service.RefusalPenaltyConfig) error {
-	if err := cfg.Validate(); err != nil {
+	// Previously saved settings can exceed the current exempt ID limits.
+	readValidation := cfg
+	readValidation.ExemptUserIDs = nil
+	if err := readValidation.Validate(); err != nil {
 		return err
 	}
 	if event.UserID <= 0 || event.APIKeyID <= 0 || event.RequestID == "" {
@@ -67,6 +70,8 @@ func (r *refusalPenaltyRepository) Observe(ctx context.Context, event service.Re
 	switch {
 	case !cfg.Enabled:
 		reason = "feature_disabled"
+	case !cfg.GroupEnabled(event.GroupID):
+		reason = "group_not_enabled"
 	case !cfg.CategoryEnabled(event.Category):
 		reason = "category_disabled"
 	case role == service.RoleAdmin:

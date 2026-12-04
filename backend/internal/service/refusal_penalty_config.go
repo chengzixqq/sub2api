@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -21,6 +22,8 @@ type RefusalPenaltyCategories struct {
 }
 
 type RefusalPenaltyConfig struct {
+	GroupMode             string                   `json:"group_mode"`
+	GroupIDs              []int64                  `json:"group_ids"`
 	Enabled               bool                     `json:"enabled"`
 	BlockScope            string                   `json:"block_scope"`
 	BlockDurationsMinutes []int                    `json:"block_durations_minutes"`
@@ -33,6 +36,7 @@ type RefusalPenaltyConfig struct {
 
 func DefaultRefusalPenaltyConfig() RefusalPenaltyConfig {
 	return RefusalPenaltyConfig{
+		GroupMode: "all", GroupIDs: []int64{},
 		Enabled: true, BlockScope: "channel", BlockDurationsMinutes: []int{5, 10, 15, 30, 60},
 		DisableAfterStrikes: 5, DisableHours: 24, CountWindowHours: 24,
 		Categories:    RefusalPenaltyCategories{true, true, true, true, true, true},
@@ -41,6 +45,39 @@ func DefaultRefusalPenaltyConfig() RefusalPenaltyConfig {
 }
 
 func (c RefusalPenaltyConfig) Validate() error {
+	switch c.GroupMode {
+	case "all":
+		if len(c.GroupIDs) != 0 {
+			return fmt.Errorf("group_ids must be empty in all mode")
+		}
+	case "include", "exclude":
+		if len(c.GroupIDs) == 0 {
+			return fmt.Errorf("group_ids must contain at least one group")
+		}
+	default:
+		return fmt.Errorf("group_mode must be all, include or exclude")
+	}
+	for _, field := range []struct {
+		name  string
+		ids   []int64
+		limit int
+	}{
+		{"group_ids", c.GroupIDs, 500}, {"exempt_user_ids", c.ExemptUserIDs, 1000},
+	} {
+		if len(field.ids) > field.limit {
+			return fmt.Errorf("%s must contain at most %d IDs", field.name, field.limit)
+		}
+		seen := make(map[int64]struct{}, len(field.ids))
+		for _, id := range field.ids {
+			if id <= 0 {
+				return fmt.Errorf("%s must contain positive IDs", field.name)
+			}
+			if _, exists := seen[id]; exists {
+				return fmt.Errorf("%s must not contain duplicate IDs", field.name)
+			}
+			seen[id] = struct{}{}
+		}
+	}
 	switch c.BlockScope {
 	case "group", "channel", "platform", "all":
 	default:
@@ -64,6 +101,18 @@ func (c RefusalPenaltyConfig) Validate() error {
 		return fmt.Errorf("count_window_hours must be between 1 and 8760")
 	}
 	return nil
+}
+
+// GroupEnabled reports whether the request's group is subject to refusal penalties.
+func (c RefusalPenaltyConfig) GroupEnabled(groupID *int64) bool {
+	if c.GroupMode == "all" {
+		return true
+	}
+	included := groupID != nil && slices.Contains(c.GroupIDs, *groupID)
+	if c.GroupMode == "include" {
+		return included
+	}
+	return !included
 }
 
 // ClaudeRefusal recognizes only the stop metadata reported by Claude.

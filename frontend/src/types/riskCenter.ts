@@ -16,6 +16,8 @@ export type OverviewRange = '24h' | '7d'
 
 export interface RefusalPenaltyConfig {
   enabled: boolean
+  group_mode: 'all' | 'include' | 'exclude'
+  group_ids: number[]
   block_scope: PenaltyScope
   block_durations_minutes: number[]
   disable_after_strikes: number

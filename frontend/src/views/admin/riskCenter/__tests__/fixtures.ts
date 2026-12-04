@@ -48,7 +48,7 @@ export const profile: RiskUserProfile = {
 }
 
 export const config: RefusalPenaltyConfig = {
-  enabled: true, block_scope: 'channel', block_durations_minutes: [5, 10],
+  enabled: true, group_mode: 'all', group_ids: [], block_scope: 'channel', block_durations_minutes: [5, 10],
   disable_after_strikes: 5, disable_hours: 24, count_window_hours: 24,
   categories: { frontier_llm: true, reasoning_extraction: true, cyber: true, bio: true, general_harms: true, unknown: true },
   exempt_user_ids: [],

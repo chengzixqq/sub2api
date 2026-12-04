@@ -55,3 +55,52 @@ func TestRefusalProtocol(t *testing.T) {
 		}
 	}
 }
+
+type refusalSettingsCounter struct {
+	service.SettingRepository
+	raw   string
+	reads int
+}
+
+func (s *refusalSettingsCounter) GetValue(context.Context, string) (string, error) {
+	s.reads++
+	return s.raw, nil
+}
+
+type refusalBlocksCounter struct {
+	service.RefusalPenaltyStore
+	reads int
+}
+
+func (s *refusalBlocksCounter) ActiveBlocks(context.Context, int64) ([]service.RefusalBlock, error) {
+	s.reads++
+	return []service.RefusalBlock{{ScopeType: "all", EndsAt: time.Now().Add(time.Hour)}}, nil
+}
+
+func TestRefusalMiddlewareGroupSelectionUsesCachedConfig(t *testing.T) {
+	cfg := service.DefaultRefusalPenaltyConfig()
+	cfg.GroupMode, cfg.GroupIDs = "include", []int64{1}
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	settings := &refusalSettingsCounter{raw: string(raw)}
+	blocks := &refusalBlocksCounter{}
+	checker := service.NewRefusalPenaltyService(blocks, settings, nil)
+	var groupID int64
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(ContextKeyAPIKey), &service.APIKey{ID: 1, UserID: 1, GroupID: &groupID})
+		c.Next()
+	}, RefusalPenalty(checker))
+	router.POST("/v1/messages", func(c *gin.Context) { c.Status(200) })
+	for _, tc := range []struct {
+		group  int64
+		status int
+	}{{1, 403}, {2, 200}, {1, 403}} {
+		groupID = tc.group
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/v1/messages", nil))
+		require.Equal(t, tc.status, w.Code)
+	}
+	require.Equal(t, 1, settings.reads)
+	require.Equal(t, 3, blocks.reads)
+}

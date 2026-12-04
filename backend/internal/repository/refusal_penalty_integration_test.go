@@ -359,3 +359,122 @@ func TestRefusalDisableAuthInvalidationAndAlertCount(t *testing.T) {
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT strike_no FROM refusal_events WHERE user_id=$1 AND request_id=$2", u.ID, event.RequestID).Scan(&strike))
 	require.Equal(t, 1, strike)
 }
+
+func TestRefusalObserveGroupModes(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{Email: "group-test-" + uuid.NewString() + "@example.com"})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: "sk-test-" + uuid.NewString(), Name: "test"})
+	t.Cleanup(func() {
+		for _, q := range []string{"DELETE FROM refusal_user_state WHERE user_id=$1", "DELETE FROM refusal_penalties WHERE user_id=$1", "DELETE FROM refusal_events WHERE user_id=$1", "DELETE FROM api_keys WHERE user_id=$1", "DELETE FROM users WHERE id=$1"} {
+			_, _ = integrationDB.ExecContext(ctx, q, user.ID)
+		}
+	})
+	one, two := int64(1), int64(2)
+	repo := newRefusalPenaltyRepository(integrationDB)
+	for i, tc := range []struct {
+		mode    string
+		group   *int64
+		counted bool
+	}{
+		{"all", &one, true}, {"all", &two, true}, {"all", nil, true},
+		{"include", &one, true}, {"include", &two, false}, {"include", nil, false},
+		{"exclude", &one, false}, {"exclude", &two, true}, {"exclude", nil, true},
+	} {
+		cfg := service.DefaultRefusalPenaltyConfig()
+		cfg.DisableAfterStrikes = 100
+		cfg.GroupMode = tc.mode
+		if tc.mode != "all" {
+			cfg.GroupIDs = []int64{one}
+		}
+		requestID := fmt.Sprintf("group-%d", i)
+		event := service.RefusalEventInput{UserID: user.ID, APIKeyID: key.ID, GroupID: tc.group, RequestID: requestID, Category: "cyber", ScopeType: "all"}
+		require.NoError(t, repo.Observe(ctx, event, cfg))
+		var counted bool
+		var reason *string
+		require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT counted, not_counted_reason FROM refusal_events WHERE user_id=$1 AND request_id=$2`, user.ID, requestID).Scan(&counted, &reason))
+		require.Equal(t, tc.counted, counted, requestID)
+		if !tc.counted {
+			require.Equal(t, "group_not_enabled", *reason)
+		}
+		_, err := integrationDB.ExecContext(ctx, `UPDATE refusal_penalties SET ends_at=NOW()-INTERVAL '1 second' WHERE user_id=$1`, user.ID)
+		require.NoError(t, err)
+	}
+}
+
+func TestRefusalObserveGroupReasonPriority(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{Email: "priority-" + uuid.NewString() + "@example.com", Role: service.RoleAdmin})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: "sk-priority-" + uuid.NewString(), Name: "test"})
+	t.Cleanup(func() {
+		for _, q := range []string{"DELETE FROM refusal_user_state WHERE user_id=$1", "DELETE FROM refusal_penalties WHERE user_id=$1", "DELETE FROM refusal_events WHERE user_id=$1", "DELETE FROM api_keys WHERE user_id=$1", "DELETE FROM users WHERE id=$1"} {
+			_, _ = integrationDB.ExecContext(ctx, q, user.ID)
+		}
+	})
+	cfg := service.DefaultRefusalPenaltyConfig()
+	cfg.GroupMode, cfg.GroupIDs = "include", []int64{1}
+	cfg.Categories.Cyber = false
+	cfg.ExemptUserIDs = []int64{user.ID}
+	repo := newRefusalPenaltyRepository(integrationDB)
+	event := service.RefusalEventInput{UserID: user.ID, APIKeyID: key.ID, Category: "cyber", ScopeType: "all"}
+	for _, tc := range []struct {
+		id       string
+		enabled  bool
+		group    *int64
+		category string
+		want     string
+	}{
+		{"disabled", false, nil, "cyber", "feature_disabled"},
+		{"group", true, nil, "cyber", "group_not_enabled"},
+		{"category", true, &cfg.GroupIDs[0], "cyber", "category_disabled"},
+		{"admin", true, &cfg.GroupIDs[0], "bio", "admin"},
+	} {
+		cfg.Enabled, event.GroupID, event.Category, event.RequestID = tc.enabled, tc.group, tc.category, tc.id
+		require.NoError(t, repo.Observe(ctx, event, cfg))
+		var reason string
+		require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT not_counted_reason FROM refusal_events WHERE user_id=$1 AND request_id=$2`, user.ID, tc.id).Scan(&reason))
+		require.Equal(t, tc.want, reason)
+	}
+	_, err := integrationDB.ExecContext(ctx, `UPDATE users SET role='user' WHERE id=$1`, user.ID)
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, `INSERT INTO refusal_penalties (user_id,kind,scope_type,strike_no,starts_at,ends_at) VALUES ($1,'block','all',1,NOW(),NOW()+interval '1 hour')`, user.ID)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		id     string
+		exempt bool
+		want   string
+	}{{"exempt", true, "exempt"}, {"penalty", false, "penalty_active"}} {
+		cfg.ExemptUserIDs = nil
+		if tc.exempt {
+			cfg.ExemptUserIDs = []int64{user.ID}
+		}
+		event.RequestID = tc.id
+		require.NoError(t, repo.Observe(ctx, event, cfg))
+		var reason string
+		require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT not_counted_reason FROM refusal_events WHERE user_id=$1 AND request_id=$2`, user.ID, tc.id).Scan(&reason))
+		require.Equal(t, tc.want, reason)
+	}
+}
+
+func TestRefusalObserveLegacyExemptIDs(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{Email: "legacy-" + uuid.NewString() + "@example.com"})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: "sk-legacy-" + uuid.NewString(), Name: "test"})
+	t.Cleanup(func() {
+		for _, q := range []string{"DELETE FROM refusal_user_state WHERE user_id=$1", "DELETE FROM refusal_events WHERE user_id=$1", "DELETE FROM api_keys WHERE user_id=$1", "DELETE FROM users WHERE id=$1"} {
+			_, _ = integrationDB.ExecContext(ctx, q, user.ID)
+		}
+	})
+	cfg := service.DefaultRefusalPenaltyConfig()
+	for id := int64(1); id <= 1001; id++ {
+		cfg.ExemptUserIDs = append(cfg.ExemptUserIDs, id)
+	}
+	cfg.ExemptUserIDs = append(cfg.ExemptUserIDs, user.ID, user.ID)
+	event := service.RefusalEventInput{UserID: user.ID, APIKeyID: key.ID, RequestID: "legacy", Category: "cyber", ScopeType: "all"}
+	require.NoError(t, newRefusalPenaltyRepository(integrationDB).Observe(ctx, event, cfg))
+	var reason string
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT not_counted_reason FROM refusal_events WHERE user_id=$1 AND request_id=$2`, user.ID, event.RequestID).Scan(&reason))
+	require.Equal(t, "exempt", reason)
+}

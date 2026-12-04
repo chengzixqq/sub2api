@@ -3,6 +3,11 @@
 package admin
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,6 +37,57 @@ func TestRiskNoteSanitizesBeforeValidation(t *testing.T) {
 			require.Equal(t, tc.want != "", ok)
 			if !ok {
 				require.Equal(t, http.StatusBadRequest, w.Code)
+			}
+		})
+	}
+}
+
+type riskSettingsStub struct{ service.SettingRepository }
+
+func (riskSettingsStub) Set(context.Context, string, string) error { return nil }
+
+type riskGroupsStub struct{}
+
+func (riskGroupsStub) GetRiskGroup(_ context.Context, id int64) (*service.Group, error) {
+	if id != 1 {
+		return nil, service.ErrGroupNotFound
+	}
+	return &service.Group{ID: id}, nil
+}
+
+func TestRiskConfigPutGroupValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := service.NewRefusalPenaltyService(nil, riskSettingsStub{}, nil)
+	router := gin.New()
+	RiskCenterHandler{Service: s, Groups: riskGroupsStub{}}.Register(router.Group("/admin"))
+	for _, tc := range []struct {
+		name   string
+		mode   string
+		ids    []int64
+		status int
+	}{
+		{"valid", "include", []int64{1}, 200},
+		{"all clears groups", "all", []int64{2}, 200},
+		{"missing", "include", []int64{2}, 400},
+		{"duplicate", "exclude", []int64{1, 1}, 400},
+		{"empty", "include", []int64{}, 400},
+		{"too many", "include", make([]int64, 501), 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := service.DefaultRefusalPenaltyConfig()
+			cfg.GroupMode, cfg.GroupIDs = tc.mode, tc.ids
+			raw, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/admin/risk-center/config", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(w, req)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.name == "all clears groups" {
+				require.Contains(t, w.Body.String(), `"group_ids":[]`)
+			}
+			if tc.status == 400 {
+				require.Contains(t, w.Body.String(), "group_ids")
 			}
 		})
 	}

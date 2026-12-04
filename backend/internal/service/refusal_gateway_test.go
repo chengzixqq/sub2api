@@ -87,9 +87,11 @@ type refusalLookupFixture struct {
 	RefusalPenaltyStore
 	blocks []RefusalBlock
 	err    error
+	reads  int
 }
 
 func (r *refusalLookupFixture) ActiveBlocks(context.Context, int64) ([]RefusalBlock, error) {
+	r.reads++
 	return r.blocks, r.err
 }
 
@@ -204,4 +206,102 @@ func TestRefusalObservationBoundsDecisionAndAuditFields(t *testing.T) {
 		require.True(t, utf8.ValidString(tc.value))
 	}
 	require.Equal(t, strings.Repeat("界", 512), e.Explanation)
+}
+
+type legacyRefusalSettings struct {
+	SettingRepository
+	raw   string
+	reads int
+}
+
+func (s *legacyRefusalSettings) GetValue(context.Context, string) (string, error) {
+	s.reads++
+	return s.raw, nil
+}
+
+func (s *legacyRefusalSettings) Set(_ context.Context, _ string, value string) error {
+	s.raw = value
+	return nil
+}
+
+func TestRefusalLegacyConfigDefaultsAndCache(t *testing.T) {
+	settings := &legacyRefusalSettings{raw: `{"enabled":true,"block_scope":"channel","block_durations_minutes":[5,10,15,30,60],"disable_after_strikes":5,"disable_hours":24,"count_window_hours":24,"categories":{"frontier_llm":true,"reasoning_extraction":true,"cyber":true,"bio":true,"general_harms":true,"unknown":true},"exempt_user_ids":[]}`}
+	store := &refusalLookupFixture{blocks: []RefusalBlock{{ScopeType: "all", EndsAt: time.Now().Add(time.Hour)}}}
+	s := NewRefusalPenaltyService(store, settings, nil)
+	cfg, err := s.Config(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, DefaultRefusalPenaltyConfig(), cfg)
+	_, err = s.Config(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, settings.reads)
+	for range 2 {
+		require.False(t, s.BlockUntil(t.Context(), &APIKey{UserID: 1}, "anthropic").IsZero())
+	}
+	require.Equal(t, 1, settings.reads)
+	require.Equal(t, 2, store.reads)
+}
+
+func TestRefusalLegacyExemptIDsRemainEffective(t *testing.T) {
+	cfg := DefaultRefusalPenaltyConfig()
+	for id := int64(1); id <= 1001; id++ {
+		cfg.ExemptUserIDs = append(cfg.ExemptUserIDs, id)
+	}
+	cfg.ExemptUserIDs = append(cfg.ExemptUserIDs, 1)
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	delete(fields, "group_mode")
+	delete(fields, "group_ids")
+	raw, err = json.Marshal(fields)
+	require.NoError(t, err)
+	settings := &legacyRefusalSettings{raw: string(raw)}
+	s := NewRefusalPenaltyService(nil, settings, nil)
+	loaded, err := s.Config(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, cfg.ExemptUserIDs, loaded.ExemptUserIDs)
+	require.Error(t, loaded.Validate())
+}
+
+func TestRefusalBlockGroupModesUseCachedConfig(t *testing.T) {
+	one, two := int64(1), int64(2)
+	store := &refusalLookupFixture{blocks: []RefusalBlock{{ScopeType: "all", EndsAt: time.Now().Add(time.Hour)}}}
+	s := NewRefusalPenaltyService(store, nil, nil)
+	for _, tc := range []struct {
+		mode  string
+		group *int64
+		want  bool
+	}{
+		{"all", &one, true}, {"all", &two, true}, {"all", nil, true},
+		{"include", &one, true}, {"include", &two, false}, {"include", nil, false},
+		{"exclude", &one, false}, {"exclude", &two, true}, {"exclude", nil, true},
+	} {
+		cfg := DefaultRefusalPenaltyConfig()
+		cfg.GroupMode = tc.mode
+		if tc.mode != "all" {
+			cfg.GroupIDs = []int64{one}
+		}
+		s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
+		got := s.BlockUntil(t.Context(), &APIKey{UserID: 1, GroupID: tc.group}, "anthropic")
+		require.Equal(t, tc.want, !got.IsZero(), "%s", tc.mode)
+	}
+}
+
+func TestRefusalBlockUsesUpdatedGroupSettings(t *testing.T) {
+	cfg := DefaultRefusalPenaltyConfig()
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	settings := &legacyRefusalSettings{raw: string(raw)}
+	store := &refusalLookupFixture{blocks: []RefusalBlock{{ScopeType: "all", EndsAt: time.Now().Add(time.Hour)}}}
+	s := NewRefusalPenaltyService(store, settings, nil)
+	groupID := int64(1)
+	key := &APIKey{UserID: 1, GroupID: &groupID}
+	require.False(t, s.BlockUntil(t.Context(), key, "anthropic").IsZero())
+	cfg.GroupMode, cfg.GroupIDs = "exclude", []int64{groupID}
+	require.NoError(t, s.SaveConfig(t.Context(), cfg))
+	require.True(t, s.BlockUntil(t.Context(), key, "anthropic").IsZero())
+	cfg.GroupMode, cfg.GroupIDs = "include", []int64{groupID}
+	require.NoError(t, s.SaveConfig(t.Context(), cfg))
+	require.False(t, s.BlockUntil(t.Context(), key, "anthropic").IsZero())
+	require.Equal(t, 3, settings.reads)
 }

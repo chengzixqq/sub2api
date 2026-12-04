@@ -83,20 +83,20 @@
           </div>
         </fieldset>
 
-        <label class="block border-t border-gray-100 pt-4 dark:border-dark-700">
+        <fieldset class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
+          <legend class="pr-2 text-sm font-semibold">{{ t('admin.riskCenter.settings.groupMode') }}</legend>
+          <label v-for="mode in groupModes" :key="mode" class="flex items-center gap-2 text-sm">
+            <input v-model="draft.group_mode" type="radio" name="group_mode" :value="mode" />
+            {{ t(`admin.riskCenter.settings.groupModes.${mode}`) }}
+          </label>
+          <EntityMultiPicker v-if="draft.group_mode !== 'all'" v-model="draft.group_ids" kind="group" data-test="group-picker" />
+          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskCenter.settings.disableAccountHint') }}</p>
+        </fieldset>
+
+        <div class="space-y-2 border-t border-gray-100 pt-4 dark:border-dark-700">
           <span class="input-label">{{ t('admin.riskCenter.settings.exemptIds') }}</span>
-          <textarea
-            v-model="draft.exemptIds"
-            name="exempt_user_ids"
-            class="input font-mono"
-            rows="3"
-            :aria-invalid="submitted && exemptIds.some(id => id === null)"
-            :aria-describedby="exemptHintId"
-          />
-          <span :id="exemptHintId" class="mt-1 block text-sm text-gray-500 dark:text-gray-400">
-            {{ t('admin.riskCenter.settings.exemptIdsHint') }}
-          </span>
-        </label>
+          <EntityMultiPicker v-model="draft.exempt_user_ids" kind="user" />
+        </div>
 
         <ul v-if="submitted && validationErrors.length" class="space-y-1 text-sm text-red-600 dark:text-red-400" role="alert">
           <li v-for="message in validationErrors" :key="message">{{ message }}</li>
@@ -113,14 +113,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, useId, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getConfig, updateConfig } from '@/api/admin/riskCenter'
 import { penaltyScopes, refusalCategories, type RefusalPenaltyConfig } from '@/types/riskCenter'
 import RiskLoadState from './RiskLoadState.vue'
-import { parseRiskId, useRiskLabels } from './riskLabels'
+import EntityMultiPicker from '@/components/admin/riskCenter/EntityMultiPicker.vue'
+import { useRiskLabels } from './riskLabels'
 import { useRiskQuery } from './useRiskQuery'
 
+const groupModes = ['all', 'include', 'exclude'] as const
 const numericFields = [
   { key: 'disable_after_strikes', title: 'admin.riskCenter.settings.disableAfter', max: 100 },
   { key: 'disable_hours', title: 'admin.riskCenter.settings.disableHours', max: 8760 },
@@ -128,13 +130,12 @@ const numericFields = [
 ] as const
 type NumberField = typeof numericFields[number]['key']
 type NumberInput = number | string
-type SettingsDraft = Omit<RefusalPenaltyConfig, NumberField | 'block_durations_minutes' | 'exempt_user_ids'>
+type SettingsDraft = Omit<RefusalPenaltyConfig, NumberField | 'block_durations_minutes'>
   & Record<NumberField, NumberInput>
-  & { block_durations_minutes: NumberInput[]; exemptIds: string }
+  & { block_durations_minutes: NumberInput[] }
 
 const { t } = useI18n()
 const { label } = useRiskLabels()
-const exemptHintId = useId()
 const { data, loading, failed, load } = useRiskQuery(getConfig)
 const draft = ref<SettingsDraft | null>(null)
 const submitted = ref(false)
@@ -152,15 +153,15 @@ watch(data, config => {
     disable_hours: config.disable_hours,
     count_window_hours: config.count_window_hours,
     categories: { ...config.categories },
-    exemptIds: (config.exempt_user_ids ?? []).join(', '),
+    group_mode: config.group_mode ?? 'all',
+    group_ids: [...(config.group_ids ?? [])],
+    exempt_user_ids: [...(config.exempt_user_ids ?? [])],
   }
 }, { flush: 'sync' })
 
 function inRange(value: NumberInput, max: number) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
 }
-
-const exemptIds = computed(() => (draft.value?.exemptIds ?? '').split(/[,，\s]+/).filter(Boolean).map(parseRiskId))
 
 const validationErrors = computed(() => {
   const form = draft.value
@@ -175,7 +176,7 @@ const validationErrors = computed(() => {
       errors.push(t('admin.riskCenter.settings.invalidNumber', { field: t(field.title), max: field.max }))
     }
   }
-  if (exemptIds.value.some(id => id === null)) errors.push(t('admin.riskCenter.settings.invalidExemptIds'))
+  if (form.group_mode !== 'all' && form.group_ids.length === 0) errors.push(t('admin.riskCenter.settings.groupRequired'))
   return errors
 })
 
@@ -195,7 +196,9 @@ async function save() {
     disable_hours: Number(form.disable_hours),
     count_window_hours: Number(form.count_window_hours),
     categories: { ...form.categories },
-    exempt_user_ids: exemptIds.value.filter(id => id !== null),
+    group_mode: form.group_mode,
+    group_ids: form.group_mode === 'all' ? [] : [...form.group_ids],
+    exempt_user_ids: [...form.exempt_user_ids],
   }
   saving.value = true
   try {

@@ -153,6 +153,17 @@ func TestAdminServiceSimpleModeRejectsDirectCompositeGroupAccess(t *testing.T) {
 	require.Error(t, svc.DeleteGroupIfEmpty(context.Background(), 9))
 }
 
+func TestRiskGroupLookupIncludesCompositeGroupsInSimpleMode(t *testing.T) {
+	repo := &groupRepoStubForAdmin{getByIDByID: map[int64]*Group{1: {ID: 1, Platform: PlatformComposite}}}
+	svc := &adminServiceImpl{cfg: &config.Config{RunMode: config.RunModeSimple}, groupRepo: repo}
+	ctx := WithScope(context.Background(), AdminScope())
+	group, err := svc.GetRiskGroup(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), group.ID)
+	_, err = svc.GetRiskGroup(ctx, 2)
+	require.ErrorIs(t, err, ErrGroupNotFound)
+}
+
 func TestAdminServiceSimpleModeRejectsAccountListCompositeFilter(t *testing.T) {
 	repo := &groupRepoStubForAdmin{getByID: &Group{ID: 9, Platform: PlatformComposite}}
 	svc := &adminServiceImpl{cfg: &config.Config{RunMode: config.RunModeSimple}, groupRepo: repo}
