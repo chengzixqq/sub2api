@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -25,7 +26,7 @@ func overrideRefusalDisables(ctx context.Context, exec sqlExecutor, userIDs []in
 
 func (r *refusalPenaltyRepository) recoverExpired(ctx context.Context) error {
 	rows, err := r.db.QueryContext(ctx, `SELECT p.id,p.user_id FROM refusal_user_state s JOIN refusal_penalties p ON p.id=s.disabled_by_penalty_id
- WHERE p.ends_at<=NOW() AND p.overridden_at IS NULL AND p.lifted_at IS NULL ORDER BY p.ends_at LIMIT 500`)
+ WHERE p.user_id=s.user_id AND p.kind='disable' AND p.overridden_at IS NULL AND p.lifted_at IS NULL ORDER BY p.ends_at LIMIT 500`)
 	if err != nil {
 		return err
 	}
@@ -76,40 +77,42 @@ func (r *refusalPenaltyRepository) recoverOne(ctx context.Context, id, user int6
 	return nil
 }
 
-// All paths lock users first. Recheck both ownership and status in the UPDATE
+// All paths lock users first. Recheck both ownership and status
 // after acquiring the lock, including for manual lifts.
-func restoreOwnedDisable(ctx context.Context, tx *sql.Tx, user, id int64, dueOnly bool) (bool, error) {
-	result, err := tx.ExecContext(ctx, `UPDATE users u SET status='active', updated_at=clock_timestamp()
+func restoreOwnedDisable(ctx context.Context, tx *sql.Tx, user, id int64, transition bool) (bool, error) {
+	var endsAt time.Time
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT p.ends_at,u.status
  FROM refusal_user_state s JOIN refusal_penalties p ON p.id=s.disabled_by_penalty_id
- WHERE u.id=$1 AND u.status='disabled' AND u.deleted_at IS NULL AND s.user_id=u.id AND p.id=$2
- AND p.user_id=u.id AND p.kind='disable' AND p.overridden_at IS NULL AND p.lifted_at IS NULL
- AND (NOT $3 OR p.ends_at<=clock_timestamp())`, user, id, dueOnly)
+ JOIN users u ON u.id=s.user_id
+ WHERE u.id=$1 AND u.deleted_at IS NULL AND p.id=$2 AND p.user_id=u.id
+ AND p.kind='disable' AND p.overridden_at IS NULL AND p.lifted_at IS NULL
+ FOR UPDATE OF s,p`, user, id).Scan(&endsAt, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if n == 0 && dueOnly {
-		// Relinquish stale ownership if a different status was written externally.
-		_, err = tx.ExecContext(ctx, `UPDATE refusal_penalties p SET overridden_at=clock_timestamp()
-  FROM refusal_user_state s WHERE p.id=$2 AND s.user_id=$1 AND s.disabled_by_penalty_id=p.id AND p.ends_at<=NOW()
-  AND p.overridden_at IS NULL AND p.lifted_at IS NULL`, user, id)
-		if err != nil {
+	if status == "disabled" {
+		if _, err = tx.ExecContext(ctx, `UPDATE users SET status='active',updated_at=clock_timestamp() WHERE id=$1`, user); err != nil {
 			return false, err
 		}
+		// The API suspension survives account restoration. Counting resumes at
+		// its expiry, including when this worker runs before that expiry.
+		_, err = tx.ExecContext(ctx, `UPDATE refusal_user_state SET disabled_by_penalty_id=NULL,
+            count_after=$3,strike_reset_at=$3 WHERE user_id=$1 AND disabled_by_penalty_id=$2`, user, id, endsAt)
+	} else {
+		if transition {
+			if _, err = tx.ExecContext(ctx, `UPDATE refusal_penalties SET overridden_at=clock_timestamp() WHERE id=$1`, id); err != nil {
+				return false, err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE refusal_user_state SET disabled_by_penalty_id=NULL,
+            strikes=0,count_after=statement_timestamp(),strike_reset_at=statement_timestamp()
+            WHERE user_id=$1 AND disabled_by_penalty_id=$2`, user, id)
 	}
-	// Release ownership and start a fresh window atomically. The original
-	// events and penalty keep their historical strike numbers.
-	result, err = tx.ExecContext(ctx, `UPDATE refusal_user_state SET disabled_by_penalty_id=NULL,
-    strikes=0, strike_reset_at=statement_timestamp(), count_after=statement_timestamp()
-    WHERE user_id=$1 AND disabled_by_penalty_id=$2 AND EXISTS (SELECT 1 FROM refusal_penalties WHERE id=$2 AND (NOT $3 OR ends_at<=clock_timestamp()))`, user, id, dueOnly)
-	if err != nil {
-		return false, err
-	}
-	n, err = result.RowsAffected()
-	return n > 0, err
+	return err == nil, err
 }
 
 func (r *refusalPenaltyRepository) changed(ctx context.Context, user int64, auth bool) {

@@ -161,9 +161,11 @@ Refusal penalties return machine-readable markers so API gateways can temporaril
 | Condition | HTTP status | `X-Sub2API-Restriction` | Error code |
 | --- | --- | --- | --- |
 | Active refusal block | 403 | `refusal_penalty` | `refusal_penalty_active` |
-| User disabled by an active refusal penalty | 401 | `refusal_penalty_disabled` | `refusal_penalty_disabled` |
+| API suspended by an active refusal penalty | 403 | `refusal_penalty_disabled` | `refusal_penalty_disabled` |
 
 Both responses include `Retry-After` as the remaining restriction duration in seconds. Anthropic and OpenAI responses carry the error code in `error.code`. Google responses retain the numeric HTTP status in `error.code` and carry the error code in `error.details[].reason`, using `type.googleapis.com/google.rpc.ErrorInfo` with domain `sub2api`.
+
+Older versions or users awaiting the legacy disable transition return 401 for `refusal_penalty_disabled`.
 
 Downstream handling checks the exact restriction header values or the two exact `error.code` values on 401 and 403 responses before account-specific error policies. Google responses use the restriction header for downstream detection. A recognized response pauses account scheduling and triggers failover. It skips permanent authentication-error handling and consecutive-403 escalation.
 

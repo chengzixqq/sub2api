@@ -114,7 +114,7 @@ func TestRefusalScopeEnforcement(t *testing.T) {
 		{"group", &group, "", true}, {"group", &other, "", false}, {"channel", &channel, "", true}, {"channel", &other, "", false},
 		{"platform", nil, "anthropic", true}, {"platform", nil, "openai", false}, {"all", nil, "", true},
 	} {
-		store.blocks = []RefusalBlock{{tc.scope, tc.id, tc.platform, end}}
+		store.blocks = []RefusalBlock{{Kind: "block", ScopeType: tc.scope, ScopeID: tc.id, Platform: tc.platform, EndsAt: end}}
 		require.Equal(t, tc.want, !s.BlockUntil(t.Context(), key, "anthropic").IsZero())
 	}
 	key.User = &User{Role: RoleAdmin}
@@ -304,4 +304,58 @@ func TestRefusalBlockUsesUpdatedGroupSettings(t *testing.T) {
 	require.NoError(t, s.SaveConfig(t.Context(), cfg))
 	require.False(t, s.BlockUntil(t.Context(), key, "anthropic").IsZero())
 	require.Equal(t, 3, settings.reads)
+}
+
+func TestRefusalSaveMinuteCompatibility(t *testing.T) {
+	for _, minutes := range []int{1, 60, 61, 525600} {
+		settings := &legacyRefusalSettings{}
+		s := NewRefusalPenaltyService(nil, settings, nil)
+		cfg := DefaultRefusalPenaltyConfig()
+		cfg.DisableMinutes, cfg.CountWindowMinutes = minutes, minutes
+		cfg.DisableHours, cfg.CountWindowHours = 9999, 9999
+		require.NoError(t, s.SaveConfig(t.Context(), cfg))
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal([]byte(settings.raw), &fields))
+		require.Equal(t, float64((minutes+59)/60), fields["disable_hours"])
+		require.Equal(t, float64((minutes+59)/60), fields["count_window_hours"])
+		var saved RefusalPenaltyConfig
+		require.NoError(t, json.Unmarshal([]byte(settings.raw), &saved))
+		require.Equal(t, (minutes+59)/60, saved.DisableHours)
+		require.Equal(t, (minutes+59)/60, saved.CountWindowHours)
+		require.Equal(t, minutes, saved.DisableMinutes)
+		loaded, err := s.Config(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, saved, loaded)
+	}
+}
+
+func TestRefusalRestrictionDisablePrecedence(t *testing.T) {
+	end := time.Now().Add(time.Hour)
+	for _, reverse := range []bool{false, true} {
+		blocks := []RefusalBlock{{Kind: "block", ScopeType: "all", EndsAt: end}, {Kind: "disable", ScopeType: "all", EndsAt: end.Add(-time.Minute)}}
+		if reverse {
+			blocks[0], blocks[1] = blocks[1], blocks[0]
+		}
+		s := NewRefusalPenaltyService(&refusalLookupFixture{blocks: blocks}, nil, nil)
+		s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, DefaultRefusalPenaltyConfig())
+		restriction := s.Restriction(t.Context(), &APIKey{UserID: 101}, "anthropic")
+		require.Equal(t, "disable", restriction.Kind)
+		require.Equal(t, end, restriction.EndsAt)
+	}
+}
+
+func TestRefusalObserveUsesUserScope(t *testing.T) {
+	records := &refusalEventRecorder{}
+	s := NewRefusalPenaltyService(records, nil, nil)
+	cfg := DefaultRefusalPenaltyConfig()
+	rule := cfg.DefaultRule()
+	rule.BlockScope = "all"
+	cfg.UserPolicies = []RefusalUserPolicy{{ID: "fictional", UserIDs: []int64{101}, RefusalPenaltyRule: rule}}
+	s.configs.SetDefault(SettingKeyRefusalPenaltyConfig, cfg)
+	for _, user := range []int64{101, 102} {
+		s.Observe(t.Context(), &APIKey{ID: user, UserID: user}, &Account{ID: 103}, "refusal", nil, "test", "model", "anthropic", "/v1/messages", "", "", time.Time{})
+	}
+	require.Len(t, records.events, 2)
+	require.Equal(t, "all", records.events[0].ScopeType)
+	require.Equal(t, "platform", records.events[1].ScopeType)
 }

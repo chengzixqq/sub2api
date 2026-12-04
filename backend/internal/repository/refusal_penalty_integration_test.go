@@ -139,7 +139,7 @@ func TestRefusalObserveEscalationAndExemptions(t *testing.T) {
 			require.Equal(t, "disable", kind)
 			var status string
 			require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT status FROM users WHERE id=$1`, user.ID).Scan(&status))
-			require.Equal(t, "disabled", status)
+			require.Equal(t, "active", status)
 		} else {
 			require.Equal(t, "block", kind)
 			_, err := integrationDB.ExecContext(ctx, `UPDATE refusal_penalties SET ends_at=NOW()-INTERVAL '1 second' WHERE user_id=$1`, user.ID)
@@ -189,7 +189,7 @@ func TestRefusalObserveAdminAndDisabledCategory(t *testing.T) {
 
 func TestRefusalDisableRecovery(t *testing.T) {
 	ctx := t.Context()
-	for _, mode := range []string{"expired", "admin", "moderation", "status_changed"} {
+	for _, mode := range []string{"expired", "unexpired", "admin", "moderation", "status_changed"} {
 		t.Run(mode, func(t *testing.T) {
 			client := testEntClient(t)
 			u := mustCreateUser(t, client, &service.User{Email: uuid.NewString() + "@example.com"})
@@ -206,6 +206,10 @@ func TestRefusalDisableRecovery(t *testing.T) {
 			require.NoError(t, err)
 			_, err = integrationDB.ExecContext(ctx, "INSERT INTO refusal_user_state (user_id,strikes,disabled_by_penalty_id) VALUES ($1,6,$2)", u.ID, id)
 			require.NoError(t, err)
+			if mode == "unexpired" {
+				_, err = integrationDB.ExecContext(ctx, `UPDATE refusal_penalties SET ends_at=NOW()+interval '1 hour' WHERE id=$1`, id)
+				require.NoError(t, err)
+			}
 			switch mode {
 			case "admin", "moderation":
 				// The expiry worker has selected this penalty before the status
@@ -230,11 +234,19 @@ func TestRefusalDisableRecovery(t *testing.T) {
 			var status string
 			require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT status FROM users WHERE id=$1", u.ID).Scan(&status))
 			switch mode {
-			case "expired":
+			case "expired", "unexpired":
 				require.Equal(t, "active", status)
 				var reset bool
-				require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT strikes=0 AND count_after IS NOT NULL AND disabled_by_penalty_id IS NULL FROM refusal_user_state WHERE user_id=$1", u.ID).Scan(&reset))
+				require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT s.strikes=6 AND s.count_after=p.ends_at AND s.strike_reset_at=p.ends_at AND s.disabled_by_penalty_id IS NULL AND p.overridden_at IS NULL AND p.lifted_at IS NULL FROM refusal_user_state s JOIN refusal_penalties p ON p.id=$2 WHERE s.user_id=$1`, u.ID, id).Scan(&reset))
 				require.True(t, reset)
+				blocks, err := repo.ActiveBlocks(ctx, u.ID)
+				require.NoError(t, err)
+				if mode == "unexpired" {
+					require.Len(t, blocks, 1)
+					require.Equal(t, "disable", blocks[0].Kind)
+				} else {
+					require.Empty(t, blocks)
+				}
 			case "status_changed":
 				require.Equal(t, "suspended", status)
 			default:
@@ -305,11 +317,11 @@ func TestRefusalDisableAuthInvalidationAndAlertCount(t *testing.T) {
 		_, err := integrationDB.ExecContext(ctx, "DELETE FROM auth_cache_invalidation_outbox WHERE cache_key=$1", cacheKey)
 		require.NoError(t, err)
 	}
-	assertOutbox := func() {
+	assertOutbox := func(want int) {
 		t.Helper()
 		var count int
 		require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT count(*) FROM auth_cache_invalidation_outbox WHERE cache_key=$1", cacheKey).Scan(&count))
-		require.Equal(t, 1, count)
+		require.Equal(t, want, count)
 	}
 	auth := &refusalAuthInvalidator{}
 	r := newRefusalPenaltyRepository(integrationDB)
@@ -327,8 +339,8 @@ func TestRefusalDisableAuthInvalidationAndAlertCount(t *testing.T) {
 	event.RequestID = "disable"
 	require.NoError(t, r.Observe(ctx, event, cfg))
 	end := time.Now()
-	assertOutbox()
-	require.Equal(t, []int64{u.ID}, auth.users)
+	assertOutbox(0)
+	require.Empty(t, auth.users)
 	ops := &opsRepository{db: integrationDB}
 	for _, tc := range []struct {
 		platform   string
@@ -347,12 +359,18 @@ func TestRefusalDisableAuthInvalidationAndAlertCount(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, count)
 	}
+	// A transition restores a legacy owned status and invalidates authentication.
+	var id int64
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT id FROM refusal_penalties WHERE user_id=$1 AND kind='disable'`, u.ID).Scan(&id))
+	makeLegacyRefusalDisable(t, u.ID, id)
 	clearOutbox()
 	_, err = integrationDB.ExecContext(ctx, "UPDATE refusal_penalties SET ends_at=NOW()-interval '1 second' WHERE user_id=$1", u.ID)
 	require.NoError(t, err)
 	require.NoError(t, r.recoverExpired(ctx))
-	assertOutbox()
-	require.Equal(t, []int64{u.ID, u.ID}, auth.users)
+	assertOutbox(1)
+	require.Equal(t, []int64{u.ID}, auth.users)
+	_, err = integrationDB.ExecContext(ctx, `UPDATE refusal_events SET created_at=NOW()-interval '2 minutes' WHERE user_id=$1`, u.ID)
+	require.NoError(t, err)
 	event.RequestID = "after-recovery"
 	require.NoError(t, r.Observe(ctx, event, cfg))
 	var strike int

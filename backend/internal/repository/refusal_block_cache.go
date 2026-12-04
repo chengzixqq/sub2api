@@ -16,7 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const refusalGeneration = "risk:blocks:generation"
+const refusalGeneration = "risk:blocks:v2:generation"
 
 type refusalBlockCache struct {
 	db    *sql.DB
@@ -27,14 +27,14 @@ type refusalBlockCache struct {
 }
 
 func newRefusalBlockCache(db *sql.DB, rdb *redis.Client, locks service.LeaderLockCache) *refusalBlockCache {
-	return &refusalBlockCache{db: db, rdb: rdb, locks: locks, warm: warmCache{rdb: rdb, key: "risk:blocks:ready", lease: time.Minute}, local: cache.New(5*time.Second, time.Minute)}
+	return &refusalBlockCache{db: db, rdb: rdb, locks: locks, warm: warmCache{rdb: rdb, key: "risk:blocks:v2:ready", lease: time.Minute}, local: cache.New(5*time.Second, time.Minute)}
 }
 
 func ProvideRefusalPenaltyStore(db *sql.DB, rdb *redis.Client, locks service.LeaderLockCache, wheel *service.TimingWheelService, auth service.APIKeyAuthCacheInvalidator) service.RefusalPenaltyStore {
 	r := newRefusalPenaltyRepository(db)
 	r.cache = newRefusalBlockCache(db, rdb, locks)
 	r.auth = auth
-	wheel.ScheduleRecurring("risk:blocks:warm", 15*time.Second, func() { r.cache.warm.requestRebuild(r.cache.rebuild) })
+	wheel.ScheduleRecurring("risk:blocks:v2:warm", 15*time.Second, func() { r.cache.warm.requestRebuild(r.cache.rebuild) })
 	wheel.ScheduleRecurring("risk:disables:recover", time.Minute, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -46,8 +46,8 @@ func ProvideRefusalPenaltyStore(db *sql.DB, rdb *redis.Client, locks service.Lea
 }
 
 func loadRefusalBlocks(ctx context.Context, db sqlExecutor, user int64) ([]service.RefusalBlock, error) {
-	rows, err := db.QueryContext(ctx, `SELECT scope_type,scope_id,COALESCE(scope_platform,''),ends_at FROM refusal_penalties
- WHERE user_id=$1 AND kind='block' AND lifted_at IS NULL AND overridden_at IS NULL AND ends_at>NOW() ORDER BY ends_at`, user)
+	rows, err := db.QueryContext(ctx, `SELECT kind,scope_type,scope_id,COALESCE(scope_platform,''),ends_at FROM refusal_penalties
+ WHERE user_id=$1 AND kind IN ('block','disable') AND lifted_at IS NULL AND overridden_at IS NULL AND ends_at>NOW() ORDER BY ends_at`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func loadRefusalBlocks(ctx context.Context, db sqlExecutor, user int64) ([]servi
 	var blocks []service.RefusalBlock
 	for rows.Next() {
 		var b service.RefusalBlock
-		if err = rows.Scan(&b.ScopeType, &b.ScopeID, &b.Platform, &b.EndsAt); err != nil {
+		if err = rows.Scan(&b.Kind, &b.ScopeType, &b.ScopeID, &b.Platform, &b.EndsAt); err != nil {
 			return nil, err
 		}
 		blocks = append(blocks, b)
@@ -73,7 +73,7 @@ func (r *refusalPenaltyRepository) ActiveBlocks(ctx context.Context, user int64)
 	if c == nil {
 		return loadRefusalBlocks(ctx, r.db, user)
 	}
-	key := "risk:blocks:user:" + strconv.FormatInt(user, 10)
+	key := "risk:blocks:v2:user:" + strconv.FormatInt(user, 10)
 	if v, ok := c.local.Get(key); ok {
 		if blocks, ok := v.([]service.RefusalBlock); ok {
 			return blocks, nil
@@ -108,7 +108,7 @@ func (r *refusalPenaltyRepository) ActiveBlocks(ctx context.Context, user int64)
 }
 
 func (c *refusalBlockCache) changed(ctx context.Context, user int64) {
-	c.local.Delete("risk:blocks:user:" + strconv.FormatInt(user, 10))
+	c.local.Delete("risk:blocks:v2:user:" + strconv.FormatInt(user, 10))
 	if err := c.refresh(ctx, user); err != nil {
 		slog.Warn("Publish refusal block cache", "error", err)
 		c.warm.invalidate(ctx)
@@ -146,7 +146,7 @@ func (c *refusalBlockCache) refresh(ctx context.Context, user int64) error {
 	if err != nil {
 		return err
 	}
-	key := "risk:blocks:user:" + strconv.FormatInt(user, 10)
+	key := "risk:blocks:v2:user:" + strconv.FormatInt(user, 10)
 	var raw []byte
 	var expiry int64
 	if len(blocks) > 0 {
@@ -160,12 +160,12 @@ func (c *refusalBlockCache) refresh(ctx context.Context, user int64) error {
 }
 
 func (c *refusalBlockCache) rebuild(ctx context.Context) error {
-	return service.RunCacheLeaderJob(ctx, c.locks, c.db, "risk:blocks:rebuild", func() error {
+	return service.RunCacheLeaderJob(ctx, c.locks, c.db, "risk:blocks:v2:rebuild", func() error {
 		return c.warm.rebuild(ctx, func(ctx context.Context, _ redis.Pipeliner) error {
 			if err := c.rdb.Set(ctx, refusalGeneration, uuid.NewString(), 0).Err(); err != nil {
 				return err
 			}
-			rows, err := c.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM refusal_penalties WHERE kind='block' AND lifted_at IS NULL AND overridden_at IS NULL AND ends_at>NOW()`)
+			rows, err := c.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM refusal_penalties WHERE kind IN ('block','disable') AND lifted_at IS NULL AND overridden_at IS NULL AND ends_at>NOW()`)
 			if err != nil {
 				return err
 			}

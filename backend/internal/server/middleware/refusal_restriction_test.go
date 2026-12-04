@@ -165,8 +165,8 @@ func TestRefusalMiddlewareResponseDownstreamCooldown(t *testing.T) {
 
 type unrestrictedRefusalUser struct{}
 
-func (unrestrictedRefusalUser) BlockUntil(context.Context, *service.APIKey, string) time.Time {
-	return time.Time{}
+func (unrestrictedRefusalUser) Restriction(context.Context, *service.APIKey, string) service.RefusalBlock {
+	return service.RefusalBlock{}
 }
 
 func TestRefusalMiddlewareUnrestricted(t *testing.T) {

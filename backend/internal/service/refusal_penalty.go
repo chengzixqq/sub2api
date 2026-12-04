@@ -15,6 +15,7 @@ import (
 )
 
 type RefusalBlock struct {
+	Kind      string
 	ScopeType string
 	ScopeID   *int64
 	Platform  string
@@ -79,6 +80,7 @@ func (s *RefusalPenaltyService) SaveConfig(ctx context.Context, cfg RefusalPenal
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	cfg.NormalizeLegacyFields()
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
@@ -119,7 +121,7 @@ func (s *RefusalPenaltyService) Observe(ctx context.Context, key *APIKey, accoun
 		slog.Error("Resolve refusal channel", "error", err)
 		return
 	}
-	scope, id := refusalPenaltyScope(cfg.BlockScope, key.GroupID, channelID)
+	scope, id := cfg.PolicyForUser(key.UserID).Scope(key.GroupID, channelID)
 	if strings.TrimSpace(requestID) == "" {
 		requestID = resolveUsageBillingRequestID(ctx, "")
 	}
@@ -170,30 +172,34 @@ func RefusalRequestPlatform(path string) string {
 }
 
 func (s *RefusalPenaltyService) BlockUntil(ctx context.Context, key *APIKey, platform string) time.Time {
+	return s.Restriction(ctx, key, platform).EndsAt
+}
+
+func (s *RefusalPenaltyService) Restriction(ctx context.Context, key *APIKey, platform string) RefusalBlock {
 	if s == nil || key == nil || (key.User != nil && key.User.IsAdmin()) {
-		return time.Time{}
+		return RefusalBlock{}
 	}
-	until, err := s.blockUntil(ctx, key, platform)
+	restriction, err := s.restriction(ctx, key, platform)
 	if err != nil {
 		s.failOpen.Add(1)
 		slog.Warn("Refusal block lookup failed", "user_id", key.UserID, "error", err)
 	}
-	return until
+	return restriction
 }
 
-func (s *RefusalPenaltyService) blockUntil(ctx context.Context, key *APIKey, platform string) (time.Time, error) {
-	var until time.Time
+func (s *RefusalPenaltyService) restriction(ctx context.Context, key *APIKey, platform string) (RefusalBlock, error) {
+	var restriction RefusalBlock
 	blocks, err := s.ActiveBlocks(ctx, key.UserID)
 	if err != nil || len(blocks) == 0 {
-		return until, err
+		return restriction, err
 	}
 	cfg, err := s.Config(ctx)
 	if err != nil || !cfg.Enabled || !cfg.GroupEnabled(key.GroupID) || slices.Contains(cfg.ExemptUserIDs, key.UserID) {
-		return until, err
+		return restriction, err
 	}
 	var channelID *int64
 	for _, b := range blocks {
-		if !b.EndsAt.After(time.Now()) || !b.EndsAt.After(until) {
+		if !b.EndsAt.After(time.Now()) {
 			continue
 		}
 		switch b.ScopeType {
@@ -201,7 +207,7 @@ func (s *RefusalPenaltyService) blockUntil(ctx context.Context, key *APIKey, pla
 			if channelID == nil {
 				channelID, err = s.channelID(ctx, key.GroupID)
 				if err != nil {
-					return until, err
+					return restriction, err
 				}
 			}
 			if channelID == nil || b.ScopeID == nil || *channelID != *b.ScopeID {
@@ -219,9 +225,17 @@ func (s *RefusalPenaltyService) blockUntil(ctx context.Context, key *APIKey, pla
 		default:
 			continue
 		}
-		until = b.EndsAt
+		if b.Kind == "disable" || restriction.Kind == "" {
+			restriction.Kind = b.Kind
+			if restriction.Kind == "" {
+				restriction.Kind = "block"
+			}
+		}
+		if b.EndsAt.After(restriction.EndsAt) {
+			restriction.EndsAt = b.EndsAt
+		}
 	}
-	return until, nil
+	return restriction, nil
 }
 
 func (r *ForwardResult) IsClaudeRefusal() bool {

@@ -154,10 +154,17 @@ func (r *refusalPenaltyRepository) LiftRefusalPenalty(ctx context.Context, id, a
 		return nil, err
 	}
 	result := &service.RefusalLiftResult{Kind: kind}
+	var restored bool
 	if kind == "disable" {
-		if result.StrikesReset, err = restoreOwnedDisable(ctx, tx, user, id, false); err != nil {
+		if restored, err = restoreOwnedDisable(ctx, tx, user, id, false); err != nil {
 			return nil, err
 		}
+		if _, err = tx.ExecContext(ctx, `WITH cutoff AS (SELECT clock_timestamp() AS at)
+ INSERT INTO refusal_user_state(user_id,count_after,strike_reset_at) SELECT $1,at,at FROM cutoff
+ ON CONFLICT(user_id) DO UPDATE SET strikes=0,count_after=excluded.count_after,strike_reset_at=excluded.strike_reset_at`, user); err != nil {
+			return nil, err
+		}
+		result.StrikesReset = true
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE refusal_penalties SET lifted_at=clock_timestamp(),lifted_by=$2,lift_note=$3 WHERE id=$1`, id, actor, note); err != nil {
 		return nil, err
@@ -168,7 +175,7 @@ func (r *refusalPenaltyRepository) LiftRefusalPenalty(ctx context.Context, id, a
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.changed(ctx, user, kind == "disable")
+	r.changed(ctx, user, restored)
 	return result, nil
 }
 

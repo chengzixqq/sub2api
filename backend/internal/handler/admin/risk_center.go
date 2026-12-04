@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -59,7 +60,7 @@ func parseRiskConfig(raw json.RawMessage) (service.RefusalPenaltyConfig, error) 
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return cfg, err
 	}
-	if err := requiredFields(fields, "enabled", "block_scope", "block_durations_minutes", "disable_after_strikes", "disable_hours", "count_window_hours", "categories", "group_mode", "group_ids", "exempt_user_ids"); err != nil {
+	if err := requiredFields(fields, "enabled", "block_scope", "block_durations_minutes", "disable_after_strikes", "block_mode", "disable_enabled", "disable_minutes", "count_window_minutes", "user_policies", "categories", "group_mode", "group_ids", "exempt_user_ids"); err != nil {
 		return cfg, err
 	}
 	if err := json.Unmarshal(fields["categories"], &categories); err != nil {
@@ -67,6 +68,15 @@ func parseRiskConfig(raw json.RawMessage) (service.RefusalPenaltyConfig, error) 
 	}
 	if err := requiredFields(categories, "frontier_llm", "reasoning_extraction", "cyber", "bio", "general_harms", "unknown"); err != nil {
 		return cfg, fmt.Errorf("categories.%w", err)
+	}
+	var policies []map[string]json.RawMessage
+	if err := json.Unmarshal(fields["user_policies"], &policies); err != nil {
+		return cfg, fmt.Errorf("user_policies: %w", err)
+	}
+	for i, policy := range policies {
+		if err := requiredFields(policy, "id", "user_ids", "block_scope", "block_mode", "block_durations_minutes", "disable_enabled", "disable_after_strikes", "disable_minutes", "count_window_minutes"); err != nil {
+			return cfg, fmt.Errorf("user_policies[%d].%w", i, err)
+		}
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
@@ -115,7 +125,7 @@ func (h RiskCenterHandler) overview(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	data, err := h.Service.RefusalOverview(ctx, period, cfg.CountWindowHours)
+	data, err := h.Service.RefusalOverview(ctx, period, cfg.CountWindowMinutes)
 	riskResult(c, data, err)
 }
 func riskID(c *gin.Context, field string) (int64, bool) {
@@ -202,8 +212,8 @@ func riskNote(c *gin.Context) (string, bool) {
 	}
 	err := c.ShouldBindJSON(&b)
 	note := httputil.NormalizePersistentText(b.Note, 0)
-	if err != nil || note == "" || utf8.RuneCountInString(note) > 500 {
-		response.BadRequest(c, "note must contain 1 to 500 characters")
+	if (err != nil && !errors.Is(err, io.EOF)) || utf8.RuneCountInString(note) > 500 {
+		response.BadRequest(c, "note must contain at most 500 characters")
 		return "", false
 	}
 	return note, true

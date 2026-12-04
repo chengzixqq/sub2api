@@ -15,7 +15,7 @@ import (
 )
 
 type refusalBlockChecker interface {
-	BlockUntil(context.Context, *service.APIKey, string) time.Time
+	Restriction(context.Context, *service.APIKey, string) service.RefusalBlock
 }
 
 func RefusalPenalty(check refusalBlockChecker) gin.HandlerFunc {
@@ -37,13 +37,19 @@ func RefusalPenalty(check refusalBlockChecker) gin.HandlerFunc {
 				platform = service.PlatformOpenAI
 			}
 		}
-		wait := time.Until(check.BlockUntil(c.Request.Context(), key, platform))
+		restriction := check.Restriction(c.Request.Context(), key, platform)
+		wait := time.Until(restriction.EndsAt)
 		if wait <= 0 {
 			c.Next()
 			return
 		}
 		message := fmt.Sprintf("Access is temporarily restricted due to repeated policy refusals. Try again in %d minutes.", int(math.Ceil(wait.Minutes())))
-		writeRefusalRestriction(c, http.StatusForbidden, service.RefusalRestrictionActive, service.RefusalPenaltyActiveCode, message, wait)
+		marker, code := service.RefusalRestrictionActive, service.RefusalPenaltyActiveCode
+		if restriction.Kind == "disable" {
+			marker, code = service.RefusalRestrictionDisabled, service.RefusalPenaltyDisabledCode
+			message = fmt.Sprintf("API access is suspended due to repeated policy refusals. Try again in %d minutes.", int(math.Ceil(wait.Minutes())))
+		}
+		writeRefusalRestriction(c, http.StatusForbidden, marker, code, message, wait)
 	}
 }
 

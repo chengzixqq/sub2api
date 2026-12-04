@@ -102,13 +102,12 @@ func TestRiskCenterAPIAndAudit(t *testing.T) {
 		require.True(t, v.Get("top_users.0.active_penalty").Exists())
 	}
 	lift := "/penalties/" + p.Get("id").String() + "/lift"
-	req("POST", lift, `{"note":" "}`, 400)
-	lifted := req("POST", lift, `{"note":"duplicate submission"}`, 200)
+	lifted := req("POST", lift, `{"note":""}`, 200)
 	require.Equal(t, "lifted", lifted.Get("status").String())
 	require.Equal(t, a.Email, lifted.Get("lifted_by_email").String())
 	req("POST", lift, `{"note":"retry"}`, 409)
 	require.Equal(t, int64(1), req("GET", profilePath, "", 200).Get("current_strikes").Int())
-	// A second strike above the configured threshold owns and disables the user.
+	// A second strike suspends API requests while the account remains active.
 	cfg.DisableAfterStrikes = 1
 	require.NoError(t, store.Observe(ctx, service.RefusalEventInput{UserID: u.ID, APIKeyID: key.ID, RequestID: uuid.NewString(), ScopeType: "all", Category: "cyber"}, cfg))
 	disable := req("GET", "/penalties?state=active&kind=disable&user_id="+uid, "", 200).Get("items.0")
@@ -140,12 +139,20 @@ func TestRiskCenterAPIAndAudit(t *testing.T) {
 	require.Equal(t, int64(1), next.Get("strike_no").Int())
 	require.Equal(t, "block", next.Get("action").String())
 	resetPath := "/users/" + uid + "/reset-strikes"
-	req("POST", resetPath, `{"note":" \u0000 "}`, 400)
+	req("POST", resetPath, "", 200)
+	req("POST", resetPath, `{}`, 200)
+	req("POST", resetPath, `{"note":""}`, 200)
 	reset := req("POST", resetPath, `{"note":"reviewed\u0000 user"}`, 200)
 	require.Equal(t, int64(0), reset.Get("current_strikes").Int())
 	_, err = time.Parse(time.RFC3339, reset.Get("strike_reset_at").String())
 	require.NoError(t, err)
 	require.Equal(t, int64(0), req("GET", profilePath, "", 200).Get("current_strikes").Int())
+	cfg.DisableEnabled = false
+	for _, body := range []string{"", `{}`} {
+		require.NoError(t, store.Observe(ctx, service.RefusalEventInput{UserID: u.ID, APIKeyID: key.ID, RequestID: uuid.NewString(), ScopeType: "all"}, cfg))
+		penalty := req("GET", "/penalties?state=active&user_id="+uid, "", 200).Get("items.0")
+		require.Equal(t, "lifted", req("POST", "/penalties/"+penalty.Get("id").String()+"/lift", body, 200).Get("status").String())
+	}
 	require.Eventually(t, func() bool {
 		var n int
 		err := integrationDB.QueryRow("SELECT count(DISTINCT action) FROM audit_logs WHERE actor_user_id=$1 AND status_code=200 AND action IN ('admin.risk_center.config.update','admin.risk_center.penalty.lift','admin.risk_center.strikes.reset')", a.ID).Scan(&n)
@@ -154,6 +161,16 @@ func TestRiskCenterAPIAndAudit(t *testing.T) {
 		}
 		err = integrationDB.QueryRow(`SELECT count(*) FROM audit_logs WHERE actor_user_id=$1 AND action='admin.risk_center.penalty.lift' AND status_code=200 AND
 			((extra->>'penalty_kind'='disable' AND extra->>'strikes_reset'='true') OR (extra->>'penalty_kind'='block' AND extra->>'strikes_reset'='false'))`, a.ID).Scan(&n)
-		return err == nil && n == 2
+		if err != nil || n != 4 {
+			return false
+		}
+		err = integrationDB.QueryRow(`SELECT count(*) FROM audit_logs WHERE actor_user_id=$1 AND status_code=200
+            AND action='admin.risk_center.penalty.lift' AND request_body IN ('','{}','{"note":""}')`, a.ID).Scan(&n)
+		if err != nil || n != 3 {
+			return false
+		}
+		err = integrationDB.QueryRow(`SELECT count(*) FROM audit_logs WHERE actor_user_id=$1 AND status_code=200
+            AND action='admin.risk_center.strikes.reset' AND COALESCE(request_body,'') IN ('','{}','{"note":""}')`, a.ID).Scan(&n)
+		return err == nil && n == 3
 	}, 5*time.Second, 50*time.Millisecond)
 }

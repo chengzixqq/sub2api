@@ -7,8 +7,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Scoped keys also need the operation audit, including the required review
-// note, in addition to their credential-level request audit.
+// Scoped keys also need the operation audit, including optional review notes,
+// in addition to their credential-level request audit.
 func riskCenterWriteAudit(c *gin.Context, action string) bool {
 	principal := adminaccess.FromContext(c.Request.Context())
 	if principal == nil || !strings.HasPrefix(action, "admin.risk_center.") {

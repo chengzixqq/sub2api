@@ -101,8 +101,18 @@ func disableRefusalTestUser(t *testing.T, r *refusalPenaltyRepository, u *servic
 	ev.RequestID = "disable"
 	require.NoError(t, r.Observe(ctx, ev, cfg))
 	var id int64
-	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT disabled_by_penalty_id FROM refusal_user_state WHERE user_id=$1`, u.ID).Scan(&id))
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT id FROM refusal_penalties WHERE user_id=$1 AND kind='disable'`, u.ID).Scan(&id))
+	// Model an ownership-bearing disable written by the previous version.
+	makeLegacyRefusalDisable(t, u.ID, id)
 	return id
+}
+
+func makeLegacyRefusalDisable(t *testing.T, user, penalty int64) {
+	t.Helper()
+	_, err := integrationDB.ExecContext(t.Context(), `UPDATE users SET status='disabled' WHERE id=$1`, user)
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(t.Context(), `UPDATE refusal_user_state SET disabled_by_penalty_id=$2,count_after=NULL WHERE user_id=$1`, user, penalty)
+	require.NoError(t, err)
 }
 
 func TestRefusalAdminReactivationResetsStrikes(t *testing.T) {
@@ -170,6 +180,11 @@ func TestRefusalDisableTakeoverResetsStrikes(t *testing.T) {
 					WHERE user_id=$1 AND kind='block' AND ends_at>NOW()`, u.ID)
 				require.NoError(t, err)
 			}
+			if tc.priorStrikes == 6 {
+				var id int64
+				require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT id FROM refusal_penalties WHERE user_id=$1 AND kind='disable'`, u.ID).Scan(&id))
+				makeLegacyRefusalDisable(t, u.ID, id)
+			}
 			var owned bool
 			require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT disabled_by_penalty_id IS NOT NULL
 				FROM refusal_user_state WHERE user_id=$1`, u.ID).Scan(&owned))
@@ -197,6 +212,10 @@ func TestRefusalDisableTakeoverResetsStrikes(t *testing.T) {
 				assert.True(t, reset, "takeover should reset strikes while the user is still disabled")
 			}
 
+			require.NoError(t, r.recoverExpired(ctx))
+			current, err = users.GetByID(ctx, u.ID)
+			require.NoError(t, err)
+			require.Equal(t, service.StatusDisabled, current.Status)
 			u.Status = service.StatusActive
 			require.NoError(t, users.Update(ctx, u, service.UserUpdateFields{Status: true}))
 			event.RequestID = "after-release"
@@ -257,7 +276,7 @@ func TestRefusalRecoveryContinuesAfterRowFailure(t *testing.T) {
 	second := disableRefusalTestUser(t, r, good, goodKey)
 	_, err := integrationDB.ExecContext(ctx, `UPDATE refusal_penalties SET ends_at=NOW()-CASE WHEN id=$1 THEN interval '2 hours' ELSE interval '1 hour' END WHERE id IN ($1,$2)`, first, second)
 	require.NoError(t, err)
-	_, err = integrationDB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE refusal_user_state ADD CONSTRAINT test_refusal_recovery CHECK (user_id<>%d OR strikes<>0) NOT VALID", bad.ID))
+	_, err = integrationDB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE refusal_user_state ADD CONSTRAINT test_refusal_recovery CHECK (user_id<>%d OR disabled_by_penalty_id IS NOT NULL) NOT VALID", bad.ID))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, err := integrationDB.Exec("ALTER TABLE refusal_user_state DROP CONSTRAINT test_refusal_recovery")

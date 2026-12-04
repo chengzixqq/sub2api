@@ -1,6 +1,9 @@
 package service
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +25,8 @@ func TestRefusalPenaltyConfigDefaultsAndValidation(t *testing.T) {
 		func(c *RefusalPenaltyConfig) { c.BlockDurationsMinutes = nil },
 		func(c *RefusalPenaltyConfig) { c.BlockDurationsMinutes = []int{0} },
 		func(c *RefusalPenaltyConfig) { c.DisableAfterStrikes = 0 },
-		func(c *RefusalPenaltyConfig) { c.DisableHours = 8761 },
-		func(c *RefusalPenaltyConfig) { c.CountWindowHours = 0 },
+		func(c *RefusalPenaltyConfig) { c.DisableMinutes = 525601 },
+		func(c *RefusalPenaltyConfig) { c.CountWindowMinutes = 0 },
 	} {
 		invalid := DefaultRefusalPenaltyConfig()
 		mutate(&invalid)
@@ -140,5 +143,139 @@ func TestRefusalPenaltyGroupSelectionAndValidation(t *testing.T) {
 		cfg := DefaultRefusalPenaltyConfig()
 		mutate(&cfg)
 		require.Error(t, cfg.Validate())
+	}
+}
+
+func TestRefusalMinuteRulesJSON(t *testing.T) {
+	var cfg RefusalPenaltyConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"disable_hours":2,"count_window_hours":3}`), &cfg))
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	require.Equal(t, float64(120), fields["disable_minutes"])
+	require.Equal(t, float64(180), fields["count_window_minutes"])
+	require.Equal(t, "ladder", fields["block_mode"])
+	require.Equal(t, true, fields["disable_enabled"])
+	require.Equal(t, []any{}, fields["user_policies"])
+}
+
+func TestRefusalLegacyHoursRejectOverflow(t *testing.T) {
+	// These hours wrap to a small positive minute value if multiplied first.
+	overflowHours := ^uint(0)/60 + 1
+	for _, field := range []string{"disable_hours", "count_window_hours"} {
+		var cfg RefusalPenaltyConfig
+		err := json.Unmarshal([]byte(fmt.Sprintf(`{%q:%d}`, field, overflowHours)), &cfg)
+		require.Error(t, err)
+	}
+}
+
+func TestRefusalMinuteRulesValidationAndActions(t *testing.T) {
+	for _, tc := range []struct {
+		patch string
+		valid bool
+	}{
+		{`{"block_mode":"fixed","block_durations_minutes":[1]}`, true},
+		{`{"block_mode":"fixed","block_durations_minutes":[]}`, false},
+		{`{"block_mode":"fixed","block_durations_minutes":[1,2]}`, false},
+		{`{"block_mode":"invalid"}`, false},
+		{`{"block_durations_minutes":[1,10080]}`, true},
+		{`{"block_durations_minutes":[0]}`, false},
+		{`{"block_durations_minutes":[10081]}`, false},
+		{`{"disable_minutes":1,"count_window_minutes":525600}`, true},
+		{`{"disable_minutes":525600,"count_window_minutes":1}`, true},
+		{`{"disable_minutes":-1}`, false},
+		{`{"disable_minutes":0}`, false},
+		{`{"disable_minutes":525601}`, false},
+		{`{"count_window_minutes":-1}`, false},
+		{`{"count_window_minutes":0}`, false},
+		{`{"count_window_minutes":525601}`, false},
+		{`{"disable_after_strikes":100}`, true},
+		{`{"disable_after_strikes":101}`, false},
+		{`{"disable_enabled":false,"disable_after_strikes":0}`, false},
+	} {
+		cfg := DefaultRefusalPenaltyConfig()
+		require.NoError(t, json.Unmarshal([]byte(tc.patch), &cfg))
+		require.Equal(t, tc.valid, cfg.Validate() == nil, tc.patch)
+	}
+	for _, mode := range []string{"fixed", "ladder"} {
+		cfg := DefaultRefusalPenaltyConfig()
+		patch := fmt.Sprintf(`{"block_mode":%q,"disable_enabled":false,"block_durations_minutes":[7]}`, mode)
+		require.NoError(t, json.Unmarshal([]byte(patch), &cfg))
+		for _, strike := range []int{1, 5, 6, 1000} {
+			kind, duration := cfg.ActionForStrike(strike)
+			require.Equal(t, "block", kind)
+			require.Equal(t, 7*time.Minute, duration)
+		}
+	}
+	cfg := DefaultRefusalPenaltyConfig()
+	cfg.DisableEnabled = false
+	cfg.BlockDurationsMinutes = []int{2, 4, 8}
+	for _, strike := range []int{3, 4, 1000} {
+		kind, duration := cfg.ActionForStrike(strike)
+		require.Equal(t, "block", kind)
+		require.Equal(t, 8*time.Minute, duration)
+	}
+}
+
+func TestRefusalUserPolicyValidation(t *testing.T) {
+	policy := RefusalUserPolicy{ID: "fictional_policy-1", UserIDs: []int64{101}, RefusalPenaltyRule: DefaultRefusalPenaltyConfig().DefaultRule()}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*RefusalPenaltyConfig)
+		valid  bool
+	}{
+		{"valid", func(*RefusalPenaltyConfig) {}, true},
+		{"maximum id and name", func(c *RefusalPenaltyConfig) {
+			c.UserPolicies[0].ID = strings.Repeat("a", 64)
+			c.UserPolicies[0].Name = strings.Repeat("界", 64)
+		}, true},
+		{"empty id", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].ID = "" }, false},
+		{"long id", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].ID = strings.Repeat("a", 65) }, false},
+		{"invalid id", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].ID = "a.b" }, false},
+		{"long name", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].Name = strings.Repeat("界", 65) }, false},
+		{"empty users", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].UserIDs = nil }, false},
+		{"nonpositive user", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].UserIDs = []int64{0} }, false},
+		{"duplicate user", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].UserIDs = []int64{101, 101} }, false},
+		{"exempt overlap", func(c *RefusalPenaltyConfig) { c.ExemptUserIDs = []int64{101} }, false},
+		{"duplicate id", func(c *RefusalPenaltyConfig) {
+			p := policy
+			p.UserIDs = []int64{102}
+			c.UserPolicies = append(c.UserPolicies, p)
+		}, false},
+		{"cross policy user", func(c *RefusalPenaltyConfig) {
+			p := policy
+			p.ID = "second"
+			c.UserPolicies = append(c.UserPolicies, p)
+		}, false},
+		{"maximum users", func(c *RefusalPenaltyConfig) {
+			c.UserPolicies[0].UserIDs = make([]int64, 1000)
+			for i := range c.UserPolicies[0].UserIDs {
+				c.UserPolicies[0].UserIDs[i] = int64(i + 1)
+			}
+		}, true},
+		{"too many users", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].UserIDs = make([]int64, 1001) }, false},
+		{"maximum policies", func(c *RefusalPenaltyConfig) {
+			c.UserPolicies = nil
+			for i := range 50 {
+				p := policy
+				p.ID = fmt.Sprintf("fictional_%d", i)
+				p.UserIDs = []int64{int64(i + 1)}
+				c.UserPolicies = append(c.UserPolicies, p)
+			}
+		}, true},
+		{"too many policies", func(c *RefusalPenaltyConfig) { c.UserPolicies = make([]RefusalUserPolicy, 51) }, false},
+		{"invalid rule", func(c *RefusalPenaltyConfig) { c.UserPolicies[0].CountWindowMinutes = 0 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultRefusalPenaltyConfig()
+			cfg.UserPolicies = []RefusalUserPolicy{policy}
+			tc.mutate(&cfg)
+			err := cfg.Validate()
+			require.Equal(t, tc.valid, err == nil, "%v", err)
+			if strings.Contains(tc.name, "overlap") || strings.Contains(tc.name, "duplicate user") || tc.name == "cross policy user" {
+				require.ErrorContains(t, err, "101")
+			}
+		})
 	}
 }

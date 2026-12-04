@@ -102,7 +102,8 @@ func (r *refusalPenaltyRepository) Observe(ctx context.Context, event service.Re
 		}
 		return tx.Commit()
 	}
-	since := now.Add(-time.Duration(cfg.CountWindowHours) * time.Hour)
+	policy := cfg.PolicyForUser(event.UserID)
+	since := now.Add(-time.Duration(policy.CountWindowMinutes) * time.Minute)
 	if countAfter.Valid && countAfter.Time.After(since) {
 		since = countAfter.Time
 	}
@@ -111,11 +112,11 @@ func (r *refusalPenaltyRepository) Observe(ctx context.Context, event service.Re
 		return err
 	}
 	strikes++
-	resetAt := now.Add(time.Duration(cfg.CountWindowHours) * time.Hour)
+	resetAt := now.Add(time.Duration(policy.CountWindowMinutes) * time.Minute)
 	if oldest.Valid {
-		resetAt = oldest.Time.Add(time.Duration(cfg.CountWindowHours) * time.Hour)
+		resetAt = oldest.Time.Add(time.Duration(policy.CountWindowMinutes) * time.Minute)
 	}
-	kind, duration := cfg.ActionForStrike(strikes)
+	kind, duration := policy.ActionForStrike(strikes)
 	if kind == "disable" {
 		event.ScopeType = "all"
 		event.ScopeID = nil
@@ -129,20 +130,17 @@ func (r *refusalPenaltyRepository) Observe(ctx context.Context, event service.Re
 		return err
 	}
 	if kind == "disable" {
-		if _, err = tx.ExecContext(ctx, `UPDATE users SET status='disabled', updated_at=NOW() WHERE id=$1`, event.UserID); err != nil {
-			return err
-		}
-		if err = revokeMCPGrants(ctx, tx, event.UserID, false, now); err != nil {
-			return err
-		}
+		resetAt = now.Add(duration)
+		countAfter = sql.NullTime{Time: resetAt, Valid: true}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE refusal_user_state SET strikes=$2, strike_reset_at=$3, disabled_by_penalty_id=$4 WHERE user_id=$1`, event.UserID, strikes, resetAt, nullableDisable(kind, penaltyID)); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE refusal_user_state SET strikes=$2, strike_reset_at=$3,
+        disabled_by_penalty_id=NULL, count_after=$4 WHERE user_id=$1`, event.UserID, strikes, resetAt, countAfter); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	r.changed(ctx, event.UserID, kind == "disable")
+	r.changed(ctx, event.UserID, false)
 	return nil
 }
 
@@ -151,11 +149,4 @@ func nullableRequestStart(t time.Time) any {
 		return nil
 	}
 	return t
-}
-
-func nullableDisable(kind string, id int64) any {
-	if kind == "disable" {
-		return id
-	}
-	return nil
 }

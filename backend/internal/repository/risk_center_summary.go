@@ -13,7 +13,7 @@ import (
 // The cutoff for a manual reset or an expired disable always takes
 // precedence over older events still inside the sliding window.
 const currentStrikePredicate = `e.counted AND e.created_at > GREATEST(
- NOW() - $2 * interval '1 hour', COALESCE(s.count_after,'-infinity'::timestamptz))`
+ NOW() - $2 * interval '1 minute', COALESCE(s.count_after,'-infinity'::timestamptz))`
 
 func (r *refusalPenaltyRepository) RefusalOverview(ctx context.Context, period string, window int) (json.RawMessage, error) {
 	tx, err := riskReadTx(ctx, r.db)
@@ -61,26 +61,29 @@ func (r *refusalPenaltyRepository) RefusalProfile(ctx context.Context, user int6
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	policy := cfg.PolicyForUser(user)
 	var strikes int
 	var reset *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT count(e.id),COALESCE(min(e.created_at)+$2 * interval '1 hour',s.count_after)
+	err = tx.QueryRowContext(ctx, `SELECT count(e.id),COALESCE(min(e.created_at)+$2 * interval '1 minute',s.count_after)
  FROM users u LEFT JOIN refusal_user_state s ON s.user_id=u.id
  LEFT JOIN refusal_events e ON e.user_id=u.id AND `+currentStrikePredicate+`
- WHERE u.id=$1 AND u.deleted_at IS NULL GROUP BY u.id,s.count_after`, user, cfg.CountWindowHours).Scan(&strikes, &reset)
+ WHERE u.id=$1 AND u.deleted_at IS NULL GROUP BY u.id,s.count_after`, user, policy.CountWindowMinutes).Scan(&strikes, &reset)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrUserNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	kind, duration := cfg.ActionForStrike(strikes + 1)
-	var minutes, hours *int
-	if kind == "block" {
-		n := int(duration / time.Minute)
-		minutes = &n
-	} else {
-		n := int(duration / time.Hour)
+	kind, duration := policy.ActionForStrike(strikes + 1)
+	durationMinutes := int(duration / time.Minute)
+	var hours *int
+	if kind == "disable" {
+		n := (durationMinutes + 59) / 60
 		hours = &n
+	}
+	policyJSON, err := json.Marshal(policy)
+	if err != nil {
+		return nil, err
 	}
 	// Older databases can lack the optional moderation log source. Preserve
 	// the profile shape and still surface errors reading an installed source.
@@ -100,15 +103,15 @@ func (r *refusalPenaltyRepository) RefusalProfile(ctx context.Context, user int6
  events AS (SELECT * FROM refusal_event_details WHERE user_id=$1 ORDER BY id DESC LIMIT 50),
  flagged AS (SELECT id,created_at,highest_category AS category,action FROM moderation WHERE flagged ORDER BY id DESC LIMIT 50)
  SELECT json_build_object(
- 'user',row_to_json(u),'current_strikes',$2::int,'window_hours',$3::int,'strike_reset_at',$4::timestamptz,
+ 'user',row_to_json(u),'current_strikes',$2::int,'window_minutes',$3::int,'window_hours',CEIL($3::numeric/60)::int,'policy',$8::json,'strike_reset_at',$4::timestamptz,
  'next_action',json_build_object('kind',$5::text,'duration_minutes',$6::int,'hours',$7::int),
  'active_penalties',(SELECT coalesce(json_agg(a ORDER BY id DESC),'[]') FROM active a),
  'recent_events',(SELECT coalesce(json_agg(e ORDER BY id DESC),'[]') FROM events e),
  'penalty_history',(SELECT coalesce(json_agg(h ORDER BY id DESC),'[]') FROM history h),
  'content_moderation',json_build_object(
-  'flagged_count_window',(SELECT count(*) FROM moderation WHERE flagged AND created_at>=NOW()-$3*interval '1 hour'),
+  'flagged_count_window',(SELECT count(*) FROM moderation WHERE flagged AND created_at>=NOW()-$3*interval '1 minute'),
   'auto_banned',u.status='disabled' AND EXISTS (SELECT 1 FROM moderation WHERE auto_banned)
    AND NOT EXISTS (SELECT 1 FROM refusal_user_state WHERE user_id=$1 AND disabled_by_penalty_id IS NOT NULL),
-  'recent_flagged',(SELECT coalesce(json_agg(f ORDER BY id DESC),'[]') FROM flagged f))) FROM profile u`, user, strikes, cfg.CountWindowHours, reset, kind, minutes, hours).Scan(&data)
+  'recent_flagged',(SELECT coalesce(json_agg(f ORDER BY id DESC),'[]') FROM flagged f))) FROM profile u`, user, strikes, policy.CountWindowMinutes, reset, kind, durationMinutes, hours, string(policyJSON)).Scan(&data)
 	return data, err
 }
