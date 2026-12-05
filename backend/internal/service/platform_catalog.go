@@ -4,6 +4,12 @@ import (
 	"sort"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
 // PlatformCatalog 是前端使用的平台清单：domain 平台清单加上多协议供应商的
@@ -107,4 +113,41 @@ func cloneProtocolRules(rules []ProtocolRule) []ProtocolRule {
 		out[i].Protocols = append([]string(nil), rule.Protocols...)
 	}
 	return out
+}
+
+// StaticPlatformModelIDs returns the gateway's concrete fallback catalogue.
+// Platforms without a shared catalogue must use account-specific sources.
+func StaticPlatformModelIDs(platform string) []string {
+	switch platform {
+	case PlatformOpenAI:
+		return openai.DefaultModelIDs()
+	case PlatformGemini:
+		ids := make([]string, 0, len(geminicli.DefaultModels))
+		for _, model := range geminicli.DefaultModels {
+			ids = append(ids, model.ID)
+		}
+		return ids
+	case PlatformAntigravity:
+		models := antigravity.DefaultModels()
+		ids := make([]string, 0, len(models))
+		for _, model := range models {
+			ids = append(ids, model.ID)
+		}
+		return ids
+	case PlatformAnthropic:
+		return claude.DefaultModelIDs()
+	case PlatformGrok:
+		return xai.DefaultModelIDs()
+	case PlatformOpenCodeGo:
+		return DefaultOpenCodeGoModelIDs()
+	case PlatformTypeSafe:
+		return []string{typesafe.JevLatestModel}
+	default:
+		return nil
+	}
+}
+
+// MiniMaxModelIDs is the local Codex list for MiniMax accounts.
+func MiniMaxModelIDs() []string {
+	return []string{"MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.5"}
 }

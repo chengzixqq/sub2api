@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import PlazaNavBar from '@/components/modelPlaza/PlazaNavBar.vue'
@@ -34,15 +34,25 @@ const data = ref<ModelPlazaResponse | null>(null)
 const loading = ref(true)
 const loadFailed = ref(false)
 
-onMounted(async () => {
+onMounted(() => {
   // 独立形态导航条需要站点名/Logo;有 __APP_CONFIG__ 注入时同步命中缓存。
   void appStore.fetchPublicSettings()
-  try {
-    data.value = await getModelPlaza()
-  } catch {
-    loadFailed.value = true
-  } finally {
-    loading.value = false
-  }
 })
+
+const viewerId = computed(() => authStore.isAuthenticated ? authStore.user?.id : null)
+watch(viewerId, async (_, __, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  data.value = null
+  loadFailed.value = false
+  loading.value = true
+  try {
+    const response = await getModelPlaza({ signal: controller.signal })
+    if (!controller.signal.aborted) data.value = response
+  } catch {
+    if (!controller.signal.aborted) loadFailed.value = true
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
 </script>

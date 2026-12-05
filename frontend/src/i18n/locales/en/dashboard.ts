@@ -748,6 +748,11 @@ export default {
       unitPerMillion: '$ / 1M tokens',
       perUnitRequest: '/ request',
       perUnitImage: '/ image',
+      perUnitSecond: '/ second',
+      perUnitVideo: '/ video',
+      videoByResolution: 'Video pricing',
+      routePrice: 'Route-dependent price ({number}/{count})',
+      perSecond: 'Per second',
       perRequest: 'Per request',
       perImage: 'Per image'
     },

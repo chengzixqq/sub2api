@@ -51,9 +51,11 @@ type TimePricingSchedule struct {
 // 单价由真实计费函数探针得出，与扣费同源；单档表示无阶梯。
 // Tiers 为标准时段单价；TimePricing 非 nil 时，落在时段内的请求整单再乘对应倍率。
 type ContextPricingSchedule struct {
-	Basis       ContextPricingBasis
-	Tiers       []ContextPricingTier
-	TimePricing *TimePricingSchedule
+	// Distinct image-token rates. Nil uses the corresponding text-token tier.
+	ImageInput, ImageOutput *float64
+	Basis                   ContextPricingBasis
+	Tiers                   []ContextPricingTier
+	TimePricing             *TimePricingSchedule
 }
 
 // ContextPricingScheduleInput 阶梯表查询输入。
@@ -64,6 +66,9 @@ type ContextPricingScheduleInput struct {
 	// Platform 为请求的具体平台（composite 分组传模型所属平台），
 	// 决定渠道定价查找与平台旧规则的适用。
 	Platform string
+	// A plaza quote can use the eligible account's extra context tiers and its
+	// subscription exemption. The official reference uses neither adjustment.
+	accountLongContext, exemptModelLongContext bool
 }
 
 var errContextPricingResolverRequired = errors.New("context pricing schedule: resolver is required")
@@ -104,6 +109,15 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 		return nil, nil
 	}
 
+	// Resolve allocated this result for this query. Account settings can
+	// enable tiers in addition to the group switch. A subscription exemption
+	// suppresses the model's catalogue ladder, preserving configured intervals.
+	if in.accountLongContext {
+		resolved.longContextPricingEnabled = true
+	}
+	if in.exemptModelLongContext && len(resolved.Intervals) == 0 {
+		resolved.longContextPricingEnabled = false
+	}
 	req := TokenCostRequest{
 		Ctx:            ctx,
 		Model:          in.Model,
@@ -132,7 +146,14 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 	tiers = mergeEqualContextTiers(tiers)
 	applyContextTierLabels(tiers, plan)
 
-	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved)}, nil
+	schedule := &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved)}
+	if base := resolved.BasePricing; base != nil {
+		schedule.ImageInput = nonZeroPtr(base.ImageInputPricePerToken)
+		if base.ImageOutputPriceExplicit || base.ImageOutputPricePerToken != 0 {
+			schedule.ImageOutput = new(base.ImageOutputPricePerToken)
+		}
+	}
+	return schedule, nil
 }
 
 // resolvedTimePricingSchedule 列出计费会生效的分时倍率时段。

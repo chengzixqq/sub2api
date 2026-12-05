@@ -66,6 +66,62 @@ function mountTable(
 }
 
 describe('PlazaModelPricingTable', () => {
+  it('shows each possible route price for one public model at the viewer’s rate', () => {
+    const first = tokenModel()
+    const second = tokenModel()
+    second.pricing!.input_price = 5e-6
+    const model = tokenModel({
+      name: 'team-model',
+      pricing: null,
+      price_options: [
+        { pricing: first.pricing, official_pricing: first.official_pricing },
+        { pricing: second.pricing, official_pricing: second.official_pricing }
+      ]
+    })
+    const wrapper = mountTable([model], 0.8, 0.25)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows.map(row => row.findAll('td')[1].text())).toEqual(['$0.75', '$1.25'])
+    for (const row of rows) {
+      expect(row.get('td').text()).toContain('team-model')
+      expect(row.get('td').text()).toContain('modelPlaza.table.routePrice')
+      expect(row.findAll('td')[4].text()).toBe('$3.00')
+    }
+    wrapper.unmount()
+  })
+
+  it('keeps a callable model with unavailable pricing distinguishable from a free model', () => {
+    const wrapper = mountTable([tokenModel({ name: 'unpriced', pricing: null, official_pricing: null })], 0)
+    const row = wrapper.get('tbody tr')
+    expect(row.get('td').text()).toContain('unpriced')
+    expect(row.text()).toContain('modelPlaza.detail.noPricing')
+    expect(row.text()).not.toContain('$0.00')
+    wrapper.unmount()
+  })
+
+  it('keeps multi-route video prices after token prices', () => {
+    const video = tokenModel({ name: 'zz-video', pricing: null, official_pricing: null })
+    video.price_options = [0.2, 0.3].map(price => ({
+      pricing: { ...tokenModel().pricing!, billing_mode: 'video', per_request_price: price },
+      official_pricing: null
+    }))
+    const token = tokenModel({ name: 'aa-chat', official_pricing: null })
+    const wrapper = mountTable([video, token], 1)
+    expect(wrapper.findAll('tbody tr').map(row => row.get('td .break-words').text()))
+      .toEqual(['aa-chat', 'zz-video', 'zz-video'])
+    wrapper.unmount()
+  })
+
+  it('shows separate image token prices at the personal rate, including free image output', () => {
+    const model = tokenModel()
+    model.pricing!.image_input_price = 8e-6
+    model.pricing!.image_output_price = 0
+    const wrapper = mountTable([model], 2, 0.25)
+    const cells = wrapper.get('tbody tr').findAll('td')
+    expect(cells[1].text()).toContain('$2.00')
+    expect(cells[2].text()).toContain('$0.00')
+    wrapper.unmount()
+  })
+
   it('copies the exact model ID from the clicked pricing row', async () => {
     const model = tokenModel({
       name: 'provider/Model-v2',
@@ -147,6 +203,35 @@ describe('PlazaModelPricingTable', () => {
     })
     expect(wrapper.text()).toContain('720p')
     expect(wrapper.text()).toContain('$1.00')
+    wrapper.unmount()
+  })
+
+  it('quotes mixed per-video and per-second resolution tiers at the applicable video rate', () => {
+    const model = tokenModel({ name: 'StudioVideo', official_pricing: null })
+    model.pricing!.billing_mode = 'video'
+    model.pricing!.intervals = [['480p', 0.12], ['720p', 0.4]].map(([label, price]) => ({
+      min_tokens: 0, max_tokens: null, tier_label: String(label), per_request_price: Number(price),
+      input_price: null, output_price: null, cache_write_price: null, cache_read_price: null
+    }))
+    const wrapper = mountTable([{ ...model, per_video_tiers: ['480p'] }], 1, 2, {
+      videoRateIndependent: true, videoRateMultiplier: 0.25
+    })
+    const prices = wrapper.get('td[colspan="3"]').findAll('.inline-flex')
+    expect(prices[0].text()).toContain('$0.03modelPlaza.table.perUnitVideo')
+    expect(prices[1].text()).toContain('$0.10modelPlaza.table.perUnitSecond')
+    expect(wrapper.get('tbody td').text()).toContain('modelPlaza.table.videoByResolution')
+    wrapper.unmount()
+  })
+
+  it('shows the per-second unit on a video price calculated with the user rate', () => {
+    const model = tokenModel({ name: 'grok-imagine-video', platform: 'grok', official_pricing: null })
+    model.pricing!.billing_mode = 'video'
+    model.pricing!.per_request_price = 0.2
+    const wrapper = mountTable([model], 0.5, 0.25)
+    const cells = wrapper.get('tbody tr').findAll('td')
+    expect(cells[0].text()).toContain('modelPlaza.table.perSecond')
+    expect(cells[1].text()).toContain('$0.05')
+    expect(cells[1].text()).toContain('modelPlaza.table.perUnitSecond')
     wrapper.unmount()
   })
 
@@ -727,6 +812,23 @@ describe('PlazaModelPricingTable 分时计价', () => {
       }
     })
   }
+
+  it.each([
+    { userRate: null, basePrice: '$4.00', periodPrice: '$0.40', periodRate: '0.04x' },
+    { userRate: 0.0025, basePrice: '$0.025', periodPrice: '$0.0025', periodRate: '0.00025x' },
+    { userRate: 0, basePrice: '$0.00', periodPrice: '$0.00', periodRate: '0x' }
+  ])('按生效倍率展示特殊单价和分时价格（用户倍率 $userRate）', ({ userRate, basePrice, periodPrice, periodRate }) => {
+    const model = timePricedModel()
+    model.pricing!.input_price = 10e-6
+    model.time_pricing!.periods = [{ start_time: '00:00', end_time: '06:00', multiplier: 0.1 }]
+    const wrapper = mountTable([model], 0.4, userRate)
+    const [base, period] = wrapper.findAll('tbody tr').map(row => row.findAll('td'))
+    expect(base[1].text()).toBe(basePrice)
+    expect(period[1].text()).toBe(periodPrice)
+    expect(period[7].text()).toBe(periodRate)
+    expect(period[4].text()).toBe('$3.00')
+    wrapper.unmount()
+  })
 
   it('有分时倍率的模型展开为标准行 + 每时段一行,时段行价格按倍率折算且倍率列显示生效倍率', () => {
     const wrapper = mountTable([timePricedModel()], 0.8)

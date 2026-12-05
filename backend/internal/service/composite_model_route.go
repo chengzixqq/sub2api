@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -37,6 +39,19 @@ type CompositeModelOwnership struct {
 	// handler：Anthropic / Gemini / Antigravity 的 OAuth 在那里有原生或兼容
 	// 转发，API Key 上游可能兼容多种格式，唯独这类凭据只能走 OpenAI 网关。
 	OpenAIGatewayOAuthClaimed bool
+}
+
+// addClaim accumulates exact account claims independently of account health or viewer.
+func (o *CompositeModelOwnership) addClaim(account *Account) {
+	o.OpenAIGatewayOAuthClaimed = o.OpenAIGatewayOAuthClaimed || (account.IsOAuth() && domain.UsesOpenAIGateway(account.Platform))
+	if o.Ambiguous {
+		return
+	}
+	if o.Matched && o.TargetPlatform != account.Platform {
+		o.TargetPlatform, o.Matched, o.Ambiguous = "", false, true
+		return
+	}
+	o.TargetPlatform, o.Matched = account.Platform, true
 }
 
 type CompositeModelOwnershipResolver func(context.Context, int64, string) (CompositeModelOwnership, error)

@@ -43,8 +43,8 @@ func (c ModelCatalog) AnthropicLongContextVariants(group *Group, models []string
 			if snapshot == nil || (len(routedAccountIDs) > 0 && !slices.Contains(routedAccountIDs, account.ID)) || !account.IsModelSupported(model) {
 				continue
 			}
-			target := strings.TrimSpace(account.GetMappedModel(model))
-			if snapshot.Models[target].ContextWindow >= 900_000 {
+			target := account.GetMappedModel(model)
+			if snapshot.supportsAnthropicLongContext(target) {
 				variants = append(variants, model+claudeCodeLongContextModelSuffix)
 				seen[variantKey] = true
 				break
@@ -52,4 +52,8 @@ func (c ModelCatalog) AnthropicLongContextVariants(group *Group, models []string
 		}
 	}
 	return variants
+}
+
+func (snapshot *UpstreamModelMetadataSnapshot) supportsAnthropicLongContext(target string) bool {
+	return snapshot != nil && snapshot.Models[strings.TrimSpace(target)].ContextWindow >= 900_000
 }

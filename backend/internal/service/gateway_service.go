@@ -1745,23 +1745,11 @@ func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, gro
 		return CompositeModelOwnership{}, err
 	}
 
-	platforms := make(map[string]struct{})
 	ownership := CompositeModelOwnership{}
 	for _, account := range accounts {
 		if explicitModelMappingClaims(account, model) {
-			platforms[account.Platform] = struct{}{}
-			ownership.OpenAIGatewayOAuthClaimed = ownership.OpenAIGatewayOAuthClaimed ||
-				(account.IsOAuth() && domain.UsesOpenAIGateway(account.Platform))
+			ownership.addClaim(&account)
 		}
-	}
-
-	if len(platforms) == 1 {
-		for platform := range platforms {
-			ownership.TargetPlatform = platform
-		}
-		ownership.Matched = true
-	} else if len(platforms) > 1 {
-		ownership.Ambiguous = true
 	}
 
 	if s.modelsListCache != nil {

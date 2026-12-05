@@ -58,7 +58,7 @@
       </thead>
       <tbody>
         <tr
-          v-for="{ model: m, period, key } in rows"
+          v-for="{ model: m, period, routeLabel, key } in rows"
           :key="key"
           class="border-b border-gray-100 transition-colors last:border-b-0 hover:bg-gray-50/70 dark:border-dark-800 dark:hover:bg-dark-800/50"
         >
@@ -88,6 +88,10 @@
                 }}</span>
                 {{ formatTimeWindow(period) }}
               </span>
+              <span
+                v-if="routeLabel"
+                class="text-xs text-gray-500 dark:text-dark-400"
+              >{{ routeLabel }}</span>
               <span
                 v-if="platform && m.platform !== platform"
                 :class="[
@@ -123,7 +127,10 @@
           </td>
 
           <!-- token 计费:输入 / 输出 / 缓存(写/读),有阶梯时每档一行;档位标签只放输入列,其余列按行对齐 -->
-          <template v-if="billingMode(m) === BILLING_MODE_TOKEN">
+          <td v-if="!m.pricing" colspan="3" class="pz-cell px-3 py-2.5 text-xs text-gray-500 dark:text-dark-400">
+            {{ t('modelPlaza.detail.noPricing') }}
+          </td>
+          <template v-else-if="billingMode(m) === BILLING_MODE_TOKEN">
             <td class="pz-cell px-3 py-2.5 align-middle font-mono font-semibold text-gray-900 dark:text-gray-50">
               <template v-if="tokenIntervals(m).length">
                 <div
@@ -136,6 +143,10 @@
                 </div>
               </template>
               <template v-else>{{ paidPerMillion(m.pricing?.input_price, period) }}</template>
+              <div v-if="m.pricing.image_input_price" class="whitespace-nowrap text-xs leading-5">
+                <span class="mr-1 font-sans font-normal text-gray-500">{{ t('availableChannels.pricing.imageInputPrice') }}</span>
+                {{ paidPerMillion(m.pricing.image_input_price, period) }}
+              </div>
             </td>
             <td class="pz-cell px-3 py-2.5 align-middle font-mono font-semibold text-gray-900 dark:text-gray-50">
               <template v-if="tokenIntervals(m).length">
@@ -149,6 +160,10 @@
                 </div>
               </template>
               <template v-else>{{ paidPerMillion(m.pricing?.output_price, period) }}</template>
+              <div v-if="m.pricing.image_output_price != null" class="whitespace-nowrap text-xs leading-5">
+                <span class="mr-1 font-sans font-normal text-gray-500">{{ t('availableChannels.pricing.imageOutputPrice') }}</span>
+                {{ paidPerMillion(m.pricing.image_output_price, period) }}
+              </div>
             </td>
             <td class="pz-cell px-3 py-2.5 align-middle">
               <template v-if="hasTierCachePricing(tokenIntervals(m))">
@@ -212,7 +227,7 @@
                 >
                   <span class="font-sans text-gray-400 dark:text-dark-500">{{ tierLabel(iv) }}</span>
                   {{ paidRequestPrice(m, iv.per_request_price)
-                  }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
+                  }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m, iv.tier_label) }}</span>
                 </span>
               </div>
               <template v-else-if="m.pricing?.per_request_price != null">
@@ -309,7 +324,7 @@
               v-if="period"
               class="font-bold text-primary-600 dark:text-primary-400"
               :title="t('modelPlaza.table.timePricingRateHint', { rate: effectiveRate, multiplier: period.multiplier })"
-              >{{ periodRate(period) }}x</span
+              >{{ Number(effectiveTokenRate(period).toFixed(6)) }}x</span
             >
             <span
               v-else-if="usesIndependentMediaRate(m)"
@@ -342,7 +357,7 @@ import {
   REASONING_EFFORT_LEVELS,
   type BillingMode
 } from '@/constants/channel'
-import type { PlazaModel, PlazaTimePricingPeriod } from '@/api/modelPlaza'
+import type { PlazaModel, PlazaPriceQuote, PlazaTimePricingPeriod } from '@/api/modelPlaza'
 import type { UserPricingInterval } from '@/api/channels'
 
 function reasoningEffortMultipliers(model: PlazaModel): [string, number][] {
@@ -394,11 +409,13 @@ const PER_MILLION = 1_000_000
  */
 const sortedModels = computed(() => {
   return [...props.models].sort((a, b) => {
-    const ta = billingMode(a) === BILLING_MODE_TOKEN
-    const tb = billingMode(b) === BILLING_MODE_TOKEN
+    const quoteA = a.price_options?.[0] ?? a
+    const quoteB = b.price_options?.[0] ?? b
+    const ta = billingMode(quoteA) === BILLING_MODE_TOKEN
+    const tb = billingMode(quoteB) === BILLING_MODE_TOKEN
     if (ta !== tb) return ta ? -1 : 1
-    const pa = a.official_pricing?.output_price ?? null
-    const pb = b.official_pricing?.output_price ?? null
+    const pa = quoteA.official_pricing?.output_price ?? null
+    const pb = quoteB.official_pricing?.output_price ?? null
     if (pa != null && pb != null && pa !== pb) return pb - pa
     if (pa != null && pb == null) return -1
     if (pa == null && pb != null) return 1
@@ -411,11 +428,13 @@ const hasCustomRate = computed(
   () => props.userRateMultiplier != null && props.userRateMultiplier !== props.rateMultiplier
 )
 
-function billingMode(m: PlazaModel): BillingMode {
+function billingMode(m: PlazaPriceQuote): BillingMode {
   return (m.pricing?.billing_mode || BILLING_MODE_TOKEN) as BillingMode
 }
 
 function billingModeLabel(m: PlazaModel): string {
+  if (m.per_video_tiers?.length) return t('modelPlaza.table.videoByResolution')
+  if (billingMode(m) === BILLING_MODE_VIDEO) return t('modelPlaza.table.perSecond')
   return billingMode(m) === BILLING_MODE_IMAGE
     ? t('modelPlaza.table.perImage')
     : t('modelPlaza.table.perRequest')
@@ -428,31 +447,31 @@ const MIN_DECIMALS = 2
 interface PlazaRow {
   model: PlazaModel
   period: PlazaTimePricingPeriod | null
+  routeLabel: string
   key: string
 }
 
 const rows = computed<PlazaRow[]>(() =>
-  sortedModels.value.flatMap((m) => {
-    const base: PlazaRow = { model: m, period: null, key: `${m.platform}:${m.name}` }
-    const periodRows = timePeriods(m).map<PlazaRow>((p, idx) => ({
-      model: m,
-      period: p,
-      key: `${m.platform}:${m.name}:${idx}`
-    }))
-    return [base, ...periodRows]
-  })
+  sortedModels.value.flatMap((entry) =>
+    (entry.price_options ?? [entry]).flatMap((quote, index, quotes) => {
+      const model = { ...quote, name: entry.name, platform: entry.platform }
+      const routeLabel = quotes.length > 1 ? t('modelPlaza.table.routePrice', { number: index + 1, count: quotes.length }) : ''
+      const key = `${model.platform}:${model.name}:${index}`
+      const base: PlazaRow = { model, routeLabel, key, period: null }
+      return [base, ...timePeriods(model).map((period, idx) => ({ ...base, key: `${key}:${idx}`, period }))]
+    })
+  )
 )
 
-/** 时段行的生效倍率 = 生效倍率 × 时段倍率(去掉浮点噪声)。 */
-function periodRate(period: PlazaTimePricingPeriod): number {
-  return Math.round(effectiveRate.value * period.multiplier * 1000) / 1000
+/** 分组或专属倍率最多四位小数，时段倍率最多两位；价格计算保留完整乘积。 */
+function effectiveTokenRate(period: PlazaTimePricingPeriod | null): number {
+  return effectiveRate.value * (period?.multiplier ?? 1)
 }
 
 /** 实付价 = 渠道单价 × 生效倍率(时段行再乘时段倍率),按 $/1M token 展示。 */
 function paidPerMillion(value: number | null | undefined, period: PlazaTimePricingPeriod | null = null): string {
   if (value == null) return '-'
-  const rate = period ? periodRate(period) : effectiveRate.value
-  return formatScaled(value * rate, PER_MILLION, MIN_DECIMALS)
+  return formatScaled(value * effectiveTokenRate(period), PER_MILLION, MIN_DECIMALS)
 }
 
 /** 图片和视频分别使用对应的独立倍率开关。 */
@@ -483,8 +502,10 @@ function official(value: number | null | undefined): string {
   return formatScaled(value, PER_MILLION, MIN_DECIMALS)
 }
 
-/** 非 token 计费的单位后缀:按图片 → “/ 张”,按次 → “/ 次”。 */
-function perUnitSuffix(m: PlazaModel): string {
+/** 非 token 计费的单价单位。 */
+function perUnitSuffix(m: PlazaModel, tier?: string): string {
+  if (tier && m.per_video_tiers?.includes(tier)) return t('modelPlaza.table.perUnitVideo')
+  if (billingMode(m) === BILLING_MODE_VIDEO) return t('modelPlaza.table.perUnitSecond')
   return billingMode(m) === BILLING_MODE_IMAGE
     ? t('modelPlaza.table.perUnitImage')
     : t('modelPlaza.table.perUnitRequest')

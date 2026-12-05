@@ -728,6 +728,7 @@ export default {
     table: {
       model: '模型',
       copyModelId: '复制模型 ID {model}',
+      routePrice: '按实际线路计价（{number}/{count}）',
       input: '输入',
       output: '输出',
       cache: '缓存',
@@ -752,6 +753,10 @@ export default {
       unitPerMillion: '$ / 1M token',
       perUnitRequest: '/ 次',
       perUnitImage: '/ 张',
+      perUnitSecond: '/ 秒',
+      perUnitVideo: '/ 条视频',
+      videoByResolution: '视频计费',
+      perSecond: '按秒计费',
       perRequest: '按次计费',
       perImage: '按图片计费'
     },

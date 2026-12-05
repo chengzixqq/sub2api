@@ -1,7 +1,8 @@
 package handler
 
 import (
-	"log/slog"
+	"reflect"
+	"slices"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -65,14 +66,20 @@ type modelPlazaTimePricing struct {
 
 // modelPlazaModel 广场模型条目：实收口径展示定价（白名单形态）+ 官方参考价。
 type modelPlazaModel struct {
-	Name            string                     `json:"name"`
-	Platform        string                     `json:"platform"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+	modelPlazaQuote
+	PriceOptions []modelPlazaQuote `json:"price_options,omitempty"`
+}
+
+type modelPlazaQuote struct {
 	Pricing         *userSupportedModelPricing `json:"pricing"`
 	OfficialPricing *modelPlazaOfficialPricing `json:"official_pricing"`
 	// LongContextBasis 多档时的计价基准："whole_request"（整单按档）| "marginal"（仅超出部分）。
 	LongContextBasis string `json:"long_context_basis,omitempty"`
 	// TimePricing 分时倍率时段，落在时段内的请求整单乘倍率；无分时省略。
-	TimePricing *modelPlazaTimePricing `json:"time_pricing,omitempty"`
+	TimePricing   *modelPlazaTimePricing `json:"time_pricing,omitempty"`
+	PerVideoTiers []string               `json:"per_video_tiers,omitempty"`
 }
 
 // modelPlazaGroup 广场分组条目（白名单字段）。
@@ -95,7 +102,7 @@ type modelPlazaGroup struct {
 	ImageRateMultiplier  float64 `json:"image_rate_multiplier"`
 	VideoRateIndependent bool    `json:"video_rate_independent"`
 	VideoRateMultiplier  float64 `json:"video_rate_multiplier"`
-	// 分组是否启用长上下文阶梯计费；关闭时模型实付列只展示最低档/基础价。
+	// 分组级长上下文开关。各线路实际生效的档位由对应报价给出。
 	LongContextPricingEnabled bool              `json:"long_context_pricing_enabled"`
 	Models                    []modelPlazaModel `json:"models"`
 }
@@ -109,6 +116,11 @@ type modelPlazaResponse struct {
 // Get 返回模型广场数据。
 // GET /api/v1/model-plaza
 func (h *ModelPlazaHandler) Get(c *gin.Context) {
+	// A response can contain private account aliases and negotiated prices.
+	// Preserve Vary headers installed by CORS.
+	c.Header("Cache-Control", "private, no-store")
+	c.Writer.Header().Add("Vary", "Authorization")
+	c.Writer.Header().Add("Vary", "Accept-Language")
 	if h.settingService == nil {
 		response.NotFound(c, "Model plaza is not enabled")
 		return
@@ -125,65 +137,33 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 		return
 	}
 
-	groups, err := h.plazaService.ListGroups(c.Request.Context())
+	ctx := c.Request.Context()
+	var viewer service.PlazaViewer
+	var userRates map[int64]float64
+	if authed {
+		viewer.UserID = subject.UserID
+		var err error
+		viewer.AllowedGroups, viewer.RestrictPublicGroups, err = h.apiKeyService.GetUserGroupVisibility(ctx, viewer.UserID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		userRates, err = h.apiKeyService.GetUserGroupRates(ctx, viewer.UserID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+	groups, err := h.plazaService.ListGroups(ctx, viewer)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-
-	// allowedGroups == nil 表示匿名；登录用户恒为非 nil（可能为空集合）。
-	var allowedGroups map[int64]struct{}
-	var restrictPublicGroups bool
-	var userRates map[int64]float64
-	if authed {
-		allowedGroups, restrictPublicGroups, err = h.apiKeyService.GetUserGroupVisibility(c.Request.Context(), subject.UserID)
-		if err != nil {
-			// 可见性数据拿不到时不能静默降级成匿名视图（会错漏专属分组），直接报错。
-			response.ErrorFrom(c, err)
-			return
-		}
-		userRates, err = h.apiKeyService.GetUserGroupRates(c.Request.Context(), subject.UserID)
-		if err != nil {
-			// 专属倍率仅是展示增强，失败降级为分组默认倍率。
-			slog.Warn("model_plaza_user_rates_failed", "error", err, "user_id", subject.UserID)
-			userRates = nil
-		}
-	}
-
-	visible := filterPlazaVisibleGroups(groups, allowedGroups, restrictPublicGroups)
-
-	// 广场可匿名访问，分组文案随请求语言变化，提示中间缓存按语言区分。
-	// 追加而非覆盖：CORS 中间件已为具体来源写入 Vary: Origin。
-	c.Writer.Header().Add("Vary", "Accept-Language")
-	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"))
+	out := toLocalizedModelPlazaGroups(groups, userRates, c.GetHeader("Accept-Language"))
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
 		Groups:      out,
 	})
-}
-
-// filterPlazaVisibleGroups 按登录态裁剪分组可见性。
-// allowedGroups == nil 表示匿名（仅非专属）；非 nil 包含普通授权及有效订阅分组。
-// restrictPublicGroups 为 true 时，公开分组也必须落在 allowedGroups 内，否则用户会
-// 在广场看到自己实际绑定不了的分组。
-func filterPlazaVisibleGroups(
-	groups []service.PlazaGroup,
-	allowedGroups map[int64]struct{},
-	restrictPublicGroups bool,
-) []service.PlazaGroup {
-	visible := make([]service.PlazaGroup, 0, len(groups))
-	for _, g := range groups {
-		if g.IsExclusive || (restrictPublicGroups && allowedGroups != nil) {
-			if allowedGroups == nil {
-				continue
-			}
-			if _, ok := allowedGroups[g.ID]; !ok {
-				continue
-			}
-		}
-		visible = append(visible, g)
-	}
-	return visible
 }
 
 // toLocalizedModelPlazaGroups 转换可见分组，并把名称与描述换成请求首选语言的版本。
@@ -199,18 +179,6 @@ func toLocalizedModelPlazaGroups(visible []service.PlazaGroup, userRates map[int
 
 // toModelPlazaGroupDTO 将 service 层广场分组映射为白名单 DTO,并合并用户专属倍率。
 func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) modelPlazaGroup {
-	models := make([]modelPlazaModel, 0, len(g.Models))
-	for i := range g.Models {
-		m := &g.Models[i]
-		models = append(models, modelPlazaModel{
-			Name:             m.Name,
-			Platform:         m.Platform,
-			Pricing:          toUserPricing(m.Pricing),
-			OfficialPricing:  toModelPlazaOfficialPricing(m.OfficialPricing),
-			LongContextBasis: string(m.LongContextBasis),
-			TimePricing:      toModelPlazaTimePricing(m.TimePricing),
-		})
-	}
 	dto := modelPlazaGroup{
 		ID:                        g.ID,
 		Name:                      g.Name,
@@ -228,12 +196,43 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 		VideoRateIndependent:      g.VideoRateIndependent,
 		VideoRateMultiplier:       g.VideoRateMultiplier,
 		LongContextPricingEnabled: g.LongContextPricingEnabled,
-		Models:                    models,
+		Models:                    toModelPlazaModels(g.Models),
 	}
 	if rate, ok := userRates[g.ID]; ok {
 		dto.UserRateMultiplier = &rate
 	}
 	return dto
+}
+
+// ListGroups orders quotes by public ID and platform. Compare only public
+// fields so different internal cards with the same prices share one option.
+func toModelPlazaModels(src []service.PlazaModel) []modelPlazaModel {
+	models := make([]modelPlazaModel, 0, len(src))
+	for len(src) > 0 {
+		model := modelPlazaModel{Name: src[0].Name, Platform: src[0].Platform}
+		var quotes []modelPlazaQuote
+		for len(src) > 0 && src[0].Name == model.Name && src[0].Platform == model.Platform {
+			m := &src[0]
+			quote := modelPlazaQuote{
+				Pricing:          toUserPricing(m.Pricing),
+				OfficialPricing:  toModelPlazaOfficialPricing(m.OfficialPricing),
+				LongContextBasis: string(m.LongContextBasis),
+				TimePricing:      toModelPlazaTimePricing(m.TimePricing),
+				PerVideoTiers:    m.PerVideoTiers,
+			}
+			if !slices.ContainsFunc(quotes, func(other modelPlazaQuote) bool { return reflect.DeepEqual(other, quote) }) {
+				quotes = append(quotes, quote)
+			}
+			src = src[1:]
+		}
+		if len(quotes) == 1 {
+			model.modelPlazaQuote = quotes[0]
+		} else {
+			model.PriceOptions = quotes
+		}
+		models = append(models, model)
+	}
+	return models
 }
 
 // toModelPlazaTimePricing 转换分时倍率；nil 透传（JSON 省略）。

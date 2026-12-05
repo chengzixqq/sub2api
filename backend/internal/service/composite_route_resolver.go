@@ -138,45 +138,40 @@ func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, mod
 			if _, detectable := DetectModelPlatform(model); !detectable {
 				return decision, fmt.Errorf("resolve account model ownership: %w", err)
 			}
-		} else if ownership.Ambiguous {
-			decision.Reason = CompositeRouteReasonAmbiguous
-			// 未解析的请求由下游 handler 按模型名前缀兜底选平台；只有兜底落在
-			// OpenAI 网关族时，OpenAI 网关 OAuth 声明方才会被误送进 Anthropic 管线。
-			if guessed, ok := DetectModelPlatform(model); ok && ownership.OpenAIGatewayOAuthClaimed && domain.UsesOpenAIGateway(guessed) {
-				decision.Reason = CompositeRouteReasonOAuthAmbiguous
-			}
-			return decision, nil
-		} else if ownership.Matched {
-			platform := strings.TrimSpace(ownership.TargetPlatform)
-			if !isConcreteRequestPlatform(platform) {
-				decision.Reason = "account model ownership has no concrete target platform"
-				return decision, nil
-			}
-			return CompositeRouteDecision{
-				Matched:        true,
-				Source:         CompositeRouteSourceAccount,
-				GroupID:        groupID,
-				PublicModel:    model,
-				TargetPlatform: platform,
-				UpstreamModel:  model,
-				Endpoint:       endpoint,
-			}, nil
+		} else {
+			return compositeFallbackDecision(decision, ownership), nil
 		}
+	}
+	return compositeFallbackDecision(decision, CompositeModelOwnership{}), nil
+}
+
+func compositeFallbackDecision(decision CompositeRouteDecision, ownership CompositeModelOwnership) CompositeRouteDecision {
+	model := decision.PublicModel
+	if ownership.Ambiguous {
+		decision.Reason = CompositeRouteReasonAmbiguous
+		if guessed, ok := DetectModelPlatform(model); ok && ownership.OpenAIGatewayOAuthClaimed && domain.UsesOpenAIGateway(guessed) {
+			decision.Reason = CompositeRouteReasonOAuthAmbiguous
+		}
+		return decision
+	}
+	if ownership.Matched {
+		platform := strings.TrimSpace(ownership.TargetPlatform)
+		if !isConcreteRequestPlatform(platform) {
+			decision.Reason = "account model ownership has no concrete target platform"
+			return decision
+		}
+		decision.Matched, decision.Source = true, CompositeRouteSourceAccount
+		decision.TargetPlatform, decision.UpstreamModel = platform, model
+		return decision
 	}
 
 	if platform, ok := DetectModelPlatform(model); ok {
-		return CompositeRouteDecision{
-			Matched:        true,
-			Source:         CompositeRouteSourceDetector,
-			GroupID:        groupID,
-			PublicModel:    model,
-			TargetPlatform: platform,
-			UpstreamModel:  model,
-			Endpoint:       endpoint,
-		}, nil
+		decision.Matched, decision.Source = true, CompositeRouteSourceDetector
+		decision.TargetPlatform, decision.UpstreamModel = platform, model
+		return decision
 	}
 	decision.Reason = "no explicit route or built-in detector match"
-	return decision, nil
+	return decision
 }
 
 func matchCompositeRoute(routes []CompositeModelRoute, model, endpoint string) (CompositeModelRoute, bool) {

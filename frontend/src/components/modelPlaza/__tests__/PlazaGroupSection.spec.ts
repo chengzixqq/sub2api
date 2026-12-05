@@ -110,6 +110,16 @@ describe('PlazaGroupSection 长上下文说明', () => {
     expect(wrapper.text()).not.toContain(NOTE)
   })
 
+  it('某条可用线路有实付阶梯时不将整组标为基础档计费', () => {
+    const flat = ladderModel(2)
+    const tiered = ladderModel(2)
+    tiered.pricing!.intervals = tiered.official_pricing!.intervals!
+    const model = { ...flat, price_options: [flat, tiered] }
+    const wrapper = mountSection(group({ long_context_pricing_enabled: false, models: [model] }))
+    expect(wrapper.text()).not.toContain(NOTE)
+    wrapper.unmount()
+  })
+
   it('分组关闭但没有官方阶梯模型时不显示', () => {
     const wrapper = mountSection(
       group({ long_context_pricing_enabled: false, models: [ladderModel(1)] })

@@ -5,18 +5,36 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
-// newPlazaService 构造 ListGroups 测试用的 ModelPlazaService（不接计费服务：展示定价原样透传）。
-func newPlazaService(channels []Channel, groups []Group, pricing *PricingService) *ModelPlazaService {
-	repo := &mockChannelRepository{
-		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
+func plazaMappedAccount(groupID int64, platform string, names ...string) Account {
+	mapping := make(map[string]any, len(names))
+	for _, name := range names {
+		mapping[name] = name
 	}
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, pricing, nil, nil)
+	return plazaAccount(0, groupID, platform, mapping)
+}
+
+func newPlazaService(channels []Channel, groups []Group, pricing *PricingService, accounts ...Account) *ModelPlazaService {
+	platforms := map[int64]string{}
+	repo := &plazaAccountRecords{accounts: map[int64][]Account{}}
+	for _, g := range groups {
+		platforms[g.ID] = g.Platform
+		repo.accounts[g.ID] = nil
+	}
+	for i, account := range accounts {
+		account.ID = int64(i + 1)
+		gid := account.GroupIDs[0]
+		repo.accounts[gid] = append(repo.accounts[gid], account)
+	}
+	cs := NewChannelService(plazaChannelRecords{channels: channels, platforms: platforms}, nil, nil, pricing, nil)
+	resolver := NewModelPricingResolver(cs, nil)
+	return NewModelPlazaService(plazaGroupRecords{groups: groups}, repo, plazaRouteRecords{}, resolver, &OpenAIGatewayService{resolver: resolver})
 }
 
 func plazaPricedChannel(id int64, name string, groupIDs []int64, platform string, models ...string) Channel {
@@ -45,8 +63,8 @@ func TestListPlazaGroups_GroupCentricAggregation(t *testing.T) {
 		{ID: 10, Name: "g-main", Description: "desc", Platform: "anthropic", RateMultiplier: 1},
 		{ID: 20, Name: "g-empty", Platform: "anthropic", RateMultiplier: 0.5},
 	}
-	svc := newPlazaService(channels, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-opus", "claude-sonnet"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1, "无模型的分组不应返回")
 	require.Equal(t, int64(10), out[0].ID)
@@ -59,34 +77,23 @@ func TestListPlazaGroups_GroupCentricAggregation(t *testing.T) {
 
 func TestListPlazaGroups_Fable51HasNoImplicitReasoningMultiplier(t *testing.T) {
 	ch := plazaPricedChannel(1, "ch", []int64{10}, "anthropic", "claude-fable-5-1")
-	svc := newPlazaService([]Channel{ch}, []Group{{ID: 10, Platform: "anthropic"}}, nil)
-	groups, err := svc.ListGroups(context.Background())
+	svc := newPlazaService([]Channel{ch}, []Group{{ID: 10, Platform: "anthropic"}}, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-fable-5-1"))
+	groups, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
 	require.Len(t, groups[0].Models, 1)
 	require.Empty(t, groups[0].Models[0].Pricing.ReasoningEffortMultipliers)
 }
 
-func TestListPlazaGroups_DedupFirstWinsWithPricingUpgrade(t *testing.T) {
-	// 同名模型:先见者胜;仅当已存条目无定价而新条目有定价时升级替换。
-	unpriced := Channel{
-		ID: 1, Name: "alpha", Status: StatusActive, GroupIDs: []int64{10},
-		// mapping-only → SupportedModels 产出无定价条目
-		ModelMapping: map[string]map[string]string{
-			"anthropic": {"claude-sonnet": "claude-sonnet"},
-		},
-	}
-	priced := plazaPricedChannel(2, "beta", []int64{10}, "anthropic", "claude-sonnet")
-	groups := []Group{{ID: 10, Name: "g", Platform: "anthropic", RateMultiplier: 1}}
-
-	// alpha(无价)按名称序先于 beta(有价):先见者无价,应被有价条目升级。
-	svc := newPlazaService([]Channel{priced, unpriced}, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+func TestListPlazaGroups_MultipleAccountsExposeOnePricedModel(t *testing.T) {
+	groups := []Group{{ID: 10, Platform: PlatformAnthropic}}
+	ch := plazaPricedChannel(2, "priced", []int64{10}, PlatformAnthropic, "claude-sonnet")
+	acc := plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet")
+	out, err := newPlazaService([]Channel{ch}, groups, nil, acc, acc).ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Len(t, out[0].Models, 1)
-	require.NotNil(t, out[0].Models[0].Pricing, "无价条目应被有价条目升级")
-	require.NotNil(t, out[0].Models[0].Pricing.InputPrice)
+	require.Equal(t, 3e-6, *out[0].Models[0].Pricing.InputPrice)
 }
 
 func TestListPlazaGroups_PlatformIsolation(t *testing.T) {
@@ -102,8 +109,8 @@ func TestListPlazaGroups_PlatformIsolation(t *testing.T) {
 		{ID: 10, Name: "g-claude", Platform: "anthropic", RateMultiplier: 1},
 		{ID: 20, Name: "g-gpt", Platform: "openai", RateMultiplier: 1},
 	}
-	svc := newPlazaService([]Channel{ch}, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaService([]Channel{ch}, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet"), plazaMappedAccount(20, PlatformOpenAI, "gpt-5"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 2)
 	byName := map[string][]PlazaModel{}
@@ -131,7 +138,12 @@ func TestListPlazaGroups_CompositeIncludesConfiguredConcretePlatforms(t *testing
 	}
 	groups := []Group{{ID: 10, Name: "composite", Platform: PlatformComposite, RateMultiplier: 1}}
 
-	out, err := newPlazaService([]Channel{ch}, groups, nil).ListGroups(context.Background())
+	svc := newPlazaService([]Channel{ch}, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "shared-model"), plazaMappedAccount(10, PlatformOpenAI, "shared-model"))
+	svc.routeRepo = plazaRouteRecords{routes: []CompositeModelRoute{
+		{GroupID: 10, PublicModel: "shared-model", TargetPlatform: PlatformAnthropic, Endpoint: CompositeRouteEndpointMessages, Enabled: true},
+		{GroupID: 10, PublicModel: "shared-model", TargetPlatform: PlatformOpenAI, Endpoint: CompositeRouteEndpointResponses, Enabled: true},
+	}}
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 
 	require.NoError(t, err)
 	require.Len(t, out, 1)
@@ -155,7 +167,7 @@ func TestListPlazaGroups_CompositeAndOrdinaryGroupsDoNotLeakPlatforms(t *testing
 		{ID: 20, Name: "composite", Platform: PlatformComposite, RateMultiplier: 1},
 	}
 
-	out, err := newPlazaService([]Channel{ch}, groups, nil).ListGroups(context.Background())
+	out, err := newPlazaService([]Channel{ch}, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet"), plazaMappedAccount(20, PlatformAnthropic, "claude-sonnet"), plazaMappedAccount(20, PlatformOpenAI, "gpt-5")).ListGroups(context.Background(), PlazaViewer{})
 
 	require.NoError(t, err)
 	require.Len(t, out, 2)
@@ -183,7 +195,7 @@ func TestListPlazaGroups_InactiveChannelSkipped(t *testing.T) {
 	inactive.Status = "inactive"
 	groups := []Group{{ID: 10, Name: "g", Platform: "anthropic", RateMultiplier: 1}}
 	svc := newPlazaService([]Channel{inactive}, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Empty(t, out)
 }
@@ -197,8 +209,8 @@ func TestListPlazaGroups_SortedByRateMultiplierAsc(t *testing.T) {
 		{ID: 20, Name: "a-standard", Platform: "anthropic", RateMultiplier: 1},
 		{ID: 30, Name: "cheap", Platform: "anthropic", RateMultiplier: 0.5},
 	}
-	svc := newPlazaService(channels, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet"), plazaMappedAccount(20, PlatformAnthropic, "claude-sonnet"), plazaMappedAccount(30, PlatformAnthropic, "claude-sonnet"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 3)
 	require.Equal(t, "cheap", out[0].Name, "倍率低者在前")
@@ -222,11 +234,11 @@ func TestListPlazaGroups_OfficialPricingFill(t *testing.T) {
 		plazaPricedChannel(1, "ch", []int64{10}, "anthropic", "claude-sonnet", "unknown-model", "token-absent"),
 	}
 	groups := []Group{{ID: 10, Name: "g", Platform: "anthropic", RateMultiplier: 1}}
-	svc := newPlazaService(channels, groups, pricingSvc)
+	svc := newPlazaService(channels, groups, pricingSvc, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet", "unknown-model", "token-absent"))
 	// 官方价与计费同源：需要计费服务与解析器（官方参考不查渠道，解析器无需渠道服务）。
 	svc.billingService = NewBillingService(&config.Config{}, pricingSvc)
-	svc.resolver = NewModelPricingResolver(nil, svc.billingService)
-	out, err := svc.ListGroups(context.Background())
+	svc.resolver.billingService = svc.billingService
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Len(t, out[0].Models, 3)
@@ -264,13 +276,13 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 		}},
 	}}
 	groups := []Group{
-		{ID: 10, Name: "g-media", Platform: "openai", RateMultiplier: 1,
+		{ID: 10, Name: "g-media", Platform: "openai", RateMultiplier: 1, AllowImageGeneration: true,
 			ImagePrice1K: &imgPrice, ImageRateIndependent: true, ImageRateMultiplier: 1,
 			VideoRateIndependent: true, VideoRateMultiplier: 0.7},
-		{ID: 20, Name: "g-plain", Platform: "openai", RateMultiplier: 0.1},
+		{ID: 20, Name: "g-plain", Platform: "openai", RateMultiplier: 0.1, AllowImageGeneration: true},
 	}
-	svc := newPlazaService(channels, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformOpenAI, "gpt-image-2"), plazaMappedAccount(20, PlatformOpenAI, "gpt-image-2"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 2)
 	byName := map[string]PlazaGroup{}
@@ -337,7 +349,7 @@ func TestListPlazaGroups_GroupModelImagePricingWinsOverGroupImageTiers(t *testin
 		}},
 	}}
 
-	out, err := newPlazaService(channels, groups, nil).ListGroups(context.Background())
+	out, err := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformOpenAI, "yeahzi-image")).ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Len(t, out[0].Models, 1)
@@ -372,7 +384,7 @@ func TestListPlazaGroups_GroupModelFlatImagePriceWinsOverGroupImageTiers(t *test
 		}},
 	}}
 
-	out, err := newPlazaService(channels, groups, nil).ListGroups(context.Background())
+	out, err := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformOpenAI, "gemini-3.1-flash-lite-image")).ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	p := out[0].Models[0].Pricing
@@ -387,8 +399,8 @@ func TestListPlazaGroups_GroupImagePriceIgnoredForNonImageModes(t *testing.T) {
 	imgPrice := 0.02
 	channels := []Channel{plazaPricedChannel(1, "ch", []int64{10}, "openai", "gpt-5")}
 	groups := []Group{{ID: 10, Name: "g", Platform: "openai", RateMultiplier: 1, ImagePrice1K: &imgPrice}}
-	svc := newPlazaService(channels, groups, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaService(channels, groups, nil, plazaMappedAccount(10, PlatformOpenAI, "gpt-5"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	p := out[0].Models[0].Pricing
@@ -403,32 +415,26 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	repo := &mockChannelRepository{
 		listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, sentinel },
 	}
-	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{}, nil, nil, nil)
-	out, err := svc.ListGroups(context.Background())
-	require.Nil(t, out)
-	require.ErrorIs(t, err, sentinel)
-
-	svc2 := NewModelPlazaService(
-		&mockChannelRepository{listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, nil }},
-		&stubGroupRepoForAvailable{listActiveErr: sentinel},
-		nil, nil, nil,
-	)
-	out2, err2 := svc2.ListGroups(context.Background())
+	group := Group{ID: 10, Platform: PlatformAnthropic}
+	svc := newPlazaService(nil, []Group{group}, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet"))
+	svc.resolver.channelService.repo = repo
+	for range 2 {
+		out, err := svc.ListGroups(context.Background(), PlazaViewer{})
+		require.Nil(t, out)
+		require.ErrorIs(t, err, sentinel)
+	}
+	svc2 := NewModelPlazaService(&stubGroupRepoForAvailable{listActiveErr: sentinel}, nil, nil, NewModelPricingResolver(nil, nil), nil)
+	out2, err2 := svc2.ListGroups(context.Background(), PlazaViewer{})
 	require.Nil(t, out2)
 	require.ErrorIs(t, err2, sentinel)
 }
 
 // newPlazaServiceWithBilling 构造接入计费服务与解析器的广场服务：解析器的渠道服务与广场共用同一份渠道数据。
-func newPlazaServiceWithBilling(channels []Channel, groups []Group, groupPlatforms map[int64]string, catalog *PricingService) *ModelPlazaService {
-	repo := &mockChannelRepository{
-		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
-		getGroupPlatformsFn: func(ctx context.Context, _ []int64) (map[int64]string, error) {
-			return groupPlatforms, nil
-		},
-	}
-	cs := NewChannelService(repo, nil, nil, nil, nil)
-	bs := NewBillingService(&config.Config{}, catalog)
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, catalog, bs, NewModelPricingResolver(cs, bs))
+func newPlazaServiceWithBilling(channels []Channel, groups []Group, catalog *PricingService, models ...Account) *ModelPlazaService {
+	svc := newPlazaService(channels, groups, catalog, models...)
+	svc.billingService = NewBillingService(&config.Config{}, catalog)
+	svc.resolver.billingService = svc.billingService
+	return svc
 }
 
 func TestListGroups_TokenLadderFollowsGroupToggle(t *testing.T) {
@@ -441,9 +447,9 @@ func TestListGroups_TokenLadderFollowsGroupToggle(t *testing.T) {
 		{ID: 10, Name: "on", Platform: PlatformOpenAI, RateMultiplier: 1, LongContextPricingEnabled: true},
 		{ID: 20, Name: "off", Platform: PlatformOpenAI, RateMultiplier: 2, LongContextPricingEnabled: false},
 	}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI, 20: PlatformOpenAI},
-		newStubPricingServiceFromJSON(t, openAILadderCatalogJSON))
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups,
+		newStubPricingServiceFromJSON(t, openAILadderCatalogJSON), plazaMappedAccount(10, PlatformOpenAI, "gpt-5.4"), plazaMappedAccount(20, PlatformOpenAI, "gpt-5.4"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 2)
 
@@ -481,9 +487,9 @@ func TestListGroups_GeminiCatalogLadderShownWholeRequest(t *testing.T) {
 		ModelMapping: map[string]map[string]string{PlatformGemini: {"gemini-2.5-pro": "gemini-2.5-pro"}},
 	}}
 	groups := []Group{{ID: 10, Name: "g", Platform: PlatformGemini, RateMultiplier: 1, LongContextPricingEnabled: true}}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformGemini},
-		newStubPricingServiceFromJSON(t, geminiLadderCatalogJSON))
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups,
+		newStubPricingServiceFromJSON(t, geminiLadderCatalogJSON), plazaMappedAccount(10, PlatformGemini, "gemini-2.5-pro"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	m := out[0].Models[0]
@@ -498,14 +504,36 @@ func TestListGroups_GeminiCatalogLadderShownWholeRequest(t *testing.T) {
 	require.Len(t, m.OfficialPricing.Intervals, 2)
 }
 
+func TestPlazaLongContextAccountOverrideAndSubscriptionExemption(t *testing.T) {
+	g := Group{ID: 10, Platform: PlatformOpenAI}
+	a := plazaMappedAccount(10, PlatformOpenAI, "gpt-5.4")
+	a.Extra = map[string]any{openAILongContextBillingEnabledKey: true}
+	svc := newPlazaServiceWithBilling(nil, []Group{g}, newStubPricingServiceFromJSON(t, openAILadderCatalogJSON), a)
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
+	require.NoError(t, err)
+	m := out[0].Models[0]
+	require.Len(t, m.Pricing.Intervals, 2)
+	require.InDelta(t, 5e-6, *m.Pricing.Intervals[1].InputPrice, 1e-15)
+
+	g.LongContextPricingEnabled = true
+	oauth := plazaMappedAccount(10, PlatformOpenAI, "gpt-6.2-astra")
+	oauth.Type = AccountTypeOAuth
+	catalog := newStubPricingServiceFromJSON(t, strings.ReplaceAll(openAILadderCatalogJSON, "gpt-5.4", "gpt-6.2-astra"))
+	svc = newPlazaServiceWithBilling(nil, []Group{g}, catalog, oauth)
+	out, err = svc.ListGroups(context.Background(), PlazaViewer{})
+	require.NoError(t, err)
+	require.Empty(t, out[0].Models[0].Pricing.Intervals)
+	require.NotEmpty(t, out[0].Models[0].OfficialPricing.Intervals)
+}
+
 func TestListGroups_GroupTokenCardOverridesChannelPricing(t *testing.T) {
 	channels := []Channel{plazaPricedChannel(1, "ch", []int64{10}, PlatformAnthropic, "claude-sonnet-4")}
 	groups := []Group{{
 		ID: 10, Name: "g", Platform: PlatformAnthropic, RateMultiplier: 1, LongContextPricingEnabled: true,
 		ModelPricing: []ChannelModelPricing{{Models: []string{"claude-sonnet-*"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(1e-6)}},
 	}}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformAnthropic}, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "claude-sonnet-4"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	m := out[0].Models[0]
 	require.InDelta(t, 1e-6, *m.Pricing.InputPrice, 1e-15, "分组价卡优先于渠道平价")
@@ -523,10 +551,10 @@ func TestListGroups_ImageModelKeepsTierSynthesisWithBilling(t *testing.T) {
 	}}
 	groups := []Group{{
 		ID: 10, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1, LongContextPricingEnabled: true,
-		ImagePrice1K: testPtrFloat64(0.02),
+		AllowImageGeneration: true, ImagePrice1K: testPtrFloat64(0.02),
 	}}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI}, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups, nil, plazaMappedAccount(10, PlatformOpenAI, "gpt-image-2"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	m := out[0].Models[0]
 	require.Equal(t, BillingModeImage, m.Pricing.BillingMode)
@@ -540,8 +568,8 @@ func TestListGroups_CatalogMissingStillShowsChannelFlatPricing(t *testing.T) {
 	// 目录查不到的模型：计费按渠道平价（未配置项 $0），广场单档展示渠道平价，官方价为空。
 	channels := []Channel{plazaPricedChannel(1, "ch", []int64{10}, PlatformAnthropic, "unknown-model-xyz")}
 	groups := []Group{{ID: 10, Name: "g", Platform: PlatformAnthropic, RateMultiplier: 1, LongContextPricingEnabled: true}}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformAnthropic}, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups, nil, plazaMappedAccount(10, PlatformAnthropic, "unknown-model-xyz"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	m := out[0].Models[0]
 	require.NotNil(t, m.Pricing)
@@ -563,8 +591,8 @@ func TestListGroups_TimePricingPassthrough(t *testing.T) {
 		}},
 	}}
 	groups := []Group{{ID: 10, Name: "cn", Platform: PlatformDeepseek, RateMultiplier: 1, LongContextPricingEnabled: true}}
-	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformDeepseek}, nil)
-	out, err := svc.ListGroups(context.Background())
+	svc := newPlazaServiceWithBilling(channels, groups, nil, plazaMappedAccount(10, PlatformDeepseek, "deepseek-chat"))
+	out, err := svc.ListGroups(context.Background(), PlazaViewer{})
 	require.NoError(t, err)
 	m := out[0].Models[0]
 	require.NotNil(t, m.TimePricing)

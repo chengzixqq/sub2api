@@ -5,6 +5,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,65 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
-
-func plazaGroups() []service.PlazaGroup {
-	return []service.PlazaGroup{
-		{ID: 1, Name: "public-standard", Platform: "anthropic", SubscriptionType: "standard", RateMultiplier: 1},
-		{ID: 2, Name: "exclusive-a", Platform: "anthropic", IsExclusive: true, RateMultiplier: 0.5},
-		{ID: 3, Name: "public-subscription", Platform: "openai", SubscriptionType: "subscription", RateMultiplier: 1},
-		{ID: 4, Name: "exclusive-b", Platform: "openai", IsExclusive: true, RateMultiplier: 0.8},
-	}
-}
-
-func TestFilterPlazaVisibleGroups_AnonymousSeesOnlyNonExclusive(t *testing.T) {
-	// 匿名(allowedExclusive == nil):仅非专属分组;订阅型公开分组照常可见(橱窗语义)。
-	visible := filterPlazaVisibleGroups(plazaGroups(), nil, false)
-	require.Len(t, visible, 2)
-	ids := []int64{visible[0].ID, visible[1].ID}
-	require.ElementsMatch(t, []int64{1, 3}, ids)
-}
-
-func TestFilterPlazaVisibleGroups_AuthedSeesGrantedExclusive(t *testing.T) {
-	// 登录:非专属 + 授权的专属;未授权的专属仍不可见。
-	allowed := map[int64]struct{}{2: {}}
-	visible := filterPlazaVisibleGroups(plazaGroups(), allowed, false)
-	require.Len(t, visible, 3)
-	ids := make([]int64, 0, len(visible))
-	for _, g := range visible {
-		ids = append(ids, g.ID)
-	}
-	require.ElementsMatch(t, []int64{1, 2, 3}, ids)
-}
-
-func TestFilterPlazaVisibleGroups_AuthedEmptySetSeesNoExclusive(t *testing.T) {
-	// 登录但无任何专属授权(空集合,非 nil):与匿名同样只见非专属,
-	// 但语义区分要保持——空集合不能被当作 nil 匿名分支。
-	visible := filterPlazaVisibleGroups(plazaGroups(), map[int64]struct{}{}, false)
-	require.Len(t, visible, 2)
-}
-
-func TestFilterPlazaVisibleGroups_RestrictedUserSeesOnlyGrantedPublic(t *testing.T) {
-	// 开启公开分组限制后，公开分组也必须落在授权集合内，否则用户会在广场
-	// 看到自己实际绑定不了的分组。
-	allowed := map[int64]struct{}{1: {}, 2: {}}
-	visible := filterPlazaVisibleGroups(plazaGroups(), allowed, true)
-	ids := make([]int64, 0, len(visible))
-	for _, g := range visible {
-		ids = append(ids, g.ID)
-	}
-	// 3 是未授权的公开分组，受限后不可见；4 是未授权的专属分组，一贯不可见。
-	require.ElementsMatch(t, []int64{1, 2}, ids)
-}
-
-func TestFilterPlazaVisibleGroups_RestrictionDoesNotAffectAnonymous(t *testing.T) {
-	// 匿名没有用户记录，限制标志无从谈起，可见性必须与未受限时一致。
-	visible := filterPlazaVisibleGroups(plazaGroups(), nil, true)
-	ids := make([]int64, 0, len(visible))
-	for _, g := range visible {
-		ids = append(ids, g.ID)
-	}
-	require.ElementsMatch(t, []int64{1, 3}, ids)
-}
 
 func TestModelPlazaHandler_NilSettingServiceFailsClosed404(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -252,20 +194,6 @@ func TestToModelPlazaGroupDTO_TimePricing(t *testing.T) {
 	require.Equal(t, true, weekdaysTP["weekdays_only"])
 }
 
-func TestFilterPlazaVisibleGroups_SubscribedExclusiveGroup(t *testing.T) {
-	groups := []service.PlazaGroup{
-		{ID: 42, IsExclusive: true, SubscriptionType: "subscription"},
-		{ID: 43, IsExclusive: true, SubscriptionType: "subscription"},
-		{ID: 44, IsExclusive: true, SubscriptionType: "standard"},
-	}
-	require.Empty(t, filterPlazaVisibleGroups(groups, nil, false))
-	for _, restricted := range []bool{false, true} {
-		visible := filterPlazaVisibleGroups(groups, map[int64]struct{}{42: {}}, restricted)
-		require.Len(t, visible, 1)
-		require.Equal(t, int64(42), visible[0].ID)
-	}
-}
-
 type plazaVarySettingRepo struct{ service.SettingRepository }
 
 func (plazaVarySettingRepo) GetMultiple(context.Context, []string) (map[string]string, error) {
@@ -283,7 +211,7 @@ func (plazaVaryGroupRepo) ListActive(context.Context) ([]service.Group, error) {
 func TestModelPlazaHandler_VaryKeepsCORSOrigin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := NewModelPlazaHandler(
-		service.NewModelPlazaService(plazaVaryChannelRepo{}, plazaVaryGroupRepo{}, nil, nil, nil),
+		service.NewModelPlazaService(plazaVaryGroupRepo{}, nil, nil, service.NewModelPricingResolver(nil, nil), nil),
 		nil,
 		service.NewSettingService(plazaVarySettingRepo{}, &config.Config{}),
 	)
@@ -302,6 +230,185 @@ func TestModelPlazaHandler_VaryKeepsCORSOrigin(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, origin, w.Header().Get("Access-Control-Allow-Origin"))
 		// 共享缓存需同时按来源与语言区分，否则 A 来源的响应可能被复用给 B。
-		require.Equal(t, []string{"Origin", "Accept-Language"}, w.Header().Values("Vary"))
+		require.ElementsMatch(t, []string{"Origin", "Accept-Language", "Authorization"}, w.Header().Values("Vary"))
 	}
+}
+
+type plazaViewerRepo struct{ service.UserRepository }
+
+func (plazaViewerRepo) GetByID(context.Context, int64) (*service.User, error) {
+	return &service.User{ID: 7, RestrictPublicGroups: true}, nil
+}
+
+type plazaSubscriptionRepo struct {
+	service.UserSubscriptionRepository
+}
+
+func (plazaSubscriptionRepo) ListActiveByUserID(context.Context, int64) ([]service.UserSubscription, error) {
+	return []service.UserSubscription{{GroupID: 10}}, nil
+}
+
+type plazaRateRepo struct {
+	service.UserGroupRateRepository
+	rate float64
+	err  error
+}
+
+func (r plazaRateRepo) GetByUserID(context.Context, int64) (map[int64]float64, error) {
+	return map[int64]float64{10: r.rate}, r.err
+}
+
+type plazaViewerGroups struct{ service.GroupRepository }
+
+func (plazaViewerGroups) ListActive(context.Context) ([]service.Group, error) {
+	return []service.Group{
+		{ID: 10, Platform: service.PlatformAnthropic, IsExclusive: true, RateMultiplier: 2},
+		{ID: 11, Platform: service.PlatformAnthropic}, // restricted public group
+	}, nil
+}
+
+type plazaViewerAccounts struct{ service.AccountRepository }
+
+func (plazaViewerAccounts) ListSchedulableByGroupID(_ context.Context, id int64) ([]service.Account, error) {
+	if id != 10 {
+		return nil, errors.New("discovered an unauthorized group")
+	}
+	return []service.Account{{ID: 3, GroupIDs: []int64{10}, Platform: service.PlatformAnthropic, Status: service.StatusActive,
+		Schedulable: true, DispatchScope: service.DispatchScopeAuthorizedOnly,
+		Credentials: map[string]any{"model_mapping": map[string]any{"My-Model": "My-Model"}}}}, nil
+}
+
+func (plazaViewerAccounts) GetAccountDispatchPolicy(_ context.Context, userID, groupID int64) (*service.AccountDispatchPolicy, error) {
+	if userID != 7 || groupID != 10 {
+		return nil, errors.New("incorrect viewer or group")
+	}
+	return &service.AccountDispatchPolicy{Mode: service.AccountDispatchModeReplace, Accounts: []service.AccountDispatchGrant{
+		{AccountID: 3, Origin: service.AccountDispatchOriginMember},
+	}}, nil
+}
+
+func TestModelPlazaHandler_PersonalizedPriceAndVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rate float64
+		err  error
+	}{
+		{"zero rate", 0, nil}, {"fractional rate", 0.0025, nil}, {"rate lookup failed", 0, errors.New("unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			apiKeys := service.NewAPIKeyService(nil, plazaViewerRepo{}, plazaViewerGroups{}, plazaSubscriptionRepo{}, plazaRateRepo{rate: tc.rate, err: tc.err}, nil, cfg)
+			channels := service.NewChannelService(plazaVaryChannelRepo{}, nil, nil, nil, nil)
+			plaza := service.NewModelPlazaService(plazaViewerGroups{}, plazaViewerAccounts{}, nil, service.NewModelPricingResolver(channels, service.NewBillingService(cfg, nil)), nil)
+			h := NewModelPlazaHandler(plaza, apiKeys, service.NewSettingService(plazaVarySettingRepo{}, cfg))
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/model-plaza", nil)
+			c.Request.Header.Set("Authorization", "Bearer viewer")
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 7})
+			h.Get(c)
+			if tc.err != nil {
+				require.GreaterOrEqual(t, w.Code, 500, w.Body.String())
+				require.NotContains(t, w.Body.String(), "rate_multiplier")
+				return
+			}
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var body struct {
+				Data modelPlazaResponse `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			require.Len(t, body.Data.Groups, 1)
+			g := body.Data.Groups[0]
+			require.Equal(t, int64(10), g.ID)
+			require.Equal(t, 2.0, g.RateMultiplier)
+			require.NotNil(t, g.UserRateMultiplier)
+			require.Equal(t, tc.rate, *g.UserRateMultiplier)
+			require.Len(t, g.Models, 1)
+			require.Equal(t, "My-Model", g.Models[0].Name)
+			require.Contains(t, w.Header().Get("Cache-Control"), "no-store")
+		})
+	}
+}
+
+type plazaRoutePriceAccounts struct{ service.AccountRepository }
+
+func (plazaRoutePriceAccounts) GetAccountDispatchPolicy(context.Context, int64, int64) (*service.AccountDispatchPolicy, error) {
+	return nil, nil
+}
+
+func (plazaRoutePriceAccounts) ListSchedulableByGroupID(_ context.Context, id int64) ([]service.Account, error) {
+	var accounts []service.Account
+	for i, target := range []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-6"} {
+		accounts = append(accounts, service.Account{
+			ID: int64(i + 1), GroupIDs: []int64{id}, Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
+			Status: service.StatusActive, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{"TeamChat": target}},
+		})
+	}
+	return []service.Account{accounts[1], accounts[2], accounts[0]}, nil
+}
+
+func TestModelPlazaQuotesAllDistinctAuthorizedRoutePrices(t *testing.T) {
+	cfg := &config.Config{}
+	channels := service.NewChannelService(plazaVaryChannelRepo{}, nil, nil, nil, nil)
+	plaza := service.NewModelPlazaService(plazaViewerGroups{}, plazaRoutePriceAccounts{}, nil,
+		service.NewModelPricingResolver(channels, service.NewBillingService(cfg, nil)), nil)
+	groups, err := plaza.ListGroups(context.Background(), service.PlazaViewer{
+		UserID: 7, RestrictPublicGroups: true, AllowedGroups: map[int64]struct{}{10: {}},
+	})
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	raw, err := json.Marshal(toModelPlazaGroupDTO(&groups[0], map[int64]float64{10: 0.25}))
+	require.NoError(t, err)
+	var group struct {
+		UserRate float64 `json:"user_rate_multiplier"`
+		Models   []struct {
+			Name         string `json:"name"`
+			PriceOptions []struct {
+				Pricing *userSupportedModelPricing `json:"pricing"`
+			} `json:"price_options"`
+		} `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &group))
+	require.Len(t, group.Models, 1)
+	require.Equal(t, "TeamChat", group.Models[0].Name)
+	require.Equal(t, 0.25, group.UserRate)
+	var prices []float64
+	for _, quote := range group.Models[0].PriceOptions {
+		require.NotNil(t, quote.Pricing)
+		require.NotNil(t, quote.Pricing.InputPrice)
+		prices = append(prices, *quote.Pricing.InputPrice)
+	}
+	require.Equal(t, []float64{5e-6, 3e-6}, prices)
+	require.NotContains(t, string(raw), "model_mapping")
+	require.NotContains(t, string(raw), "claude-opus-4-6")
+}
+
+func TestModelPlazaMergesCardsWithTheSamePublicQuote(t *testing.T) {
+	price := 0.12
+	group := service.PlazaGroup{ID: 10}
+	for _, id := range []int64{100, 200} {
+		group.Models = append(group.Models, service.PlazaModel{
+			Name: "TeamImage", Platform: service.PlatformOpenAI,
+			Pricing: &service.ChannelModelPricing{ID: id, BillingMode: service.BillingModeImage, PerRequestPrice: &price},
+		})
+	}
+	models := toModelPlazaGroupDTO(&group, nil).Models
+	require.Len(t, models, 1)
+	require.Empty(t, models[0].PriceOptions)
+	require.NotNil(t, models[0].Pricing)
+	require.Equal(t, &price, models[0].Pricing.PerRequestPrice)
+}
+
+func TestPlazaVideoQuoteKeepsDifferentUnitsForTheSamePrice(t *testing.T) {
+	quote := service.PlazaModel{Name: "StudioVideo", Platform: service.PlatformGrok,
+		Pricing: &service.ChannelModelPricing{BillingMode: service.BillingModeVideo, PerRequestPrice: new(0.12)}}
+	perVideo := quote
+	perVideo.PerVideoTiers = []string{"480p"}
+	models := toModelPlazaModels([]service.PlazaModel{quote, perVideo})
+	require.Len(t, models, 1)
+	require.Len(t, models[0].PriceOptions, 2)
+	encoded, err := json.Marshal(models[0].PriceOptions)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"per_video_tiers":["480p"]`)
 }

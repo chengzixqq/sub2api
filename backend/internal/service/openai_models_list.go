@@ -39,20 +39,12 @@ func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, accoun
 		}
 		return &OpenAIModelsResponse{Body: body, ETag: codexModelsManifestBodyETag(body)}, nil
 	}
-	req, err := buildOpenAIAPIKeyModelsRequest(ctx, credentialAccount, s.validateUpstreamBaseURL)
+	request, err := s.standardModelsRequest(ctx, account, credentialAccount)
 	if err != nil {
-		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_MODELS_REQUEST_INVALID", "cannot build upstream model list request: %v", err)
+		return nil, err
 	}
-	request := openAIModelsRequest{
-		url: req.URL.String(), headers: req.Header,
-		proxyURL: upstreamModelsProxyURL(account), accountID: account.ID,
-		credentialAccountID: credentialAccount.ID, credentialAccount: credentialAccount,
-		networkWorkspaceID: networkWorkspaceID(account),
-		accountConcurrency: account.Concurrency, useAPIKeyUpstream: true,
-		standardModelsList: true,
-	}
-	response, err := s.fetchCachedOpenAIModels(ctx, request, func(fetchCtx context.Context, etag string) (*OpenAIModelsResponse, error) {
-		response, err := s.fetchOpenAIModelsUpstream(fetchCtx, request, etag)
+	response, err := s.fetchCachedOpenAIModels(ctx, *request, func(fetchCtx context.Context, etag string) (*OpenAIModelsResponse, error) {
+		response, err := s.fetchOpenAIModelsUpstream(fetchCtx, *request, etag)
 		if err != nil || response.NotModified {
 			return response, err
 		}
@@ -71,6 +63,21 @@ func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, accoun
 		return nil, invalidOpenAIModelsList(fmt.Errorf("upstream returned 304 without a cached catalog"))
 	}
 	return response, nil
+}
+
+func (s *OpenAIGatewayService) standardModelsRequest(ctx context.Context, account, credentialAccount *Account) (*openAIModelsRequest, error) {
+	req, err := buildOpenAIAPIKeyModelsRequest(ctx, credentialAccount, s.validateUpstreamBaseURL)
+	if err != nil {
+		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_MODELS_REQUEST_INVALID", "cannot build upstream model list request: %v", err)
+	}
+	return &openAIModelsRequest{
+		url: req.URL.String(), headers: req.Header,
+		proxyURL: upstreamModelsProxyURL(account), accountID: account.ID,
+		credentialAccountID: credentialAccount.ID, credentialAccount: credentialAccount,
+		networkWorkspaceID: networkWorkspaceID(account),
+		accountConcurrency: account.Concurrency, useAPIKeyUpstream: true,
+		standardModelsList: true,
+	}, nil
 }
 
 func invalidOpenAIModelsList(err error) error {
@@ -238,11 +245,7 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 		if _, ok := seen[id]; ok {
 			continue
 		}
-		target, matched := account.ResolveMappedModel(id)
-		if passthrough {
-			// Filtering changes eligibility, never the upstream/public model name.
-			target, matched = id, account.IsModelSupported(id)
-		}
+		target, matched := projectedOpenAIModelTarget(account, id)
 		raw, available := byID[strings.TrimSpace(target)]
 		if !matched || !available {
 			continue
@@ -274,6 +277,15 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 		return nil, err
 	}
 	return json.Marshal(envelope)
+}
+
+// A passthrough filter selects public names without rewriting them. Ordinary
+// account mappings project their source names onto actual upstream entries.
+func projectedOpenAIModelTarget(account *Account, id string) (string, bool) {
+	if account.IsOpenAIPassthroughEnabled() {
+		return id, account.IsModelSupported(id)
+	}
+	return account.ResolveMappedModel(id)
 }
 
 // ApplyPinnedCodexModelsMapping projects all remotely discovered Codex catalogs,
