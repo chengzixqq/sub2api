@@ -16,7 +16,174 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestForwardAsChatCompletions_PreservesSmallExplicitTokenLimit(t *testing.T) {
+	for _, model := range []string{"claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-fable-5-2"} {
+		for _, stream := range []bool{false, true} {
+			for _, limit := range []string{`"max_tokens":1`, `"max_tokens":500,"max_completion_tokens":1`} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", model, stream, limit), func(t *testing.T) {
+					upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       io.NopCloser(strings.NewReader(namespaceToolAnthropicStream())),
+					}}
+					svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+					account := newAnthropicAPIKeyAccountForTest()
+					body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"stream":%t,%s}`, model, stream, limit)
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+
+					_, err := svc.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(body), nil)
+					require.NoError(t, err)
+					require.Equal(t, http.StatusOK, rec.Code)
+					require.Equal(t, int64(1), gjson.GetBytes(upstream.lastBody, "max_tokens").Int())
+				})
+			}
+		}
+	}
+}
+
+func TestAnthropicBridgesPreserveExplicitThinkingConfig(t *testing.T) {
+	for _, provider := range []string{"anthropic", "native_provider"} {
+		for _, endpoint := range []string{"chat/completions", "responses"} {
+			for _, model := range []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8"} {
+				for _, thinkingMode := range []string{"between_tools", "adaptive"} {
+					for _, stream := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s/%s/%s/%s/stream=%t", provider, endpoint, model, thinkingMode, stream), func(t *testing.T) {
+							request := map[string]any{
+								"model": model, "stream": stream,
+								"thinking":      map[string]string{"type": thinkingMode},
+								"output_config": map[string]string{"effort": "low"},
+							}
+							if endpoint == "responses" {
+								request["input"] = "hello"
+							} else {
+								request["messages"] = []map[string]string{{"role": "user", "content": "hello"}}
+							}
+							body, err := json.Marshal(request)
+							require.NoError(t, err)
+							upstream := &httpUpstreamRecorder{resp: &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+								Body:       io.NopCloser(strings.NewReader(namespaceToolAnthropicStream())),
+							}}
+							c := adaptiveProtocolTestContext("/v1/"+endpoint, body)
+							if provider == "anthropic" {
+								svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+								account := newAnthropicAPIKeyAccountForTest()
+								if endpoint == "responses" {
+									_, err = svc.ForwardAsResponses(c.Request.Context(), c, account, body, nil)
+								} else {
+									_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, nil)
+								}
+							} else {
+								svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+								account := nativeAnthropicTestAccount()
+								account.Credentials["base_url"] = "http://anthropic.example"
+								if endpoint == "responses" {
+									_, err = svc.Forward(c.Request.Context(), c, account, body)
+								} else {
+									_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, "", "")
+								}
+							}
+							require.NoError(t, err)
+							require.Equal(t, http.StatusOK, c.Writer.Status())
+							require.Equal(t, "/v1/messages", upstream.lastReq.URL.Path)
+							require.JSONEq(t, `{"type":"`+thinkingMode+`"}`, gjson.GetBytes(upstream.lastBody, "thinking").Raw)
+							require.JSONEq(t, `{"effort":"low"}`, gjson.GetBytes(upstream.lastBody, "output_config").Raw)
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAnthropicBridgesValidateBetweenToolsDerivedEffort(t *testing.T) {
+	for _, provider := range []string{"anthropic", "native_provider"} {
+		for _, endpoint := range []string{"chat/completions", "responses"} {
+			for _, effort := range []string{"xhigh", "max"} {
+				t.Run(fmt.Sprintf("%s/%s/%s", provider, endpoint, effort), func(t *testing.T) {
+					request := map[string]any{
+						"model": "claude-sonnet-5-5", "thinking": map[string]string{"type": "between_tools"},
+					}
+					if endpoint == "responses" {
+						request["input"] = "hello"
+						request["reasoning"] = map[string]string{"effort": effort}
+					} else {
+						request["messages"] = []map[string]string{{"role": "user", "content": "hello"}}
+						request["reasoning_effort"] = effort
+					}
+					body, err := json.Marshal(request)
+					require.NoError(t, err)
+					upstream := &httpUpstreamRecorder{}
+					c := adaptiveProtocolTestContext("/v1/"+endpoint, body)
+					if provider == "anthropic" {
+						svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+						account := newAnthropicAPIKeyAccountForTest()
+						if endpoint == "responses" {
+							_, err = svc.ForwardAsResponses(c.Request.Context(), c, account, body, nil)
+						} else {
+							_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, nil)
+						}
+					} else {
+						svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+						account := nativeAnthropicTestAccount()
+						account.Credentials["base_url"] = "http://anthropic.example"
+						if endpoint == "responses" {
+							_, err = svc.Forward(c.Request.Context(), c, account, body)
+						} else {
+							_, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, "", "")
+						}
+					}
+					require.ErrorContains(t, err, "supports only low, medium or high effort")
+					require.Equal(t, http.StatusBadRequest, c.Writer.Status())
+					require.Nil(t, upstream.lastReq)
+				})
+			}
+		}
+	}
+}
+
+func TestHandleCCBufferedFromAnthropic_ThinkingOnlyIncludesNullContent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"msg_thinking","type":"message","role":"assistant","content":[],"model":"claude-opus-5-5","usage":{"input_tokens":10}}}`,
+		``,
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		``,
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Working."}}`,
+		``,
+		`event: content_block_stop`,
+		`data: {"type":"content_block_stop","index":0}`,
+		``,
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":1}}`,
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")))}
+
+	_, err := (&GatewayService{}).handleCCBufferedFromAnthropic(resp, c, "claude-opus-5-5", "claude-opus-5-5", nil, time.Now())
+	require.NoError(t, err)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	message := body["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+	require.Contains(t, message, "content")
+	require.Nil(t, message["content"])
+	require.Equal(t, "Working.", message["reasoning_content"])
+	require.Equal(t, "length", gjson.GetBytes(rec.Body.Bytes(), "choices.0.finish_reason").String())
+	require.Equal(t, int64(10), gjson.GetBytes(rec.Body.Bytes(), "usage.prompt_tokens").Int())
+	require.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "usage.completion_tokens").Int())
+}
 
 func TestAnthropicBridgesSampleSubscriptionWindows(t *testing.T) {
 	for _, endpoint := range []string{"chat/completions", "responses"} {

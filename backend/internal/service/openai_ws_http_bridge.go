@@ -263,15 +263,12 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	}
 	delete(body, "type")
 	delete(body, "generate")
-	delete(body, "previous_response_id")
 	deleteOpenAIResponsesNoneReasoningEffortFromObject(account, body)
 	body["stream"] = true
 	return json.Marshal(body)
 }
 
 type openAIWSToolCallReplayCollector struct {
-	items    []json.RawMessage
-	seen     map[string]struct{}
 	allItems []json.RawMessage
 	allSeen  map[string]struct{}
 }
@@ -281,7 +278,6 @@ func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []b
 	case "response.output_item.done":
 		item := gjson.GetBytes(message, "item")
 		c.addAllItem(item)
-		c.addItem(item)
 	case "response.completed", "response.done":
 		output := gjson.GetBytes(message, "response.output")
 		if !output.IsArray() {
@@ -289,17 +285,12 @@ func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []b
 		}
 		for _, item := range output.Array() {
 			c.addAllItem(item)
-			c.addItem(item)
 		}
 	}
 }
 
-// Items/AllItems 返回浅拷贝头数组；正文由 collector 独立分配且此后不可变，
+// AllItems 返回浅拷贝头数组；正文由 collector 独立分配且此后不可变，
 // 调用方按 replay 所有权不变式共享持有。
-func (c *openAIWSToolCallReplayCollector) Items() []json.RawMessage {
-	return slices.Clone(c.items)
-}
-
 func (c *openAIWSToolCallReplayCollector) AllItems() []json.RawMessage {
 	return slices.Clone(c.allItems)
 }
@@ -327,34 +318,6 @@ func (c *openAIWSToolCallReplayCollector) addAllItem(item gjson.Result) {
 	}
 	c.allSeen[key] = struct{}{}
 	c.allItems = append(c.allItems, json.RawMessage(raw))
-}
-
-func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
-	if !item.Exists() || item.Type != gjson.JSON {
-		return
-	}
-	raw := strings.TrimSpace(item.Raw)
-	if raw == "" || !strings.HasPrefix(raw, "{") {
-		return
-	}
-	if !isCodexToolCallContextItemType(item.Get("type").String()) {
-		return
-	}
-	key := strings.TrimSpace(item.Get("id").String())
-	if key == "" {
-		key = strings.TrimSpace(item.Get("call_id").String())
-	}
-	if key == "" {
-		key = raw
-	}
-	if c.seen == nil {
-		c.seen = make(map[string]struct{})
-	}
-	if _, ok := c.seen[key]; ok {
-		return
-	}
-	c.seen[key] = struct{}{}
-	c.items = append(c.items, json.RawMessage(raw))
 }
 
 func buildOpenAIWSHTTPBridgeErrorEvent(statusCode int, message string) []byte {
@@ -452,6 +415,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if account == nil {
 		return nil, errors.New("account is nil")
 	}
+	policy := s.openAIRequestMutationPolicy(ctx, c, account)
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}
@@ -613,26 +577,28 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
-		if resp.StatusCode == http.StatusBadRequest &&
+		if policy.OpenAIEncryptedReasoningRetryEnabled && resp.StatusCode == http.StatusBadRequest &&
 			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
 			)
 		}
-		retryBody, retryReason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, respBody)
-		if retryErr != nil {
-			return nil, fmt.Errorf("normalize websocket http bridge rejected field retry: %w", retryErr)
-		}
-		if changed && rejectedFieldRetryState.Allow(retryBody) {
-			logOpenAIWSModeInfo(
-				"ingress_ws_http_bridge_rejected_field_retry account_id=%d turn=%d reason=%s",
-				account.ID,
-				turn,
-				truncateOpenAIWSLogValue(retryReason, openAIWSLogValueMaxLen),
-			)
-			body = retryBody
-			payloadBytes = len(body)
-			continue
+		if policy.OpenAIRejectedFieldRetryEnabled {
+			retryBody, retryReason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, respBody)
+			if retryErr != nil {
+				return nil, fmt.Errorf("normalize websocket http bridge rejected field retry: %w", retryErr)
+			}
+			if changed && rejectedFieldRetryState.Allow(retryBody) {
+				logOpenAIWSModeInfo(
+					"ingress_ws_http_bridge_rejected_field_retry account_id=%d turn=%d reason=%s",
+					account.ID,
+					turn,
+					truncateOpenAIWSLogValue(retryReason, openAIWSLogValueMaxLen),
+				)
+				body = retryBody
+				payloadBytes = len(body)
+				continue
+			}
 		}
 
 		upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
@@ -733,7 +699,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			Duration:                      time.Since(turnStart),
 			FirstTokenMs:                  firstTokenMs,
 		}
-		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
+		if replayInput := replayCollector.AllItems(); len(replayInput) > 0 {
 			result.wsReplayInput = replayInput
 			result.wsReplayInputExists = true
 		}
@@ -892,10 +858,12 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				if account.Platform == PlatformGrok {
 					statusCode = openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
 				}
-				if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); reason == openAIWSFallbackReasonInvalidEncryptedContent {
-					s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
-						c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
-					)
+				if policy.OpenAIEncryptedReasoningRetryEnabled {
+					if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); reason == openAIWSFallbackReasonInvalidEncryptedContent {
+						s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
+							c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
+						)
+					}
 				}
 			}
 			requestScopedCapacity := isOpenAIUpstreamCapacityShedEvent(upstreamMessage)

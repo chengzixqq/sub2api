@@ -131,9 +131,9 @@ func deleteOpenAIResponsesNoneReasoningEffortFromObject(account *Account, body m
 	}
 }
 
-// normalizeDeepSeekResponsesRequestBody 适配无状态 CN Responses 端点：
-// 强制 store=false 并清除 previous_response_id（DeepSeek / Kimi 官方
-// Responses 均不支持服务端状态存储，携带这些字段会被拒绝）。
+// normalizeDeepSeekResponsesRequestBody defaults omitted storage to false for
+// native CN Responses endpoints. Explicit storage and continuation parameters
+// are forwarded so upstream can validate them without losing request context.
 //
 // DeepSeek 另需把兼容格式的图片输入归一化为官方 image_url 字段；openai
 // 平台但 base_url 指向 api.deepseek.com 的映射账号同样走这条出站改写。
@@ -149,15 +149,12 @@ func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte
 	}
 
 	normalized := body
-	if applyStateless {
+	if applyStateless && !gjson.GetBytes(body, "store").Exists() {
 		patched, err := sjson.SetBytes(normalized, "store", false)
 		if err != nil {
 			return body
 		}
 		normalized = patched
-		if stripped, err := sjson.DeleteBytes(normalized, "previous_response_id"); err == nil {
-			normalized = stripped
-		}
 	}
 
 	var requestBody map[string]any

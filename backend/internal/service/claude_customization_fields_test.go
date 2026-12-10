@@ -222,6 +222,16 @@ func TestClaudeCustomizationFields_AccountOverrideIndependent(t *testing.T) {
 	effective, _, err := svc.ResolveClaudeCustomization(ctx, account)
 	require.NoError(t, err)
 	input["thinking_cache_control"] = "reject"
+	for _, key := range []string{
+		"thinking_budget_retry_enabled",
+		"openai_rejected_field_retry_enabled",
+		"openai_encrypted_reasoning_retry_enabled",
+		"gemini_signature_cleanup_enabled",
+		"gemini_signature_retry_enabled",
+		"gemini_identity_patch_enabled",
+	} {
+		input[key] = false
+	}
 	require.Equal(t, input, policyMap(t, effective))
 	for _, invalid := range []any{"", "drop", true} {
 		override["thinking_cache_control"] = invalid

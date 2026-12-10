@@ -770,6 +770,9 @@ type ResponsesStreamEvent struct {
 	Text         string `json:"text,omitempty"`
 	ItemID       string `json:"item_id,omitempty"`
 
+	// response.refusal.done (refusal deltas reuse Delta above).
+	Refusal string `json:"refusal,omitempty"`
+
 	// response.function_call_arguments.delta / done
 	CallID    string `json:"call_id,omitempty"`
 	Name      string `json:"name,omitempty"`
@@ -1042,9 +1045,6 @@ func (d ChatDelta) reasoningText() *string {
 // Shared constants
 // ---------------------------------------------------------------------------
 
-// DefaultMinMaxOutputTokens is the default floor for max_output_tokens in a
-// Responses request. Very small values may cause upstream API errors, so we
-// enforce a minimum.
-const DefaultMinMaxOutputTokens = 128
-
-const minMaxOutputTokens = DefaultMinMaxOutputTokens
+// DefaultMinMaxOutputTokens preserves every positive client token limit.
+// Callers can explicitly opt into a higher compatibility floor.
+const DefaultMinMaxOutputTokens = 1

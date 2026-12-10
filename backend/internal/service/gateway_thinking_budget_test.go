@@ -3,14 +3,71 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
 
 const basetenBudgetError = "Error from provider (Console Go): Upstream request failed: [invalid_request_error] must be greater than 1024 to reserve tokens for a final answer when Baseten reasoning is enabled"
+
+func TestForwardBudgetRetryRequiresExplicitOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		optIn     bool
+		rectifier string
+		wantRetry bool
+	}{
+		{name: "default"},
+		{name: "enabled", optIn: true, wantRetry: true},
+		{name: "legacy master disabled", optIn: true, rectifier: `{"enabled":false,"thinking_budget_enabled":true}`},
+		{name: "legacy budget disabled", optIn: true, rectifier: `{"enabled":true,"thinking_budget_enabled":false}`},
+		{name: "legacy settings corrupt", optIn: true, rectifier: `{"enabled":true,`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := DefaultClaudeCustomizationSettings()
+			policy.Preset = ClaudePresetCustom
+			policy.ThinkingBudgetRetryEnabled = tc.optIn
+			raw, err := json.Marshal(policy)
+			require.NoError(t, err)
+			settings := &fallbackPolicySettingRepo{values: map[string]string{
+				SettingKeyClaudeCustomization: string(raw),
+				SettingKeyRectifierSettings:   tc.rectifier,
+			}}
+			upstream := &fallbackSequenceUpstream{responses: []*http.Response{
+				{StatusCode: http.StatusBadRequest, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"thinking.budget_tokens must be >= 1024"}}`))},
+				{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"type":"message","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":1}}`))},
+			}}
+			svc := fallbackNativeGatewayForTest(t, upstream, &config.Config{})
+			svc.settingService = NewSettingService(settings, svc.cfg)
+			body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":2000,"thinking":{"type":"enabled","budget_tokens":512},"messages":[{"role":"user","content":"hello"}]}`)
+			parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body)))
+			_, err = svc.Forward(c.Request.Context(), c, fallbackNativeAccountForTest(false), parsed)
+			require.Equal(t, int64(512), gjson.GetBytes(upstream.bodies[0], "thinking.budget_tokens").Int())
+			require.Equal(t, int64(2000), gjson.GetBytes(upstream.bodies[0], "max_tokens").Int())
+			if tc.wantRetry {
+				require.NoError(t, err)
+				require.Equal(t, 2, upstream.calls)
+				require.Equal(t, int64(32000), gjson.GetBytes(upstream.bodies[1], "thinking.budget_tokens").Int())
+				require.Equal(t, int64(64000), gjson.GetBytes(upstream.bodies[1], "max_tokens").Int())
+			} else {
+				require.Error(t, err)
+				require.Equal(t, 1, upstream.calls)
+			}
+		})
+	}
+}
 
 func TestThinkingBudgetConstraintErrors(t *testing.T) {
 	for _, tc := range []struct {

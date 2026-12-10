@@ -675,7 +675,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'Claude Compatibility',
+      title: 'Model Customization',
       titleKey: 'admin.customization.title',
       descriptionKey: 'admin.customization.headerDescription'
     }

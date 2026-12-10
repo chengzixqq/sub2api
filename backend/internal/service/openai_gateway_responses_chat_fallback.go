@@ -43,6 +43,22 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, fmt.Errorf("missing model in request")
 	}
+	if strings.TrimSpace(responsesReq.PreviousResponseID) != "" {
+		message := "previous_response_id cannot be preserved when Responses requests fall back to Chat Completions"
+		if s.accountRepo != nil {
+			return nil, &UpstreamFailoverError{
+				StatusCode:        http.StatusBadRequest,
+				Stage:             GatewayFailureStageRequestCompatibility,
+				Scope:             GatewayFailureScopeRequest,
+				Reason:            OpenAIHTTPContinuationUnsupportedReason,
+				NextAccountAction: NextAccountRetry,
+				ClientStatusCode:  http.StatusBadRequest,
+				ClientMessage:     message,
+			}
+		}
+		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", message)
+		return nil, errors.New(message)
+	}
 
 	clientStream := responsesReq.Stream
 	// custom 工具（如 codex 的 exec）降级为 function 工具转发，回程需按名字还原为

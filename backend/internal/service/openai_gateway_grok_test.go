@@ -2232,7 +2232,10 @@ func TestForwardGrokResponsesRetriesInvalidEncryptedContentOnce(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader(`{"id":"resp_recovered","object":"response","model":"grok-4.5","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":1}}`)),
 		},
 	}}
-	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 
 	result, err := svc.forwardGrokResponses(context.Background(), c, account, body, "grok", false, time.Now())
 	require.NoError(t, err)
@@ -2313,7 +2316,10 @@ func TestForwardGrokResponsesInvalidEncryptedContentRecoveryDoesNotOvermatch(t *
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
 				Body:       io.NopCloser(strings.NewReader(tt.responseBody)),
 			}}}
-			svc := &OpenAIGatewayService{httpUpstream: upstream}
+			svc := &OpenAIGatewayService{
+				httpUpstream:   upstream,
+				settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+			}
 
 			result, err := svc.forwardGrokResponses(context.Background(), c, account, body, "grok", false, time.Now())
 			require.Nil(t, result)
@@ -2361,7 +2367,10 @@ func TestForwardGrokResponsesInvalidEncryptedContentRecoveryNestedErrorShape(t *
 			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_ok","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`)),
 		},
 	}}
-	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 
 	result, err := svc.forwardGrokResponses(context.Background(), c, account, body, "grok", false, time.Now())
 	require.NoError(t, err)
@@ -2400,7 +2409,10 @@ func TestForwardGrokResponsesInvalidEncryptedContentRetryFailureIsTerminal(t *te
 		newInvalidEncryptedResponse("recoverable-first"),
 		newInvalidEncryptedResponse("terminal-second"),
 	}}
-	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 
 	result, err := svc.forwardGrokResponses(context.Background(), c, account, body, "grok", false, time.Now())
 	require.Nil(t, result)

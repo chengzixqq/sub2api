@@ -318,7 +318,9 @@ func TestOpenAIGatewayService_APIKeyRetriesExplicitlyRejectedTopLevelTruncation(
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, `{"output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}`),
 	}}
 
-	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
+	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
+	result, err := svc.Forward(
 		context.Background(), newOpenAIRejectedFieldTestContext(body), newOpenAIRejectedFieldTestAccount(), body,
 	)
 
@@ -380,7 +382,9 @@ func TestOpenAIGatewayService_OAuthRetriesExactRejectedStatus(t *testing.T) {
 	}}
 	upstream.responses[1].Header.Set("Content-Type", "text/event-stream")
 
-	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
+	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
+	result, err := svc.Forward(
 		context.Background(), newOpenAIRejectedFieldTestContext(body), newOpenAIOAuthNamespaceTestAccount(), body,
 	)
 
@@ -398,7 +402,9 @@ func TestOpenAIGatewayService_APIKeyRetriesExactRejectedNullMessageContent(t *te
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, `{"output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}`),
 	}}
 
-	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
+	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
+	result, err := svc.Forward(
 		context.Background(), newOpenAIRejectedFieldTestContext(body), newOpenAIRejectedFieldTestAccount(), body,
 	)
 
@@ -606,7 +612,9 @@ func TestOpenAIGatewayService_RetriesExplicitMaxOutputTokensRejection(t *testing
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, `{"output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}`),
 	}}
 
-	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
+	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
+	result, err := svc.Forward(
 		context.Background(),
 		newOpenAIRejectedFieldTestContext(body),
 		newOpenAIRejectedFieldTestAccount(),
@@ -628,7 +636,9 @@ func TestOpenAIGatewayService_ComposesProactiveNamespaceStripWithRejectedFieldRe
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, `{"output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}`),
 	}}
 
-	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
+	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
+	result, err := svc.Forward(
 		context.Background(),
 		newOpenAIRejectedFieldTestContext(body),
 		newOpenAIRejectedFieldTestAccount(),
@@ -745,4 +755,10 @@ func TestNormalizeOpenAIResponsesRejectedFieldRetryBodyClearsUntypedStatusAtInde
 	require.True(t, changed)
 	require.Equal(t, "keep_a", gjson.GetBytes(retryBody, "input.0.status").String())
 	require.False(t, gjson.GetBytes(retryBody, "input.1.status").Exists())
+}
+
+func newOpenAIRequestMutationTestSettings(settingsJSON string) *SettingService {
+	return NewSettingService(&contentModerationTestSettingRepo{values: map[string]string{
+		SettingKeyClaudeCustomization: settingsJSON,
+	}}, nil)
 }

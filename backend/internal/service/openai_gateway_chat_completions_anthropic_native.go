@@ -98,6 +98,14 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
 	}
+	anthropicBody, err = restoreClaudeThinkingConfig(anthropicBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("preserve Claude thinking configuration: %w", err)
+	}
+	if err := validateClaude55Request(anthropicBody, upstreamModel); err != nil {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	anthropicBody, err = restoreNativeAdvisorTools(anthropicBody, body)
 	if err != nil {
 		return nil, fmt.Errorf("preserve advisor tools: %w", err)

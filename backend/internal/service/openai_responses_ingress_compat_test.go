@@ -14,7 +14,7 @@ func TestNormalizeOpenAIResponsesLegacyIngressMessagesOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.False(t, gjson.GetBytes(normalized, "messages").Exists())
-	require.False(t, gjson.GetBytes(normalized, "previous_response_id").Exists())
+	require.Equal(t, "resp_stale", gjson.GetBytes(normalized, "previous_response_id").String())
 	require.Equal(t, "system", gjson.GetBytes(normalized, "input.0.role").String())
 	require.Equal(t, "repo policy", gjson.GetBytes(normalized, "input.0.content").String())
 	require.Equal(t, "function_call", gjson.GetBytes(normalized, "input.1.type").String())
@@ -37,7 +37,7 @@ func TestNormalizeOpenAIResponsesLegacyIngressConvertsChatTopLevelFields(t *test
 	require.Equal(t, "function", gjson.GetBytes(normalized, "tool_choice.type").String())
 	require.Equal(t, "lookup", gjson.GetBytes(normalized, "tool_choice.name").String())
 	require.False(t, gjson.GetBytes(normalized, "tool_choice.function").Exists())
-	require.Equal(t, int64(128), gjson.GetBytes(normalized, "max_output_tokens").Int())
+	require.Equal(t, int64(64), gjson.GetBytes(normalized, "max_output_tokens").Int())
 	require.Equal(t, "high", gjson.GetBytes(normalized, "reasoning.effort").String())
 	require.Equal(t, "auto", gjson.GetBytes(normalized, "reasoning.summary").String())
 	require.Equal(t, "flex", gjson.GetBytes(normalized, "service_tier").String())
@@ -58,6 +58,35 @@ func TestNormalizeOpenAIResponsesLegacyIngressNativeInputRemainsAuthoritative(t 
 	require.False(t, gjson.GetBytes(normalized, "tools.0.name").Exists())
 	require.Equal(t, "native_shape", gjson.GetBytes(normalized, "tool_choice.function.name").String())
 	require.Equal(t, "resp_keep", gjson.GetBytes(normalized, "previous_response_id").String())
+}
+
+func TestNormalizeOpenAIResponsesLegacyIngressTokenLimitPrecedence(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		fields string
+		want   string
+	}{
+		{name: "omitted"},
+		{name: "native_only", fields: `,"max_output_tokens":32`, want: "32"},
+		{name: "native_over_max_tokens", fields: `,"max_output_tokens":32,"max_tokens":64`, want: "32"},
+		{name: "native_over_max_completion_tokens", fields: `,"max_output_tokens":32,"max_completion_tokens":64`, want: "32"},
+		{name: "native_over_both_aliases", fields: `,"max_output_tokens":32,"max_completion_tokens":64,"max_tokens":128`, want: "32"},
+		{name: "native_zero", fields: `,"max_output_tokens":0,"max_tokens":64`, want: "0"},
+		{name: "native_null", fields: `,"max_output_tokens":null,"max_completion_tokens":64`, want: "null"},
+		{name: "completion_over_max_tokens", fields: `,"max_completion_tokens":64,"max_tokens":128`, want: "64"},
+		{name: "completion_only", fields: `,"max_completion_tokens":64`, want: "64"},
+		{name: "max_tokens_only", fields: `,"max_tokens":32`, want: "32"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}]` + tt.fields + `}`)
+			normalized, changed, err := normalizeOpenAIResponsesLegacyIngress(body)
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.Equal(t, tt.want, gjson.GetBytes(normalized, "max_output_tokens").Raw)
+			require.False(t, gjson.GetBytes(normalized, "max_tokens").Exists())
+			require.False(t, gjson.GetBytes(normalized, "max_completion_tokens").Exists())
+		})
+	}
 }
 
 func TestNormalizeOpenAIResponsesLegacyIngressKeepsPromptAliasAndDropsCommands(t *testing.T) {

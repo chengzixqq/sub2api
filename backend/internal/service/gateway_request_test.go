@@ -400,16 +400,30 @@ func TestClaude55FilterThinkingBlocksRemovesSignedChainAfterInvalidBlock(t *test
 	}
 }
 
-func TestSonnet55RetryKeepsBetweenToolsMode(t *testing.T) {
-	for _, messages := range []string{
-		`[{"role":"user","content":"hi"}]`,
-		`[{"role":"assistant","content":[{"type":"thinking","thinking":"old","signature":"invalid"},{"type":"text","text":"answer"}]}]`,
-	} {
-		input := []byte(`{"model":"claude-sonnet-5-5","thinking":{"type":"between_tools"},"output_config":{"effort":"low"},"messages":` + messages + `}`)
-		out := FilterThinkingBlocksForRetry(input, "claude-sonnet-5-5")
-		require.Equal(t, "between_tools", gjson.GetBytes(out, "thinking.type").String())
-		require.Equal(t, "low", gjson.GetBytes(out, "output_config.effort").String())
-		require.NoError(t, validateClaude55Request(out, "claude-sonnet-5-5"))
+func TestClaudeRetryKeepsBetweenToolsMode(t *testing.T) {
+	for _, model := range []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8"} {
+		for _, messages := range []string{
+			`[{"role":"user","content":"hi"}]`,
+			`[{"role":"assistant","content":[{"type":"thinking","thinking":"old","signature":"invalid"},{"type":"text","text":"answer"}]}]`,
+			`[{"role":"assistant","content":[{"type":"thinking","thinking":"old","signature":"invalid"},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]`,
+		} {
+			input := []byte(`{"model":"` + model + `","thinking":{"type":"between_tools"},"output_config":{"effort":"low"},"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"},{"type":"clear_tool_uses_20250919"}]},"messages":` + messages + `}`)
+			for _, filter := range []func([]byte, string) []byte{FilterThinkingBlocksForRetry, FilterSignatureSensitiveBlocksForRetry} {
+				out := filter(input, model)
+				require.Equal(t, "between_tools", gjson.GetBytes(out, "thinking.type").String(), model)
+				require.Equal(t, "low", gjson.GetBytes(out, "output_config.effort").String(), model)
+				require.JSONEq(t, gjson.GetBytes(input, "context_management").Raw, gjson.GetBytes(out, "context_management").Raw, model)
+				require.NoError(t, validateClaude55Request(out, model))
+			}
+		}
+	}
+}
+
+func TestClaudeBetweenToolsPreservesSignedHistory(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8"} {
+		body := []byte(`{"model":"` + model + `","thinking":{"type":"between_tools"},"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"prior","signature":"signed"},{"type":"text","text":"answer"}]}]}`)
+		require.JSONEq(t, string(body), string(FilterThinkingBlocks(body, model)), model)
+		require.JSONEq(t, string(body), string(filterThinkingBlocksDecoded(body, false)), model)
 	}
 }
 

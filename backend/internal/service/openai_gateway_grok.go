@@ -43,6 +43,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	if account.Type != AccountTypeOAuth && account.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("grok account type %s is not supported by Responses forwarding", account.Type)
 	}
+	policy := s.openAIRequestMutationPolicy(ctx, c, account)
 
 	upstreamModel := account.GetMappedModel(originalModel)
 	if strings.TrimSpace(upstreamModel) == "" {
@@ -140,10 +141,13 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		var retryBody []byte
 		var changed bool
 		var trimErr error
-		if invalidEncryptedContent {
+		if invalidEncryptedContent && policy.OpenAIEncryptedReasoningRetryEnabled {
 			retryBody, changed, trimErr = trimGrokInvalidEncryptedContentRetryBody(patchedBody)
+		} else if !invalidEncryptedContent {
+			retryBody, changed, trimErr = sanitizeGrokCompactionReplayBodyWithPolicy(patchedBody, policy.OpenAIEncryptedReasoningRetryEnabled)
 		} else {
-			retryBody, changed, trimErr = sanitizeGrokCompactionReplayBody(patchedBody)
+			resp.Body = io.NopCloser(bytes.NewReader(respBody))
+			break
 		}
 		if trimErr != nil {
 			return nil, fmt.Errorf("prepare Grok replay decode retry: %w", trimErr)
@@ -349,6 +353,10 @@ func isGrokCompactionReplayDecodeError(statusCode int, body []byte) bool {
 }
 
 func sanitizeGrokCompactionReplayBody(body []byte) ([]byte, bool, error) {
+	return sanitizeGrokCompactionReplayBodyWithPolicy(body, true)
+}
+
+func sanitizeGrokCompactionReplayBodyWithPolicy(body []byte, encryptedReasoningRetryEnabled bool) ([]byte, bool, error) {
 	converted, err := convertOpenAICompactInputsForGrok(body)
 	if err != nil {
 		return nil, false, fmt.Errorf("convert Grok compaction replay: %w", err)
@@ -361,17 +369,10 @@ func sanitizeGrokCompactionReplayBody(body []byte) ([]byte, bool, error) {
 	}
 
 	changed := !bytes.Equal(converted, body)
-	if trimOpenAIEncryptedReasoningItems(requestBody) {
+	if encryptedReasoningRetryEnabled && trimOpenAIEncryptedReasoningItems(requestBody) {
 		changed = true
 	}
 	if dropEmptyGrokReplayReasoning(requestBody) {
-		changed = true
-	}
-	if previousID, _ := requestBody["previous_response_id"].(string); strings.TrimSpace(previousID) != "" && !HasFunctionCallOutput(requestBody) {
-		delete(requestBody, "previous_response_id")
-		if _, exists := requestBody["store"]; !exists {
-			requestBody["store"] = false
-		}
 		changed = true
 	}
 	if !changed {

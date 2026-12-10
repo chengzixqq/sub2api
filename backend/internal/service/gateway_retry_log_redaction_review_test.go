@@ -92,6 +92,9 @@ func TestClaudeRetryTransportLogsRespectURLRedaction(t *testing.T) {
 				})
 			}
 			svc := fallbackNativeGatewayForTest(t, upstream, nil)
+			if tc.name == "budget" {
+				svc.settingService.settingRepo.(*fallbackPolicySettingRepo).values[SettingKeyClaudeCustomization] = `{"thinking_budget_retry_enabled":true}`
+			}
 			account := fallbackNativeAccountForTest(false)
 			account.Extra[AccountClaudeCustomizationExtraKey] = map[string]any{
 				"url_redaction_enabled":                 true,

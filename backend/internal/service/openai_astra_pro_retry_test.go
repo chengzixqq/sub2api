@@ -72,6 +72,7 @@ func TestOpenAIGatewayService_OAuthAstraProModeKeptAcrossRejectedFieldRetry(t *t
 	}}
 	upstream.responses[1].Header.Set("Content-Type", "text/event-stream")
 	svc := newOpenAIRejectedFieldTestService(upstream)
+	svc.settingService = newOpenAIRequestMutationTestSettings(`{"openai_rejected_field_retry_enabled":true}`)
 	c, _ := newOpenAIAstraProRetryContext(body)
 
 	result, err := svc.Forward(context.Background(), c, newOpenAIOAuthNamespaceTestAccount(), body)

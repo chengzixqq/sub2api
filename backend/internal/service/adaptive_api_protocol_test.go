@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -175,8 +176,8 @@ func TestAdaptiveProtocolRoutesKimiResponsesToNativeResponses(t *testing.T) {
 	require.Equal(t, "http://responses.example/v1/responses", upstream.lastReq.URL.String())
 	require.True(t, gjson.GetBytes(upstream.lastBody, "input").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "messages").Exists())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+	require.True(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
+	require.Equal(t, "resp_old", gjson.GetBytes(upstream.lastBody, "previous_response_id").String())
 }
 
 func TestAdaptiveProtocolRoutesKimiCodingResponsesToNativeResponses(t *testing.T) {
@@ -209,10 +210,49 @@ func TestAdaptiveProtocolRoutesDeepSeekResponsesToNativeResponses(t *testing.T) 
 	_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", body), account, body)
 	require.Error(t, err)
 	require.Equal(t, "http://responses.example/responses", upstream.lastReq.URL.String())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+	require.True(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
+	require.Equal(t, "resp_old", gjson.GetBytes(upstream.lastBody, "previous_response_id").String())
 	require.Equal(t, int64(32), gjson.GetBytes(upstream.lastBody, "max_output_tokens").Int())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "instructions").Exists())
+}
+
+func TestForwardResponsesNativeAnthropicRejectsContinuationBeforeUpstream(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, managed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stream=%t/managed=%t", stream, managed), func(t *testing.T) {
+				body := []byte(fmt.Sprintf(`{"model":"kimi-k2","previous_response_id":"resp_previous","input":"continue","stream":%t}`, stream))
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+				upstream := &httpUpstreamRecorder{resp: nativeAnthropicStreamResponse()}
+				svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+				if managed {
+					svc.accountRepo = &stubOpenAIAccountRepo{}
+				}
+
+				result, err := svc.Forward(context.Background(), c, nativeAnthropicTestAccount(), body)
+				require.Empty(t, upstream.requests, "an incompatible bridge must reject continuation before sending a partial conversation")
+				require.Error(t, err)
+				require.Nil(t, result)
+				if managed {
+					var failover *UpstreamFailoverError
+					require.ErrorAs(t, err, &failover)
+					require.Equal(t, GatewayFailureStageRequestCompatibility, failover.Stage)
+					require.Equal(t, GatewayFailureScopeRequest, failover.Scope)
+					require.Equal(t, OpenAIHTTPContinuationUnsupportedReason, failover.Reason)
+					require.Equal(t, NextAccountRetry, failover.NextAccountAction)
+					require.Equal(t, http.StatusBadRequest, failover.StatusCode)
+					require.Equal(t, http.StatusBadRequest, failover.ClientStatusCode)
+					require.Contains(t, failover.ClientMessage, "previous_response_id")
+					require.False(t, c.Writer.Written())
+				} else {
+					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					require.Equal(t, "invalid_request_error", gjson.Get(recorder.Body.String(), "error.code").String())
+					require.Contains(t, recorder.Body.String(), "previous_response_id")
+				}
+			})
+		}
+	}
 }
 
 func TestFixedCNChatProtocolOverridesStaleResponsesMode(t *testing.T) {

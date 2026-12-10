@@ -78,12 +78,13 @@ func TestTransformClaudeToGemini_AttributionSystemText(t *testing.T) {
 				}
 				before, err := json.Marshal(input)
 				require.NoError(t, err)
-				body, err := TransformClaudeToGeminiWithOptions(input, "test-project", input.Model, TransformOptions{})
+				body, err := TransformClaudeToGeminiWithOptions(input, "test-project", input.Model, TransformOptions{EnableIdentityPatch: true, IdentityPatch: "test identity"})
 				require.NoError(t, err)
 				var got V1InternalRequest
 				require.NoError(t, json.Unmarshal(body, &got))
 				var texts []string
-				for _, part := range got.Request.SystemInstruction.Parts {
+				require.Equal(t, "test identity", got.Request.SystemInstruction.Parts[0].Text)
+				for _, part := range got.Request.SystemInstruction.Parts[2:] {
 					if part.Text != "\n--- [SYSTEM_PROMPT_END] ---" {
 						texts = append(texts, part.Text)
 					}
@@ -192,13 +193,14 @@ func TestTransformClaudeToGemini_IdentitySystemBlock(t *testing.T) {
 		System:   systemJSON,
 		Messages: []ClaudeMessage{{Role: "user", Content: userJSON}},
 	}
-	body, err := TransformClaudeToGeminiWithOptions(input, "test-project", input.Model, TransformOptions{})
+	body, err := TransformClaudeToGeminiWithOptions(input, "test-project", input.Model, TransformOptions{EnableIdentityPatch: true, IdentityPatch: "test identity"})
 	require.NoError(t, err)
 	var got V1InternalRequest
 	require.NoError(t, json.Unmarshal(body, &got))
 
 	var texts []string
-	for _, part := range got.Request.SystemInstruction.Parts {
+	require.Equal(t, "test identity", got.Request.SystemInstruction.Parts[0].Text)
+	for _, part := range got.Request.SystemInstruction.Parts[2:] {
 		if part.Text != "\n--- [SYSTEM_PROMPT_END] ---" {
 			texts = append(texts, part.Text)
 		}
@@ -209,4 +211,34 @@ func TestTransformClaudeToGemini_IdentitySystemBlock(t *testing.T) {
 		require.NotContains(t, text, "Anthropic")
 	}
 	require.Equal(t, userText, got.Request.Contents[0].Parts[0].Text)
+}
+
+func TestTransformClaudeToGemini_DisabledIdentityPatchPreservesSystem(t *testing.T) {
+	const text = "x-anthropic-billing-header: cc_version=example;\nYou are Codex, based on GPT-6.\nYou are an interactive CLI tool.\nInstructions from: Keep every instruction."
+	for _, system := range []json.RawMessage{nil, json.RawMessage(`""`), json.RawMessage(`[]`), json.RawMessage(`"You are Codex, a coding agent."`), func() json.RawMessage {
+		value, err := json.Marshal([]SystemBlock{{Type: "text", Text: text}, {Type: "text", Text: "Keep the second block."}})
+		require.NoError(t, err)
+		return value
+	}()} {
+		t.Run(string(system), func(t *testing.T) {
+			request := &ClaudeRequest{Model: "claude-sonnet-4-6", System: system, Messages: []ClaudeMessage{{Role: "user", Content: json.RawMessage(`"hello"`)}}}
+			body, err := TransformClaudeToGeminiWithOptions(request, "test-project", request.Model, TransformOptions{})
+			require.NoError(t, err)
+			var got V1InternalRequest
+			require.NoError(t, json.Unmarshal(body, &got))
+			if len(system) == 0 || string(system) == `""` || string(system) == `[]` {
+				require.Nil(t, got.Request.SystemInstruction)
+				return
+			}
+			var want string
+			if json.Unmarshal(system, &want) == nil {
+				require.Len(t, got.Request.SystemInstruction.Parts, 1)
+				require.Equal(t, want, got.Request.SystemInstruction.Parts[0].Text)
+				return
+			}
+			require.Len(t, got.Request.SystemInstruction.Parts, 2)
+			require.Equal(t, text, got.Request.SystemInstruction.Parts[0].Text)
+			require.Equal(t, "Keep the second block.", got.Request.SystemInstruction.Parts[1].Text)
+		})
+	}
 }

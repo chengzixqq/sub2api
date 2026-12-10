@@ -45,7 +45,7 @@ func TestGatewayAnthropicCompatReasoningPricingUsesForwardedEffort(t *testing.T)
 				{"native_max", "claude-fable-5-1", "max", "", "max", 3},
 				{"missing_effort", "kimi-k3", "", "", "", 1},
 				{"disabled_thinking", "kimi-k3", "", "disabled", "", 1},
-				{"unforwarded_thinking", "kimi-k3", "", "enabled", "", 1},
+				{"explicit_thinking_preserved", "kimi-k3", "", "enabled", "high", 1.5},
 			} {
 				mode := "buffered"
 				if stream {
@@ -87,7 +87,14 @@ func TestGatewayAnthropicCompatReasoningPricingUsesForwardedEffort(t *testing.T)
 					result, err := endpoint.call(svc, context.Background(), c, account, body)
 					require.NoError(t, err)
 					require.Len(t, upstream.requestBodies, 1)
-					require.Equal(t, tc.wantEffort, gjson.GetBytes(upstream.requestBodies[0], "output_config.effort").String())
+					wantOutputEffort := tc.wantEffort
+					if tc.thinking == "enabled" {
+						wantOutputEffort = ""
+					}
+					if tc.thinking != "" {
+						require.Equal(t, tc.thinking, gjson.GetBytes(upstream.requestBodies[0], "thinking.type").String())
+					}
+					require.Equal(t, wantOutputEffort, gjson.GetBytes(upstream.requestBodies[0], "output_config.effort").String())
 					require.Equal(t, tc.wantEffort, optionalStringValue(result.ReasoningEffort))
 					if tc.wantEffort == "" {
 						require.Nil(t, result.ReasoningEffort)

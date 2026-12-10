@@ -65,6 +65,9 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	if len(body) == 0 {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Request body is empty")
 	}
+	if !json.Valid(body) || bytes.TrimSpace(body)[0] != '{' {
+		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Request body must be a JSON object")
+	}
 
 	// 解析请求以获取 image_size（用于图片计费）
 	imageInputSize := s.extractImageInputSize(body)
@@ -134,10 +137,19 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		proxyURL = account.Proxy.URL()
 	}
 
-	// Antigravity 上游要求必须包含身份提示词，注入到请求中
-	injectedBody, err := injectIdentityPatchToGeminiRequest(body)
-	if err != nil {
-		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Invalid request body")
+	// 全局 GeminiIdentityPatchEnabled 与旧身份补丁开关均启用时才注入。
+	injectedBody := body
+	geminiPolicy := DefaultClaudeCustomizationSettings()
+	if s.settingService != nil {
+		geminiPolicy = s.settingService.ResolveClaudeCustomizationForRequest(ctx, c, account)
+	}
+	identityPatchEnabled := geminiPolicy.GeminiIdentityPatchEnabled && s.settingService != nil && s.settingService.IsIdentityPatchEnabled(ctx)
+	if identityPatchEnabled {
+		patched, err := injectIdentityPatchToGeminiRequest(body)
+		if err != nil {
+			return nil, s.writeGoogleError(c, http.StatusBadRequest, "Invalid request body")
+		}
+		injectedBody = patched
 	}
 
 	// 清理 Schema
@@ -242,6 +254,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		}
 		if resp.StatusCode == http.StatusBadRequest &&
 			s.settingService != nil &&
+			geminiPolicy.GeminiSignatureRetryEnabled &&
 			s.settingService.IsSignatureRectifierEnabled(ctx) &&
 			isSignatureRelatedError(signatureCheckBody) &&
 			bytes.Contains(injectedBody, []byte(`"thoughtSignature"`)) {
@@ -492,8 +505,13 @@ handleSuccess:
 
 // cleanGeminiRequest 清理 Gemini 请求体中的 Schema
 func cleanGeminiRequest(body []byte) ([]byte, error) {
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("invalid Gemini request JSON")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
 	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := decoder.Decode(&payload); err != nil {
 		return nil, err
 	}
 

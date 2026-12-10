@@ -114,6 +114,45 @@ func (r *settingRepository) Set(ctx context.Context, key, value string) error {
 		Exec(ctx)
 }
 
+// UpdateClaudeCustomization serializes sparse updates across gateway instances.
+func (r *settingRepository) UpdateClaudeCustomization(ctx context.Context, update func(string) (string, error)) error {
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	client := tx.Client()
+	key := service.SettingKeyClaudeCustomization
+	if _, err := client.ExecContext(ctx, `INSERT INTO settings (key,value,updated_at) VALUES ($1,'{}',NOW()) ON CONFLICT (key) DO NOTHING`, key); err != nil {
+		return err
+	}
+	rows, err := client.QueryContext(ctx, `SELECT value FROM settings WHERE key=$1 FOR UPDATE`, key)
+	if err != nil {
+		return err
+	}
+	var raw string
+	if rows.Next() {
+		err = rows.Scan(&raw)
+	} else {
+		err = rows.Err()
+		if err == nil {
+			err = service.ErrSettingNotFound
+		}
+	}
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	next, err := update(raw)
+	if err != nil {
+		return err
+	}
+	if _, err := client.ExecContext(ctx, `UPDATE settings SET value=$2,updated_at=NOW() WHERE key=$1`, key, next); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ReplaceExistingAdminAPIKey 原子轮换仍存在的旧版管理员密钥。
 // 受影响行数为零表示密钥已被删除或不存在，绝不能通过 upsert 重新创建。
 func (r *settingRepository) ReplaceExistingAdminAPIKey(ctx context.Context, value string) (bool, error) {

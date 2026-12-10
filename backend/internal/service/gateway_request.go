@@ -770,10 +770,8 @@ func validateClaude55Request(body []byte, model string) error {
 		return fmt.Errorf("%s requires adaptive thinking; omit thinking or use thinking.type=adaptive and output_config.effort", model)
 	case "between_tools":
 		if !isSonnet55 {
-			if isHaiku55 {
-				return fmt.Errorf("claude-haiku-5-5 requires adaptive thinking; thinking.type=between_tools is unsupported (use thinking.type=disabled at high effort or below)")
-			}
-			return fmt.Errorf("%s requires adaptive thinking; thinking.type=between_tools is unsupported", model)
+			// Forward explicit modes so upstream can validate model availability.
+			break
 		}
 		effort := gjson.GetBytes(body, "output_config.effort").String()
 		if effort == "xhigh" || effort == "max" {
@@ -822,6 +820,21 @@ func validateClaude55Request(body []byte, model string) error {
 	return nil
 }
 
+// restoreClaudeThinkingConfig preserves explicit Anthropic thinking settings
+// through OpenAI request converters that generate their own thinking defaults.
+func restoreClaudeThinkingConfig(converted, original []byte) ([]byte, error) {
+	for _, field := range []string{"thinking", "output_config"} {
+		if value := gjson.GetBytes(original, field); value.Exists() {
+			var err error
+			converted, err = sjson.SetRawBytes(converted, field, []byte(value.Raw))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return converted, nil
+}
+
 // FilterThinkingBlocks removes thinking blocks from request body
 // Returns filtered body or original body if filtering fails (fail-safe)
 // This prevents 400 errors from invalid thinking block signatures.
@@ -833,8 +846,8 @@ func validateClaude55Request(body []byte, model string) error {
 // .pensieve/short-term/knowledge/thinking-block-filter-third-party-upstream-inversion/。
 //
 // 策略 (anthropic-strict only)：
-//   - 当 thinking.type 不是 "enabled"/"adaptive"：移除所有 thinking 相关块
-//   - 当 thinking.type 是 "enabled"/"adaptive"：移除缺失/无效 signature 的 thinking 块（避免 400）
+//   - 当 thinking.type 不是 "enabled"/"adaptive"/"between_tools"：移除所有 thinking 相关块
+//   - 当 thinking.type 是 "enabled"/"adaptive"/"between_tools"：移除缺失/无效 signature 的 thinking 块（避免 400）
 //   - 对要求签名历史完整的 5.5 模型，一旦有无效块，移除历史中的全部 thinking 块
 func FilterThinkingBlocks(body []byte, mappedModel string) []byte {
 	if !ShouldPreFilterThinkingBlocks(mappedModel) {
@@ -853,7 +866,7 @@ func FilterThinkingBlocks(body []byte, mappedModel string) []byte {
 //     "Expected `thinking` or `redacted_thinking`, but found `text`"
 //
 // Strategy (B: preserve content as text):
-//   - Disable top-level `thinking` (remove `thinking` field).
+//   - Remove top-level `thinking`, preserving an explicit `between_tools` mode.
 //   - Convert `thinking` blocks to `text` blocks (preserve the thinking content).
 //   - Remove `redacted_thinking` blocks (cannot be converted to text).
 //   - Ensure no message ends up with empty content.
@@ -911,7 +924,7 @@ func FilterThinkingBlocksForRetry(body []byte, mappedModel string) []byte {
 		bytes.Contains(body, patternThinkingFieldSpaced)
 	if !hasEmptyContent && !hasEmptyTextBlock && !containsThinkingBlocks {
 		if topThinking := gjson.Get(jsonStr, "thinking"); topThinking.Exists() {
-			if claude.IsSonnet55(mappedModel) && topThinking.Get("type").String() == "between_tools" {
+			if topThinking.Get("type").String() == "between_tools" {
 				return body
 			}
 			if out, err := sjson.DeleteBytes(body, "thinking"); err == nil {
@@ -930,10 +943,9 @@ func FilterThinkingBlocksForRetry(body []byte, mappedModel string) []byte {
 
 	modified := false
 
-	// Disable top-level thinking mode for retry to avoid structural/signature constraints upstream.
+	// Preserve an explicit between_tools mode when retrying historical blocks.
 	thinkingMode := gjson.Get(jsonStr, "thinking.type").String()
-	deleteTopLevelThinking := gjson.Get(jsonStr, "thinking").Exists() &&
-		(!claude.IsSonnet55(mappedModel) || thinkingMode != "between_tools")
+	deleteTopLevelThinking := gjson.Get(jsonStr, "thinking").Exists() && thinkingMode != "between_tools"
 
 	for i := 0; i < len(messages); i++ {
 		msgMap, ok := messages[i].(map[string]any)
@@ -1441,8 +1453,9 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel string) []b
 
 	modified := false
 
-	// Disable top-level thinking for retry to avoid structural/signature constraints upstream.
-	if _, exists := req["thinking"]; exists {
+	// Preserve explicit between_tools settings while retrying historical blocks.
+	thinkingMode := gjson.GetBytes(body, "thinking.type").String()
+	if _, exists := req["thinking"]; exists && thinkingMode != "between_tools" {
 		delete(req, "thinking")
 		modified = true
 		// Remove context_management strategies that require thinking to be enabled
@@ -1600,8 +1613,8 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel string) []b
 
 // filterThinkingBlocksInternal removes invalid thinking blocks from request
 // 策略：
-//   - 当 thinking.type 不是 "enabled"/"adaptive"：移除所有 thinking 相关块
-//   - 当 thinking.type 是 "enabled"/"adaptive"：仅移除缺失/无效 signature 的 thinking 块
+//   - 当 thinking.type 不是 "enabled"/"adaptive"/"between_tools"：移除所有 thinking 相关块
+//   - 当 thinking.type 是 "enabled"/"adaptive"/"between_tools"：仅移除缺失/无效 signature 的 thinking 块
 //   - 对 5.5 模型，只要历史中有无效 thinking，就移除所有 thinking/redacted_thinking，
 //     避免留下不连续的签名历史
 func filterThinkingBlocksInternal(body []byte, alwaysThinking bool) []byte {
@@ -1654,7 +1667,7 @@ func thinkingBlocksNeedFiltering(body []byte, alwaysThinking bool) (needs, decid
 			}
 			return true
 		})
-		if thinkType.Type == gjson.String && (thinkType.Str == "enabled" || thinkType.Str == "adaptive") {
+		if thinkType.Type == gjson.String && (thinkType.Str == "enabled" || thinkType.Str == "adaptive" || thinkType.Str == "between_tools") {
 			thinkingEnabled = true
 		}
 	}
@@ -1733,7 +1746,7 @@ func filterThinkingBlocksDecoded(body []byte, alwaysThinking bool) []byte {
 	// Check if thinking is enabled
 	thinkingEnabled := alwaysThinking
 	if thinking, ok := req["thinking"].(map[string]any); ok {
-		if thinkType, ok := thinking["type"].(string); ok && (thinkType == "enabled" || thinkType == "adaptive") {
+		if thinkType, ok := thinking["type"].(string); ok && (thinkType == "enabled" || thinkType == "adaptive" || thinkType == "between_tools") {
 			thinkingEnabled = true
 		}
 	}

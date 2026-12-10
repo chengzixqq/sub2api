@@ -58,16 +58,22 @@ const (
 // ClaudeCustomizationSettings is the fully materialized policy used by the
 // gateway. Boolean fields are concrete after applying defaults and overrides.
 type ClaudeCustomizationSettings struct {
-	Preset                            string `json:"preset"`
-	FallbackPolicy                    string `json:"fallback_policy"`
-	ThinkingPrefilterEnabled          bool   `json:"thinking_prefilter_enabled"`
-	ThinkingSignatureRetryEnabled     bool   `json:"thinking_signature_retry_enabled"`
-	ThinkingToolDowngradeRetryEnabled bool   `json:"thinking_tool_downgrade_retry_enabled"`
-	BetaPolicyMode                    string `json:"beta_policy_mode"`
-	UnknownBetaAction                 string `json:"unknown_beta_action"`
-	FingerprintUnification            bool   `json:"fingerprint_unification"`
-	MetadataPassthrough               bool   `json:"metadata_passthrough"`
-	URLRedactionEnabled               bool   `json:"url_redaction_enabled"`
+	Preset                               string `json:"preset"`
+	FallbackPolicy                       string `json:"fallback_policy"`
+	ThinkingPrefilterEnabled             bool   `json:"thinking_prefilter_enabled"`
+	ThinkingSignatureRetryEnabled        bool   `json:"thinking_signature_retry_enabled"`
+	ThinkingToolDowngradeRetryEnabled    bool   `json:"thinking_tool_downgrade_retry_enabled"`
+	ThinkingBudgetRetryEnabled           bool   `json:"thinking_budget_retry_enabled"`
+	OpenAIRejectedFieldRetryEnabled      bool   `json:"openai_rejected_field_retry_enabled"`
+	OpenAIEncryptedReasoningRetryEnabled bool   `json:"openai_encrypted_reasoning_retry_enabled"`
+	GeminiSignatureCleanupEnabled        bool   `json:"gemini_signature_cleanup_enabled"`
+	GeminiSignatureRetryEnabled          bool   `json:"gemini_signature_retry_enabled"`
+	GeminiIdentityPatchEnabled           bool   `json:"gemini_identity_patch_enabled"`
+	BetaPolicyMode                       string `json:"beta_policy_mode"`
+	UnknownBetaAction                    string `json:"unknown_beta_action"`
+	FingerprintUnification               bool   `json:"fingerprint_unification"`
+	MetadataPassthrough                  bool   `json:"metadata_passthrough"`
+	URLRedactionEnabled                  bool   `json:"url_redaction_enabled"`
 	// CacheControlLimitMode controls what the native Claude /v1/messages and
 	// count_tokens paths do when the client sends more than four cache_control
 	// breakpoints. Protocol conversion paths always trim.
@@ -184,6 +190,14 @@ func (s *SettingService) ClaudeCustomizationWithInvalidFields(ctx context.Contex
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return cfg, nil, err
 	}
+	return decodeClaudeCustomizationSettings(raw)
+}
+
+func decodeClaudeCustomizationSettings(raw string) (ClaudeCustomizationSettings, []string, error) {
+	cfg := DefaultClaudeCustomizationSettings()
+	if strings.TrimSpace(raw) == "" {
+		return cfg, nil, nil
+	}
 	var fields map[string]any
 	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 		return cfg, nil, fmt.Errorf("decode claude customization: %w", errors.Join(ErrClaudeCustomizationCorrupt, err))
@@ -214,8 +228,77 @@ func (s *SettingService) ClaudeCustomizationWithInvalidFields(ctx context.Contex
 		}
 		f.set(&cfg, normalized)
 	}
-	err = materializeClaudeCustomization(&cfg)
+	err := materializeClaudeCustomization(&cfg)
 	return cfg, invalid, err
+}
+
+// PatchClaudeCustomizationSettings preserves omitted fields, including booleans
+// sent by clients predating the multi-provider controls.
+func (s *SettingService) PatchClaudeCustomizationSettings(ctx context.Context, fields map[string]any) (ClaudeCustomizationSettings, error) {
+	if s == nil || s.settingRepo == nil {
+		return ClaudeCustomizationSettings{}, errors.New("setting repository is not configured")
+	}
+	var cfg ClaudeCustomizationSettings
+	update := func(raw string) (string, error) {
+		current, _, err := decodeClaudeCustomizationSettings(raw)
+		if err != nil {
+			return "", err
+		}
+		if preset, exists := fields["preset"]; exists {
+			name, ok := preset.(string)
+			if !ok {
+				return "", errors.New("preset must be a string")
+			}
+			current.Preset = name
+		}
+		for _, f := range claudeCustomizationRegistry {
+			value, exists := fields[f.Key]
+			if !exists {
+				continue
+			}
+			// Older clients send empty alignment enums to preserve stored values.
+			if f.Kind == "enum" && !f.PresetManaged {
+				text, isString := value.(string)
+				if value == nil || (isString && strings.TrimSpace(text) == "") {
+					continue
+				}
+			}
+			normalized, err := f.normalizeOverride(value)
+			if err != nil {
+				return "", err
+			}
+			f.set(&current, normalized)
+		}
+		if err := materializeClaudeCustomization(&current); err != nil {
+			return "", err
+		}
+		encoded, err := json.Marshal(current)
+		cfg = current
+		return string(encoded), err
+	}
+	if writer, ok := s.settingRepo.(interface {
+		UpdateClaudeCustomization(context.Context, func(string) (string, error)) error
+	}); ok {
+		if err := writer.UpdateClaudeCustomization(ctx, update); err != nil {
+			return ClaudeCustomizationSettings{}, err
+		}
+	} else {
+		s.claudeCustomizationMu.Lock()
+		defer s.claudeCustomizationMu.Unlock()
+		raw, err := s.settingRepo.GetValue(ctx, SettingKeyClaudeCustomization)
+		if err != nil && !errors.Is(err, ErrSettingNotFound) {
+			return ClaudeCustomizationSettings{}, err
+		}
+		next, err := update(raw)
+		if err != nil {
+			return ClaudeCustomizationSettings{}, err
+		}
+		if err := s.settingRepo.Set(ctx, SettingKeyClaudeCustomization, next); err != nil {
+			return ClaudeCustomizationSettings{}, err
+		}
+	}
+	s.invalidateAlignmentSnapshot(ctx)
+	return cfg, nil
 }
 
 // ResetClaudeCustomizationField repairs one stored member atomically. An

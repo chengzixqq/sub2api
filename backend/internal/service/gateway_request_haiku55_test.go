@@ -22,7 +22,7 @@ func TestValidateClaude55Request_Haiku55(t *testing.T) {
 		{name: "adaptive thinking passes", extra: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}`},
 		{name: "omitted thinking passes", extra: ``},
 		{name: "enabled thinking rejected", extra: `,"thinking":{"type":"enabled","budget_tokens":8000}`, wantErr: "requires adaptive thinking"},
-		{name: "拒绝 between_tools 并返回 Haiku 错误说明", extra: `,"thinking":{"type":"between_tools"}`, wantErr: "claude-haiku-5-5 requires adaptive thinking; thinking.type=between_tools is unsupported"},
+		{name: "explicit between_tools reaches upstream validation", extra: `,"thinking":{"type":"between_tools"}`},
 		{name: "disabled thinking allowed at medium effort", extra: `,"thinking":{"type":"disabled"},"output_config":{"effort":"medium"}`},
 		{name: "disabled thinking allowed when effort omitted", extra: `,"thinking":{"type":"disabled"}`},
 		{name: "disabled thinking rejected at xhigh", extra: `,"thinking":{"type":"disabled"},"output_config":{"effort":"xhigh"}`, wantErr: "supports only low, medium or high effort"},

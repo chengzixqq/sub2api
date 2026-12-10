@@ -1066,9 +1066,12 @@ func TestAntigravityGatewayService_ForwardGemini_RetriesCorruptedThoughtSignatur
 	}
 
 	svc := &AntigravityGatewayService{
-		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
-		httpUpstream:   upstream,
+		settingService: NewSettingService(&antigravitySettingRepoStub{values: map[string]string{
+			SettingKeyClaudeCustomization: `{"gemini_signature_retry_enabled":true}`,
+			SettingKeyRectifierSettings:   `{"enabled":true,"thinking_signature_enabled":true}`,
+		}}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
+		tokenProvider: &AntigravityTokenProvider{},
+		httpUpstream:  upstream,
 	}
 
 	const originalModel = "gemini-3.1-pro-preview"
@@ -1174,9 +1177,12 @@ func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailove
 	}
 
 	svc := &AntigravityGatewayService{
-		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
-		httpUpstream:   upstream,
+		settingService: NewSettingService(&antigravitySettingRepoStub{values: map[string]string{
+			SettingKeyClaudeCustomization: `{"gemini_signature_retry_enabled":true}`,
+			SettingKeyRectifierSettings:   `{"enabled":true,"thinking_signature_enabled":true}`,
+		}}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
+		tokenProvider: &AntigravityTokenProvider{},
+		httpUpstream:  upstream,
 	}
 
 	result, err := svc.ForwardGemini(context.Background(), c, account, originalModel, "streamGenerateContent", true, body, true)

@@ -86,6 +86,102 @@ func fallbackNativeGatewayForTestWithPolicy(t *testing.T, upstream HTTPUpstream,
 	}
 }
 
+func TestForwardToolSignatureRetryRequiresEffectiveOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		toolOptIn    bool
+		betweenTools bool
+		errorMessage string
+		wantCalls    int
+	}{
+		{name: "tool downgrade disabled", errorMessage: "Invalid signature in tool_use block", wantCalls: 1},
+		{name: "tool-only explicit downgrade", toolOptIn: true, errorMessage: "Invalid signature in tool_use block", wantCalls: 2},
+		{name: "unchanged between_tools stage", toolOptIn: true, betweenTools: true, errorMessage: "Invalid signature in tool_use block", wantCalls: 2},
+		{name: "unrelated thinking error", toolOptIn: true, errorMessage: "Invalid thinking signature", wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := DefaultClaudeCustomizationSettings()
+			policy.ThinkingSignatureRetryEnabled = true
+			policy.ThinkingToolDowngradeRetryEnabled = tc.toolOptIn
+			upstream := &fallbackSequenceUpstream{responses: []*http.Response{
+				{StatusCode: http.StatusBadRequest, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"` + tc.errorMessage + `"}}`))},
+				{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"type":"message","role":"assistant","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":1}}`))},
+			}}
+			svc := fallbackNativeGatewayForTestWithPolicy(t, upstream, nil, policy)
+			body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":32,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"lookup","input":{"city":"Paris"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"sunny"}]}]}`)
+			if tc.betweenTools {
+				body = append([]byte(`{"thinking":{"type":"between_tools"},`), body[1:]...)
+			}
+			parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			_, err = svc.Forward(c.Request.Context(), c, fallbackNativeAccountForTest(false), parsed)
+			require.Equal(t, tc.wantCalls, upstream.calls)
+			if tc.wantCalls == 1 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.NotEqual(t, string(upstream.bodies[0]), string(upstream.bodies[1]))
+			require.Equal(t, "text", gjson.GetBytes(upstream.bodies[1], "messages.0.content.0.type").String())
+			require.Contains(t, gjson.GetBytes(upstream.bodies[1], "messages.0.content.0.text").String(), "Paris")
+			require.Contains(t, gjson.GetBytes(upstream.bodies[1], "messages.1.content.0.text").String(), "sunny")
+			if tc.betweenTools {
+				require.Equal(t, "between_tools", gjson.GetBytes(upstream.bodies[1], "thinking.type").String())
+			}
+		})
+	}
+}
+
+func TestClaudeBetweenToolsReachesNativeUpstreamUnchanged(t *testing.T) {
+	for _, upstreamModel := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8"} {
+		for _, passthrough := range []bool{false, true} {
+			for _, alias := range []bool{false, true} {
+				for _, count := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/passthrough=%t/alias=%t/count=%t", upstreamModel, passthrough, alias, count), func(t *testing.T) {
+						responseBody := `{"type":"message","role":"assistant","model":"` + upstreamModel + `","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":1}}`
+						endpoint := "/v1/messages"
+						if count {
+							responseBody = `{"input_tokens":10}`
+							endpoint += "/count_tokens"
+						}
+						upstream := &fallbackSequenceUpstream{responses: []*http.Response{{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": []string{"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(responseBody)),
+						}}}
+						svc := fallbackNativeGatewayForTest(t, upstream, nil)
+						account := fallbackNativeAccountForTest(passthrough)
+						model := upstreamModel
+						if alias {
+							model = "public-model"
+							account.Credentials["model_mapping"] = map[string]any{model: upstreamModel}
+						}
+						body := []byte(`{"model":"` + model + `","max_tokens":16,"thinking":{"type":"between_tools"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hello"}]}`)
+						parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+						require.NoError(t, err)
+						rec := httptest.NewRecorder()
+						c, _ := gin.CreateTestContext(rec)
+						c.Request = httptest.NewRequest(http.MethodPost, endpoint, nil)
+						if count {
+							err = svc.ForwardCountTokens(c.Request.Context(), c, account, parsed)
+						} else {
+							_, err = svc.Forward(c.Request.Context(), c, account, parsed)
+						}
+						require.NoError(t, err)
+						require.Equal(t, http.StatusOK, rec.Code)
+						require.Equal(t, 1, upstream.calls)
+						require.JSONEq(t, `{"type":"between_tools"}`, gjson.GetBytes(upstream.bodies[0], "thinking").Raw)
+						require.Equal(t, "high", gjson.GetBytes(upstream.bodies[0], "output_config.effort").String())
+						require.Equal(t, upstreamModel, gjson.GetBytes(upstream.bodies[0], "model").String())
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestManagedAnthropicAPIKeyPath_DoesNotTurnUpstream400IntoLocalFailover(t *testing.T) {
 
 	const upstreamJSON = `{"type":"error","error":{"type":"invalid_request_error","message":"thinking signature is invalid"},"request_id":"req_upstream"}`

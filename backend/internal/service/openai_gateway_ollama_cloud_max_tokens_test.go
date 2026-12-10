@@ -546,3 +546,103 @@ func TestForwardResponsesClampsOllamaCloudMaxOutputTokensForCodexClients(t *test
 		})
 	}
 }
+
+func TestForwardResponsesOllamaCloudCapPreservesTokenLimitPriority(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields string
+		cap    any
+		want   string
+	}{
+		{
+			name:   "completion wins over larger tokens",
+			fields: `"max_completion_tokens":32,"max_tokens":256000`,
+			want:   "32",
+		},
+		{
+			name:   "completion wins after decoded tool mutation",
+			fields: `"max_completion_tokens":32,"max_tokens":256000,"tools":[{"type":"image_generation","format":"png"}]`,
+			want:   "32",
+		},
+		{
+			name:   "completion alias respects endpoint cap",
+			fields: `"max_completion_tokens":256000`,
+			want:   "65535",
+		},
+		{
+			name:   "tokens alias respects endpoint cap",
+			fields: `"max_tokens":256000`,
+			want:   "65535",
+		},
+		{
+			name:   "native wins over aliases",
+			fields: `"max_output_tokens":32,"max_completion_tokens":64,"max_tokens":256000`,
+			want:   "32",
+		},
+		{
+			name:   "native limit respects endpoint cap",
+			fields: `"max_output_tokens":256000,"max_completion_tokens":32,"max_tokens":64`,
+			want:   "65535",
+		},
+		{
+			name:   "native zero stays explicit",
+			fields: `"max_output_tokens":0,"max_completion_tokens":64,"max_tokens":256000`,
+			want:   "0",
+		},
+		{
+			name:   "native null stays explicit",
+			fields: `"max_output_tokens":null,"max_completion_tokens":64,"max_tokens":256000`,
+			want:   "null",
+		},
+		{
+			name:   "completion zero stays explicit",
+			fields: `"max_completion_tokens":0,"max_tokens":256000`,
+			want:   "0",
+		},
+		{
+			name:   "completion null stays explicit",
+			fields: `"max_completion_tokens":null,"max_tokens":256000`,
+			want:   "null",
+		},
+		{
+			name:   "omitted stays omitted",
+			fields: `"metadata":{"source":"regression"}`,
+		},
+		{
+			name:   "disabled cap preserves chosen alias",
+			fields: `"max_completion_tokens":256000,"max_tokens":512000`,
+			cap:    0,
+			want:   "256000",
+		},
+		{
+			name:   "custom cap applies to chosen alias",
+			fields: `"max_completion_tokens":32,"max_tokens":256000`,
+			cap:    16,
+			want:   "16",
+		},
+	}
+	for _, platform := range []string{PlatformOpenAI, PlatformDeepseek, PlatformKimi, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode} {
+		t.Run(platform, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					body := []byte(`{"model":"deepseek-v4-flash","input":"hi","stream":false,` + test.fields + `}`)
+					account := ollamaUpstreamTestAccount(platform, 7007)
+					account.Credentials["api_protocol"] = APIProtocolResponses
+					account.Extra[openai_compat.ExtraKeyResponsesMode] = string(openai_compat.ResponsesSupportModeForceResponses)
+					if test.cap != nil {
+						account.Extra[OllamaCloudMaxTokensCapExtraKey] = test.cap
+					}
+					upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
+					svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+					_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", body), account, body)
+					require.Error(t, err)
+					require.NotNil(t, upstream.lastReq)
+					require.Equal(t, "https://ollama.com/v1/responses", upstream.lastReq.URL.String())
+					require.Equal(t, test.want, gjson.GetBytes(upstream.lastBody, "max_output_tokens").Raw)
+					require.False(t, gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Exists())
+					require.False(t, gjson.GetBytes(upstream.lastBody, "max_tokens").Exists())
+				})
+			}
+		})
+	}
+}

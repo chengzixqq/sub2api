@@ -6,7 +6,7 @@ import (
 )
 
 func configuredMinOutputTokens(cfg *config.Config) int {
-	if cfg != nil && cfg.Gateway.MinOutputTokens >= 16 {
+	if cfg != nil && cfg.Gateway.MinOutputTokens >= 1 {
 		return cfg.Gateway.MinOutputTokens
 	}
 	return apicompat.DefaultMinMaxOutputTokens

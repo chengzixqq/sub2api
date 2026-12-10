@@ -66,6 +66,22 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, fmt.Errorf("missing model in request")
 	}
+	if strings.TrimSpace(responsesReq.PreviousResponseID) != "" {
+		message := "previous_response_id cannot be preserved when Responses requests are converted to Anthropic Messages"
+		if s.accountRepo != nil {
+			return nil, &UpstreamFailoverError{
+				StatusCode:        http.StatusBadRequest,
+				Stage:             GatewayFailureStageRequestCompatibility,
+				Scope:             GatewayFailureScopeRequest,
+				Reason:            OpenAIHTTPContinuationUnsupportedReason,
+				NextAccountAction: NextAccountRetry,
+				ClientStatusCode:  http.StatusBadRequest,
+				ClientMessage:     message,
+			}
+		}
+		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", message)
+		return nil, errors.New(message)
+	}
 	clientStream := responsesReq.Stream
 
 	// 3. Convert Responses → Anthropic
@@ -99,6 +115,14 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 	anthropicBody, err := json.Marshal(anthropicReq)
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
+	}
+	anthropicBody, err = restoreClaudeThinkingConfig(anthropicBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("preserve Claude thinking configuration: %w", err)
+	}
+	if err := validateClaude55Request(anthropicBody, upstreamModel); err != nil {
+		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
 	}
 	anthropicBody, err = restoreNativeAdvisorTools(anthropicBody, body)
 	if err != nil {

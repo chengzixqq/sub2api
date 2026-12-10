@@ -1,75 +1,122 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 )
 
-// CleanGeminiNativeThoughtSignatures 从 Gemini 原生 API 请求中替换 thoughtSignature 字段为 dummy 签名，
+// CleanGeminiNativeThoughtSignatures 从 Gemini 原生 API 请求中替换 protocol-level part 的 thoughtSignature 字段为 dummy 签名，
 // 以避免跨账号签名验证错误。
 //
-// 当粘性会话切换账号时（例如原账号异常、不可调度等），旧账号返回的 thoughtSignature
-// 会导致新账号的签名验证失败。通过替换为 dummy 签名，跳过签名验证。
-//
-// CleanGeminiNativeThoughtSignatures replaces thoughtSignature fields with dummy signature
-// in Gemini native API requests to avoid cross-account signature validation errors.
-//
-// When sticky session switches accounts (e.g., original account becomes unavailable),
-// thoughtSignatures from the old account will cause validation failures on the new account.
-// By replacing with dummy signature, we skip signature validation.
+// 保持严格协议边界：仅清理 contents[].parts[] 和 cachedContent.parts[]（或系统指令 parts）中的 thoughtSignature，
+// 绝不触碰 user functionCall.args 内部的参数数据、metadata 或其他非协议 part 字段。
+// 使用 UseNumber() 保持完整的 JSON 数字精度（例如 > 2^53 的大整数 9007199254740993）。
+// 如果未检测到需要替换的协议签名，直接返回原始 bytes（no-op 零开销与零字节抖动）。
 func CleanGeminiNativeThoughtSignatures(body []byte) []byte {
 	if len(body) == 0 {
 		return body
 	}
 
-	// 解析 JSON
-	var data any
-	if err := json.Unmarshal(body, &data); err != nil {
-		// 如果解析失败，返回原始 body（可能不是 JSON 或格式不正确）
+	// 快速检查：如果完全不含 "thoughtSignature"，直接返回原始字节
+	if !bytes.Contains(body, []byte(`"thoughtSignature"`)) {
+		return body
+	}
+	if !json.Valid(body) {
 		return body
 	}
 
-	// 递归替换 thoughtSignature 为 dummy 签名
-	replaced := replaceThoughtSignaturesRecursive(data)
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+
+	var data map[string]any
+	if err := decoder.Decode(&data); err != nil {
+		// 如果解析失败，返回原始 body
+		return body
+	}
+
+	modified := cleanGeminiProtocolThoughtSignatures(data)
+	if !modified {
+		return body
+	}
 
 	// 重新序列化
-	result, err := json.Marshal(replaced)
+	result, err := json.Marshal(data)
 	if err != nil {
-		// 如果序列化失败，返回原始 body
 		return body
 	}
 
 	return result
 }
 
-// replaceThoughtSignaturesRecursive 递归遍历数据结构，将所有 thoughtSignature 字段替换为 dummy 签名
-func replaceThoughtSignaturesRecursive(data any) any {
-	switch v := data.(type) {
-	case map[string]any:
-		// 创建新的 map，替换 thoughtSignature 为 dummy 签名
-		result := make(map[string]any, len(v))
-		for key, value := range v {
-			// 替换 thoughtSignature 字段为 dummy 签名
-			if key == "thoughtSignature" {
-				result[key] = antigravity.DummyThoughtSignature
-				continue
+// cleanGeminiProtocolThoughtSignatures 仅在 Gemini 协议定义的 parts 数组中替换 thoughtSignature
+func cleanGeminiProtocolThoughtSignatures(root map[string]any) bool {
+	modified := false
+
+	// 1. contents[].parts[]
+	if contents, ok := root["contents"].([]any); ok {
+		for _, c := range contents {
+			if contentMap, ok := c.(map[string]any); ok {
+				if cleanPartsThoughtSignatures(contentMap) {
+					modified = true
+				}
 			}
-			// 递归处理嵌套结构
-			result[key] = replaceThoughtSignaturesRecursive(value)
 		}
-		return result
-
-	case []any:
-		// 递归处理数组中的每个元素
-		result := make([]any, len(v))
-		for i, item := range v {
-			result[i] = replaceThoughtSignaturesRecursive(item)
-		}
-		return result
-
-	default:
-		// 基本类型（string, number, bool, null）直接返回
-		return v
 	}
+
+	// 2. cachedContent.parts[] / cached_content.parts[] / cachedContent.contents[].parts[]
+	for _, ccKey := range []string{"cachedContent", "cached_content"} {
+		if ccVal, ok := root[ccKey].(map[string]any); ok {
+			if cleanPartsThoughtSignatures(ccVal) {
+				modified = true
+			}
+			if contents, ok := ccVal["contents"].([]any); ok {
+				for _, c := range contents {
+					if contentMap, ok := c.(map[string]any); ok {
+						if cleanPartsThoughtSignatures(contentMap) {
+							modified = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 3. systemInstruction.parts[] / system_instruction.parts[]
+	for _, siKey := range []string{"systemInstruction", "system_instruction"} {
+		if siVal, ok := root[siKey].(map[string]any); ok {
+			if cleanPartsThoughtSignatures(siVal) {
+				modified = true
+			}
+		}
+	}
+
+	return modified
+}
+
+// cleanPartsThoughtSignatures 遍历 map 中的 "parts" 列表，仅替换 part 结构本身的 "thoughtSignature"
+func cleanPartsThoughtSignatures(parent map[string]any) bool {
+	parts, ok := parent["parts"].([]any)
+	if !ok || len(parts) == 0 {
+		return false
+	}
+
+	modified := false
+	for _, p := range parts {
+		partMap, ok := p.(map[string]any)
+		if !ok || partMap == nil {
+			continue
+		}
+
+		if sigVal, exists := partMap["thoughtSignature"]; exists {
+			// 如果已经是 dummy 签名，无需替换
+			if str, ok := sigVal.(string); !ok || str != antigravity.DummyThoughtSignature {
+				partMap["thoughtSignature"] = antigravity.DummyThoughtSignature
+				modified = true
+			}
+		}
+	}
+
+	return modified
 }

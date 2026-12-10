@@ -33,10 +33,37 @@ export interface ClaudeCustomizationSettings {
   upstream_header_passthrough: "off" | "on";
   thinking_cache_control: "strip" | "passthrough" | "reject";
   bedrock_cc_context_management: "strip" | "passthrough";
+  // Opt-in request rewrites and retries. Global-only, outside presets, off by default.
+  thinking_budget_retry_enabled: boolean;
+  openai_rejected_field_retry_enabled: boolean;
+  openai_encrypted_reasoning_retry_enabled: boolean;
+  gemini_signature_cleanup_enabled: boolean;
+  gemini_signature_retry_enabled: boolean;
+  gemini_identity_patch_enabled: boolean;
 }
+
+export type CustomizationProvider = "claude" | "openai" | "gemini";
+
+export type RequestMutationKey =
+  | "thinking_budget_retry_enabled"
+  | "openai_rejected_field_retry_enabled"
+  | "openai_encrypted_reasoning_retry_enabled"
+  | "gemini_signature_cleanup_enabled"
+  | "gemini_signature_retry_enabled"
+  | "gemini_identity_patch_enabled";
+
+/**
+ * Body of a customization update. The server merges it over the stored
+ * document, so a request mutation switch left out keeps its stored value.
+ */
+export type ClaudeCustomizationUpdate =
+  Omit<ClaudeCustomizationSettings, RequestMutationKey> &
+  Partial<Pick<ClaudeCustomizationSettings, RequestMutationKey>>;
 
 export interface ClaudeCustomizationField {
   key: keyof ClaudeCustomizationSettings;
+  /** Missing on servers that predate provider metadata; those fields are Claude's. */
+  provider?: CustomizationProvider;
   group: string;
   kind: "enum" | "bool";
   options: string[] | null;
@@ -76,7 +103,7 @@ export async function getClaudeCustomization(): Promise<ClaudeCustomizationRespo
 }
 
 export async function updateClaudeCustomization(
-  settings: ClaudeCustomizationSettings,
+  settings: ClaudeCustomizationUpdate,
 ): Promise<ClaudeCustomizationResponse> {
   const { data } = await apiClient.put<ClaudeCustomizationResponse>(
     "/admin/settings/customization",

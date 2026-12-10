@@ -352,32 +352,28 @@ func buildSystemInstruction(system json.RawMessage, modelName string, opts Trans
 		// 尝试解析为字符串
 		var sysStr string
 		if err := json.Unmarshal(system, &sysStr); err == nil {
-			sysStr = NeutralizeSystemIdentity(sysStr)
+			if opts.EnableIdentityPatch {
+				sysStr = filterOpenCodePrompt(NeutralizeSystemIdentity(sysStr))
+			}
 			if strings.TrimSpace(sysStr) != "" {
 				if strings.Contains(sysStr, "You are Antigravity") {
 					userHasAntigravityIdentity = true
 				}
-				// 过滤 OpenCode 默认提示词
-				filtered := filterOpenCodePrompt(sysStr)
-				if filtered != "" {
-					userSystemParts = append(userSystemParts, GeminiPart{Text: filtered})
-				}
+				userSystemParts = append(userSystemParts, GeminiPart{Text: sysStr})
 			}
 		} else {
 			// 尝试解析为数组
 			var sysBlocks []SystemBlock
 			if err := json.Unmarshal(system, &sysBlocks); err == nil {
 				for _, block := range sysBlocks {
-					block.Text = NeutralizeSystemIdentity(block.Text)
+					if opts.EnableIdentityPatch {
+						block.Text = filterOpenCodePrompt(NeutralizeSystemIdentity(block.Text))
+					}
 					if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
 						if strings.Contains(block.Text, "You are Antigravity") {
 							userHasAntigravityIdentity = true
 						}
-						// 过滤 OpenCode 默认提示词
-						filtered := filterOpenCodePrompt(block.Text)
-						if filtered != "" {
-							userSystemParts = append(userSystemParts, GeminiPart{Text: filtered})
-						}
+						userSystemParts = append(userSystemParts, GeminiPart{Text: block.Text})
 					}
 				}
 			}
@@ -406,7 +402,7 @@ func buildSystemInstruction(system json.RawMessage, modelName string, opts Trans
 	}
 
 	// 如果用户没有提供 Antigravity 身份，添加结束标记
-	if !userHasAntigravityIdentity {
+	if opts.EnableIdentityPatch && !userHasAntigravityIdentity {
 		parts = append(parts, GeminiPart{Text: "\n--- [SYSTEM_PROMPT_END] ---"})
 	}
 

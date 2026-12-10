@@ -1891,7 +1891,7 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_Non2xxRecordsOllamaActivity(t
 
 func TestOpus55RejectsUnsupportedParametersBeforeMimicry(t *testing.T) {
 	for _, typ := range []string{AccountTypeOAuth, AccountTypeAPIKey} {
-		for _, field := range []string{`"thinking":{"type":"disabled"}`, `"thinking":{"type":"enabled","budget_tokens":1024}`, `"tool_choice":{"type":"any"}`, `"tool_choice":{"type":"tool","name":"lookup"}`} {
+		for _, field := range []string{`"thinking":{"type":"disabled"}`, `"thinking":{"type":"enabled","budget_tokens":1024}`, `"tool_choice":{"type":"any"}`, `"tool_choice":{"type":"tool","name":"lookup"}`, `"thinking":{"type":"between_tools"},"tool_choice":{"type":"any"}`} {
 			for _, count := range []bool{false, true} {
 				rec := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(rec)
@@ -1916,6 +1916,16 @@ func TestOpus55RejectsUnsupportedParametersBeforeMimicry(t *testing.T) {
 				require.Contains(t, rec.Body.String(), "invalid_request_error")
 			}
 		}
+	}
+}
+
+func TestClaudeBetweenToolsSurvivesOAuthNormalization(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-4-8"} {
+		body := []byte(`{"model":"` + model + `","max_tokens":16,"thinking":{"type":"between_tools"},"messages":[{"role":"user","content":"hello"}]}`)
+		require.NoError(t, validateClaude55Request(body, model))
+		out, _ := normalizeClaudeOAuthRequestBody(body, model, claudeOAuthNormalizeOptions{})
+		require.JSONEq(t, `{"type":"between_tools"}`, gjson.GetBytes(out, "thinking").Raw)
+		require.JSONEq(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(out, "messages").Raw)
 	}
 }
 

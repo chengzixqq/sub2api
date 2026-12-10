@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -47,11 +48,17 @@ func TestSettingHandler_CustomizationSchema(t *testing.T) {
 		{"upstream_header_passthrough", "official_alignment", []string{"off", "on"}, "off", "on", "low"},
 		{"thinking_cache_control", "official_alignment", []string{"strip", "passthrough", "reject"}, "strip", "reject", "medium"},
 		{"bedrock_cc_context_management", "official_alignment", []string{"strip", "passthrough"}, "strip", "passthrough", "medium"},
+		{"thinking_budget_retry_enabled", "request_mutation", nil, false, false, "high"},
+		{"openai_rejected_field_retry_enabled", "request_mutation", nil, false, false, "high"},
+		{"openai_encrypted_reasoning_retry_enabled", "request_mutation", nil, false, false, "high"},
+		{"gemini_signature_cleanup_enabled", "request_mutation", nil, false, false, "high"},
+		{"gemini_signature_retry_enabled", "request_mutation", nil, false, false, "high"},
+		{"gemini_identity_patch_enabled", "request_mutation", nil, false, false, "high"},
 	}
 	require.Len(t, response.Data, len(want))
 	for i, f := range want {
 		got := response.Data[i]
-		require.Len(t, got, 12)
+		require.Len(t, got, 13)
 		if f.key == "context_management_missing_beta" {
 			require.Equal(t, []any{"apikey"}, got["account_types"])
 		}
@@ -60,9 +67,16 @@ func TestSettingHandler_CustomizationSchema(t *testing.T) {
 		require.Equal(t, f.group, got["group"])
 		require.Equal(t, f.initial, got["default"])
 		require.Equal(t, f.official, got["official_value"])
-		require.Equal(t, f.group != "official_alignment", got["preset_managed"])
-		require.Equal(t, f.key != "models_catalog", got["account_overridable"])
-		require.Equal(t, f.key == "models_catalog", got["global_only"])
+		require.Equal(t, f.group != "official_alignment" && f.group != "request_mutation", got["preset_managed"])
+		require.Equal(t, f.key != "models_catalog" && f.group != "request_mutation", got["account_overridable"])
+		require.Equal(t, f.key == "models_catalog" || f.group == "request_mutation", got["global_only"])
+		provider := "claude"
+		if strings.HasPrefix(f.key, "openai_") {
+			provider = "openai"
+		} else if strings.HasPrefix(f.key, "gemini_") {
+			provider = "gemini"
+		}
+		require.Equal(t, provider, got["provider"])
 		require.Contains(t, []string{"none", "low", "medium", "high"}, got["risk"])
 		if f.risk != "" {
 			require.Equal(t, f.risk, got["risk"])

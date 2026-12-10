@@ -98,6 +98,14 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
 	}
+	anthropicBody, err = restoreClaudeThinkingConfig(anthropicBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("preserve Claude thinking configuration: %w", err)
+	}
+	if err := validateClaude55Request(anthropicBody, mappedModel); err != nil {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	if !account.IsOAuth() {
 		// OAuth accounts get their id from the mimicry below.
 		anthropicBody = withChatCompletionsMetadataUserID(body, anthropicBody)

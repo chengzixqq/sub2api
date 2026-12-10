@@ -38,25 +38,20 @@ func customizationHits(c *gin.Context, settings *service.SettingService, account
 	return hits
 }
 
-type updateClaudeCustomizationRequest struct {
-	service.ClaudeCustomizationSettings
-}
-
-// UpdateClaudeCustomization replaces the global policy. The preset controls
-// official/magic defaults; custom preserves the explicitly supplied fields.
+// UpdateClaudeCustomization merges explicitly supplied fields into the policy.
 func (h *SettingHandler) UpdateClaudeCustomization(c *gin.Context) {
-	var req updateClaudeCustomizationRequest
+	var req map[string]any
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid customization settings: "+err.Error())
 		return
 	}
-	if err := h.settingService.SetClaudeCustomizationSettings(c.Request.Context(), req.ClaudeCustomizationSettings); err != nil {
-		response.BadRequest(c, err.Error())
+	if req == nil {
+		response.BadRequest(c, "customization settings must be an object")
 		return
 	}
-	cfg, err := h.settingService.GetClaudeCustomizationSettings(c.Request.Context())
+	cfg, err := h.settingService.PatchClaudeCustomizationSettings(c.Request.Context(), req)
 	if err != nil {
-		response.ErrorFrom(c, err)
+		response.BadRequest(c, err.Error())
 		return
 	}
 	response.Success(c, gin.H{"global": cfg})
@@ -73,22 +68,9 @@ func (h *SettingHandler) ApplyClaudeCustomizationPreset(c *gin.Context) {
 		response.BadRequest(c, "invalid preset: "+err.Error())
 		return
 	}
-	cfg, err := h.settingService.GetClaudeCustomizationSettings(c.Request.Context())
+	persisted, err := h.settingService.PatchClaudeCustomizationSettings(c.Request.Context(), map[string]any{"preset": req.Preset})
 	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	cfg.Preset = req.Preset
-	if err := h.settingService.SetClaudeCustomizationSettings(c.Request.Context(), cfg); err != nil {
 		response.BadRequest(c, err.Error())
-		return
-	}
-	// SetClaudeCustomizationSettings materializes built-in presets on its value
-	// receiver before persisting. Reload it so the response reflects the exact
-	// values now active instead of the pre-existing fields from the old preset.
-	persisted, err := h.settingService.GetClaudeCustomizationSettings(c.Request.Context())
-	if err != nil {
-		response.ErrorFrom(c, err)
 		return
 	}
 	response.Success(c, gin.H{"global": persisted})

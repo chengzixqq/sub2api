@@ -48,11 +48,10 @@ func ollamaCloudResponsesUpstreamBaseURL(account *Account) string {
 	return account.GetOpenAIBaseURL()
 }
 
-// ollamaCloudResponsesMaxOutputTokensClamp 是原生 /v1/responses 路径的 clamp：在
-// 平台字段归一化之后独立调用，不改写原有的 max_output_tokens 平台 switch。判定：
-// 实际 Responses 上游（ollamaCloudResponsesUpstreamBaseURL）为 ollama.com 的
-// APIKey 账号 + 映射后的出站模型是 DeepSeek 系；openai 平台 max_tokens 刚被归一化
-// patch 到 max_output_tokens 时取 max_tokens 为生效值。未命中返回 ok=false。
+// ollamaCloudResponsesMaxOutputTokensClamp 是原生 /v1/responses 路径的 clamp。
+// 实际 Responses 上游为 ollama.com、账号为 APIKey 且映射后的模型为 DeepSeek 系时生效。
+// 字段按 max_output_tokens > max_completion_tokens > max_tokens 取首个存在值，
+// 与调用方尚待应用的归一化 patch 使用相同优先级。未命中返回 ok=false。
 // 实测：ollama.com/v1/responses max_output_tokens=256000 被上游以 "max_tokens
 // (256000) exceeds model's maximum output tokens (65536)" 400 拒绝（DeepSeek 模型）。
 func ollamaCloudResponsesMaxOutputTokensClamp(account *Account, upstreamModel string, body []byte) (int64, bool) {
@@ -62,9 +61,12 @@ func ollamaCloudResponsesMaxOutputTokensClamp(account *Account, upstreamModel st
 	if !isOllamaCloudBaseURL(ollamaCloudResponsesUpstreamBaseURL(account)) {
 		return 0, false
 	}
-	value := gjson.GetBytes(body, "max_output_tokens")
-	if !value.Exists() && account.Platform == PlatformOpenAI {
-		value = gjson.GetBytes(body, "max_tokens")
+	var value gjson.Result
+	for _, field := range []string{"max_output_tokens", "max_completion_tokens", "max_tokens"} {
+		value = gjson.GetBytes(body, field)
+		if value.Exists() {
+			break
+		}
 	}
 	cap := ollamaCloudMaxTokensCap(account)
 	if cap <= 0 || !value.Exists() || value.Type != gjson.Number || value.Int() <= cap {

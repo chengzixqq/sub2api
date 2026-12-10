@@ -59,6 +59,11 @@ func (s *GatewayService) ForwardAsResponses(
 	if err := json.Unmarshal(adaptedBody, &responsesReq); err != nil {
 		return nil, fmt.Errorf("parse responses request: %w", err)
 	}
+	if strings.TrimSpace(responsesReq.PreviousResponseID) != "" {
+		err := fmt.Errorf("previous_response_id cannot be preserved when Responses requests are converted to Anthropic Messages")
+		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	originalModel := responsesReq.Model
 	clientStream := responsesReq.Stream
 
@@ -108,6 +113,14 @@ func (s *GatewayService) ForwardAsResponses(
 	anthropicBody, err := json.Marshal(anthropicReq)
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
+	}
+	anthropicBody, err = restoreClaudeThinkingConfig(anthropicBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("preserve Claude thinking configuration: %w", err)
+	}
+	if err := validateClaude55Request(anthropicBody, mappedModel); err != nil {
+		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
 	}
 
 	anthropicBody, err = restoreNativeAdvisorTools(anthropicBody, body)

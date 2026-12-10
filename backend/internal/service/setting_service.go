@@ -163,6 +163,7 @@ type SettingService struct {
 	openAIQuotaAutoPauseSettingsSF    singleflight.Group
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
 	claudeCustomizationErrorLogAt     atomic.Int64
+	claudeCustomizationMu             sync.Mutex
 	alignmentOverrideErrorLogAt       atomic.Int64
 	alignmentPanicLogAt               atomic.Int64
 	alignmentHits                     *AlignmentHitRecorder

@@ -155,7 +155,11 @@ func TestGrokResponseAuditRetryDoesNotKeepFailedAttemptModel(t *testing.T) {
 		},
 		grokAuditHTTPResponse("application/json", grokAuditResponsesJSON("grok-4.5-build")),
 	}}
-	result, err := (&OpenAIGatewayService{httpUpstream: upstream}).Forward(context.Background(), c, grokAuditAPIKeyAccount(88401), body)
+	svc := &OpenAIGatewayService{
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
+	result, err := svc.Forward(context.Background(), c, grokAuditAPIKeyAccount(88401), body)
 	require.NoError(t, err)
 	require.Len(t, upstream.requests, 2)
 	require.Equal(t, "grok-4.5-build", result.UpstreamResponseModel)

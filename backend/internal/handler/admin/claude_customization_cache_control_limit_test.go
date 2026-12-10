@@ -224,7 +224,7 @@ func TestOldAccountClientPreservesAlignmentFields(t *testing.T) {
 	for _, field := range service.ClaudeCustomizationFields() {
 		if field.Group == service.ClaudeFieldGroupOfficialAlignment {
 			stored[field.Key] = field.OfficialValue
-		} else {
+		} else if field.AccountOverridable {
 			patch[field.Key] = field.Default
 		}
 	}

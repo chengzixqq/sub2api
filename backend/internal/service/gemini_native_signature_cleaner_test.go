@@ -49,27 +49,10 @@ func TestCleanGeminiNativeThoughtSignatures_InvalidJSONReturnsOriginal(t *testin
 	require.Equal(t, input, cleaned)
 }
 
-func TestReplaceThoughtSignaturesRecursive_OnlyReplacesTargetField(t *testing.T) {
-	input := map[string]any{
-		"thoughtSignature": "sig_root",
-		"signature":        "keep_signature",
-		"nested": []any{
-			map[string]any{
-				"thoughtSignature": "sig_nested",
-				"signature":        "keep_nested_signature",
-			},
-		},
-	}
+func TestCleanGeminiNativeThoughtSignatures_NoThoughtSignaturesNoop(t *testing.T) {
+	input := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
 
-	got, ok := replaceThoughtSignaturesRecursive(input).(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, antigravity.DummyThoughtSignature, got["thoughtSignature"])
-	require.Equal(t, "keep_signature", got["signature"])
+	cleaned := CleanGeminiNativeThoughtSignatures(input)
 
-	nested, ok := got["nested"].([]any)
-	require.True(t, ok)
-	nestedMap, ok := nested[0].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, antigravity.DummyThoughtSignature, nestedMap["thoughtSignature"])
-	require.Equal(t, "keep_nested_signature", nestedMap["signature"])
+	require.Equal(t, string(input), string(cleaned))
 }

@@ -622,10 +622,14 @@ func (s *AntigravityGatewayService) getClaudeTransformOptions(ctx context.Contex
 		opts.EnableMCPXML = group.MCPXMLInject
 	}
 	if s.settingService == nil {
+		opts.EnableIdentityPatch = false
 		return opts
 	}
-	opts.EnableIdentityPatch = s.settingService.IsIdentityPatchEnabled(ctx)
-	opts.IdentityPatch = s.settingService.GetIdentityPatchPrompt(ctx)
+	policy := s.settingService.ResolveClaudeCustomizationForRequest(ctx, nil, nil)
+	opts.EnableIdentityPatch = policy.GeminiIdentityPatchEnabled && s.settingService.IsIdentityPatchEnabled(ctx)
+	if opts.EnableIdentityPatch {
+		opts.IdentityPatch = s.settingService.GetIdentityPatchPrompt(ctx)
+	}
 	return opts
 }
 
@@ -720,11 +724,20 @@ func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionIma
 }
 
 // injectIdentityPatchToGeminiRequest 为 Gemini 格式请求注入身份提示词
-// 如果请求中已包含 "You are Antigravity" 则不重复注入
+// 如果请求中已包含 "You are Antigravity" 则不重复注入。
+// 使用 json.NewDecoder + UseNumber() 确保完整保留 JSON 大整数精度（例如 9007199254740993）。
 func injectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("invalid Gemini request JSON")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
 	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
+	if err := decoder.Decode(&request); err != nil {
 		return nil, fmt.Errorf("解析 Gemini 请求失败: %w", err)
+	}
+	if request == nil {
+		return nil, fmt.Errorf("gemini request must be a JSON object")
 	}
 
 	identityFound := false
@@ -780,10 +793,6 @@ func injectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
 
 // wrapV1InternalRequest 包装请求为 v1internal 格式
 func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model string, originalBody []byte) ([]byte, error) {
-	var request any
-	if err := json.Unmarshal(originalBody, &request); err != nil {
-		return nil, fmt.Errorf("解析请求体失败: %w", err)
-	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return nil, errAntigravityProjectIDRequired
@@ -795,7 +804,7 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 		"userAgent":   "antigravity", // 固定值，与官方客户端一致
 		"requestType": "agent",
 		"model":       model,
-		"request":     request,
+		"request":     json.RawMessage(originalBody),
 	}
 
 	return json.Marshal(wrapped)

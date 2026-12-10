@@ -33,6 +33,7 @@ const (
 // OfficialValue describes the official behavior even for fields outside presets.
 type ClaudeCustomizationField struct {
 	Key                string   `json:"key"`
+	Provider           string   `json:"provider"`
 	Group              string   `json:"group"`
 	Kind               string   `json:"kind"`
 	Options            []string `json:"options"`
@@ -71,7 +72,7 @@ func bindClaudeField[T bool | string](key, group, risk string, member func(*Clau
 	}
 	return claudeFieldBinding{
 		ClaudeCustomizationField: ClaudeCustomizationField{
-			Key: key, Group: group, Kind: kind, Options: options, Risk: risk,
+			Key: key, Provider: "claude", Group: group, Kind: kind, Options: options, Risk: risk,
 			Default: initial, MagicValue: initial, OfficialValue: official,
 			PresetManaged: group != ClaudeFieldGroupOfficialAlignment, AccountOverridable: true,
 		},
@@ -92,6 +93,12 @@ func (f claudeFieldBinding) globalOnly() claudeFieldBinding {
 	return f
 }
 
+func (f claudeFieldBinding) optIn(provider string) claudeFieldBinding {
+	f.Provider = provider
+	f.PresetManaged = false
+	return f.globalOnly()
+}
+
 func (f claudeFieldBinding) normalizeEnum(value string) (string, bool) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	return value, slices.Contains(f.Options, value)
@@ -103,7 +110,7 @@ func (f claudeFieldBinding) normalizeOverride(value any) (any, error) {
 	if f.Kind == "bool" {
 		b, ok := value.(bool)
 		if !ok {
-			return nil, fmt.Errorf("%s must be boolean or null", f.Key)
+			return nil, fmt.Errorf("%s must be boolean", f.Key)
 		}
 		return b, nil
 	}
@@ -257,6 +264,25 @@ var claudeCustomizationRegistry = [...]claudeFieldBinding{
 	bindClaudeField(ClaudeFieldBedrockCCContextManagement, ClaudeFieldGroupOfficialAlignment, "medium",
 		func(s *ClaudeCustomizationSettings) *string { return &s.BedrockCCContextManagement },
 		ClaudeAlignStrip, ClaudeAlignPassthrough, ClaudeAlignStrip, ClaudeAlignPassthrough),
+
+	// In 0.2.26 budget errors could raise explicit token limits under the rectifier.
+	bindClaudeField("thinking_budget_retry_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.ThinkingBudgetRetryEnabled }, false, false).optIn("claude"),
+	// In 0.2.26 unsupported-field retries could delete explicit output limits/truncation.
+	bindClaudeField("openai_rejected_field_retry_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.OpenAIRejectedFieldRetryEnabled }, false, false).optIn("openai"),
+	// In 0.2.26 invalid_encrypted_content retries automatically removed reasoning history.
+	bindClaudeField("openai_encrypted_reasoning_retry_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.OpenAIEncryptedReasoningRetryEnabled }, false, false).optIn("openai"),
+	// In 0.2.26 switching Gemini accounts automatically cleaned historical signatures.
+	bindClaudeField("gemini_signature_cleanup_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.GeminiSignatureCleanupEnabled }, false, false).optIn("gemini"),
+	// In 0.2.26 native Gemini signature retries only honored the legacy rectifier.
+	bindClaudeField("gemini_signature_retry_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.GeminiSignatureRetryEnabled }, false, false).optIn("gemini"),
+	// In 0.2.26 native Antigravity requests always received an identity patch.
+	bindClaudeField("gemini_identity_patch_enabled", "request_mutation", "high",
+		func(s *ClaudeCustomizationSettings) *bool { return &s.GeminiIdentityPatchEnabled }, false, false).optIn("gemini"),
 }
 
 // ClaudeCustomizationFields returns a copy of the schema in admin display order.

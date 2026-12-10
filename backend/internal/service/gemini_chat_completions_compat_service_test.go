@@ -192,7 +192,7 @@ func TestGeminiResponseToChatCompletionsThoughtOnlyResponse(t *testing.T) {
 	got, usage, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil)
 	require.NoError(t, err)
 	require.Len(t, got.Choices, 1)
-	require.Empty(t, got.Choices[0].Message.Content)
+	require.JSONEq(t, `null`, string(got.Choices[0].Message.Content))
 	require.Empty(t, got.Choices[0].Message.ReasoningContent)
 	require.Equal(t, "length", got.Choices[0].FinishReason)
 	require.Equal(t, 64, usage.OutputTokens)

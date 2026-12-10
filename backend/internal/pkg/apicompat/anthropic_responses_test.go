@@ -242,16 +242,17 @@ func TestAnthropicToResponses_ForeignReasoningEnvelopePreservesToolHistory(t *te
 	}
 }
 
-func TestAnthropicToResponses_MaxTokensFloor(t *testing.T) {
+func TestAnthropicToResponses_PreservesSmallMaxTokensByDefault(t *testing.T) {
 	req := &AnthropicRequest{
 		Model:     "gpt-5.2",
-		MaxTokens: 10, // below minMaxOutputTokens (128)
+		MaxTokens: 1,
 		Messages:  []AnthropicMessage{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
 	}
 
 	resp, err := AnthropicToResponses(req)
 	require.NoError(t, err)
-	assert.Equal(t, 128, *resp.MaxOutputTokens)
+	require.NotNil(t, resp.MaxOutputTokens)
+	assert.Equal(t, 1, *resp.MaxOutputTokens)
 }
 
 // ---------------------------------------------------------------------------

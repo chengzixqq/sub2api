@@ -38,6 +38,13 @@ func isClaudeCodeClient(userAgent string, metadataUserID string) bool {
 	return ParseMetadataUserID(metadataUserID) != nil
 }
 
+// isClaudeCodeRequest also recognizes attribution retained by forwarding
+// proxies that replace the client's User-Agent.
+func isClaudeCodeRequest(ctx context.Context, userAgent, metadataUserID string, body []byte) bool {
+	return IsClaudeCodeClient(ctx) || isClaudeCodeClient(userAgent, metadataUserID) ||
+		(metadataUserID != "" && systemHasBillingAttributionBlock(body))
+}
+
 func shouldUseClaudeCodeNoopDeltaKeepalive(userAgent string) bool {
 	version := ExtractCLIVersion(userAgent)
 	if version == "" {
@@ -109,21 +116,19 @@ func (s *GatewayService) shouldRectifySignatureError(ctx context.Context, c *gin
 	if !ShouldRectifyThinkingSignatureError(mappedModel) {
 		return false
 	}
-	// A signature-related error is only eligible for thinking rectification when
-	// the request actually carries a thinking payload. This prevents unrelated
-	// upstream errors containing the word "signature" from being replayed with
-	// a different body and potentially turning a real 400 into a success.
-	if !hasThinkingPayloadForRetry(requestBody) {
-		return false
-	}
 	if s == nil || s.settingService == nil || account == nil {
 		return false
 	}
-	if s.settingService != nil {
-		customization := s.settingService.ResolveClaudeCustomizationForRequest(ctx, c, account)
-		if !customization.ThinkingSignatureRetryEnabled {
-			return false
-		}
+	customization := s.settingService.ResolveClaudeCustomizationForRequest(ctx, c, account)
+	if !customization.ThinkingSignatureRetryEnabled {
+		return false
+	}
+	// Tool-only history is eligible when its downgrade is explicitly enabled and
+	// the upstream error identifies tool signatures.
+	if !hasThinkingPayloadForRetry(requestBody) &&
+		(!customization.ThinkingToolDowngradeRetryEnabled || !hasSignatureSensitivePayloadForRetry(requestBody) ||
+			!looksLikeToolSignatureError(extractUpstreamErrorMessage(respBody))) {
+		return false
 	}
 	if account.Type == AccountTypeAPIKey {
 		// Built-in signature errors are governed by the resolved customization
@@ -141,6 +146,16 @@ func (s *GatewayService) shouldRectifySignatureError(ctx context.Context, c *gin
 	}
 	// OAuth/SetupToken/Upstream/Bedrock 等：保持原有行为（内置模式 + 原开关）
 	return s.isThinkingBlockSignatureError(respBody) && s.settingService.IsSignatureRectifierEnabled(ctx)
+}
+
+func looksLikeToolSignatureError(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "tool_use") ||
+		strings.Contains(message, "tool_result") ||
+		strings.Contains(message, "functioncall") ||
+		strings.Contains(message, "function_call") ||
+		strings.Contains(message, "functionresponse") ||
+		strings.Contains(message, "function_response")
 }
 
 // isSignatureErrorPattern 仅做模式匹配，不检查开关。

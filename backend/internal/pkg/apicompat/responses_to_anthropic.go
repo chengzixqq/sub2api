@@ -41,10 +41,17 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 			}
 		case "message":
 			for _, part := range item.Content {
-				if part.Type == "output_text" && part.Text != "" {
+				text := ""
+				switch part.Type {
+				case "output_text":
+					text = part.Text
+				case "refusal":
+					text = part.Refusal
+				}
+				if text != "" {
 					blocks = append(blocks, AnthropicContentBlock{
 						Type: "text",
-						Text: part.Text,
+						Text: text,
 					})
 				}
 			}
@@ -202,10 +209,12 @@ func sanitizeAnthropicToolUseInput(name string, raw string) json.RawMessage {
 // Streaming: ResponsesStreamEvent → []AnthropicStreamEvent (stateful converter)
 // ---------------------------------------------------------------------------
 
-// responsesTextPart identifies one output_text part of a streamed response.
+// responsesTextPart identifies one output_text or refusal part of a stream.
 type responsesTextPart struct {
 	OutputIndex  int
 	ContentIndex int
+	Refusal      bool
+	ItemID       string
 }
 
 // ResponsesEventToAnthropicState tracks state for converting a sequence of
@@ -235,12 +244,16 @@ type ResponsesEventToAnthropicState struct {
 	// OutputIndexToBlockIdx maps Responses output_index → Anthropic content block index.
 	OutputIndexToBlockIdx map[int]int
 
-	// textByPart records the text already delivered for each output_text part
+	// textByPart records the text already delivered for each output_text/refusal part
 	// so that a done payload can be reconciled against it. It outlives the
 	// content block; closeCurrentBlock must not reset it.
 	textByPart map[responsesTextPart]*strings.Builder
-	// textDelivered records whether any assistant text reached the client.
-	textDelivered bool
+	// Refusal frames may omit item_id after a message has been identified.
+	refusalItemIDs map[int]string
+	// Track text and refusal delivery independently so mixed messages can
+	// recover either kind without repeating the other.
+	textDelivered    bool
+	refusalDelivered bool
 
 	InputTokens              int
 	OutputTokens             int
@@ -257,6 +270,7 @@ func NewResponsesEventToAnthropicState() *ResponsesEventToAnthropicState {
 	return &ResponsesEventToAnthropicState{
 		OutputIndexToBlockIdx: make(map[int]int),
 		textByPart:            make(map[responsesTextPart]*strings.Builder),
+		refusalItemIDs:        make(map[int]string),
 		Created:               time.Now().Unix(),
 	}
 }
@@ -267,15 +281,26 @@ func ResponsesEventToAnthropicEvents(
 	evt *ResponsesStreamEvent,
 	state *ResponsesEventToAnthropicState,
 ) []AnthropicStreamEvent {
+	if state.MessageStopSent {
+		return nil
+	}
+
 	switch evt.Type {
 	case "response.created":
 		return resToAnthHandleCreated(evt, state)
 	case "response.output_item.added":
 		return resToAnthHandleOutputItemAdded(evt, state)
-	case "response.output_text.delta":
+	case "response.output_text.delta", "response.refusal.delta":
 		return resToAnthHandleTextDelta(evt, state)
-	case "response.output_text.done":
+	case "response.output_text.done", "response.refusal.done":
 		return resToAnthHandleTextDone(evt, state)
+	case "response.content_part.done":
+		if evt.Part != nil && evt.Part.Type == "refusal" {
+			part := resToAnthStreamRefusalPart(evt.OutputIndex, evt.ContentIndex, evt.ItemID, state)
+			events := resToAnthRecoverText(evt.Part.Refusal, part, state)
+			return append(events, closeCurrentBlock(state)...)
+		}
+		return nil
 	case "response.function_call_arguments.delta",
 		// custom/freeform 工具的输入增量与 function_call 参数增量同形。
 		"response.custom_tool_call_input.delta":
@@ -445,6 +470,7 @@ func resToAnthHandleOutputItemAdded(evt *ResponsesStreamEvent, state *ResponsesE
 		return events
 
 	case "message":
+		resToAnthStreamRefusalPart(evt.OutputIndex, 0, evt.Item.ID, state)
 		return nil
 	}
 
@@ -452,11 +478,49 @@ func resToAnthHandleOutputItemAdded(evt *ResponsesStreamEvent, state *ResponsesE
 }
 
 func resToAnthHandleTextDelta(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {
-	return resToAnthEmitText(evt.Delta, resToAnthTextPartOf(evt), state)
+	return resToAnthEmitText(evt.Delta, resToAnthTextPartOf(evt, state), state)
 }
 
-func resToAnthTextPartOf(evt *ResponsesStreamEvent) responsesTextPart {
-	return responsesTextPart{OutputIndex: evt.OutputIndex, ContentIndex: evt.ContentIndex}
+func resToAnthTextPartOf(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) responsesTextPart {
+	if strings.HasPrefix(evt.Type, "response.refusal.") {
+		return resToAnthStreamRefusalPart(evt.OutputIndex, evt.ContentIndex, evt.ItemID, state)
+	}
+	return responsesTextPart{
+		OutputIndex:  evt.OutputIndex,
+		ContentIndex: evt.ContentIndex,
+	}
+}
+
+func resToAnthStreamRefusalPart(outputIndex, contentIndex int, itemID string, state *ResponsesEventToAnthropicState) responsesTextPart {
+	if itemID == "" {
+		itemID = state.refusalItemIDs[outputIndex]
+	} else if state.refusalItemIDs[outputIndex] != itemID {
+		state.refusalItemIDs[outputIndex] = itemID
+		// A later item.done can supply the ID absent from earlier deltas.
+		// Move those builders to the identified key before reconciling it.
+		for part, delivered := range state.textByPart {
+			if part.Refusal && part.ItemID == "" && part.OutputIndex == outputIndex {
+				delete(state.textByPart, part)
+				identified := resToAnthRefusalPart(outputIndex, part.ContentIndex, itemID)
+				state.textByPart[identified] = delivered
+			}
+		}
+	}
+	return resToAnthRefusalPart(outputIndex, contentIndex, itemID)
+}
+
+func resToAnthRefusalPart(outputIndex, contentIndex int, itemID string) responsesTextPart {
+	// Item IDs remain stable when a terminal payload omits earlier items and
+	// shifts the message's position in the output array.
+	if itemID != "" {
+		outputIndex = 0
+	}
+	return responsesTextPart{
+		OutputIndex:  outputIndex,
+		ContentIndex: contentIndex,
+		Refusal:      true,
+		ItemID:       itemID,
+	}
 }
 
 // resToAnthEmitText opens a text block when needed, emits text, and records it
@@ -492,7 +556,11 @@ func resToAnthEmitText(text string, part responsesTextPart, state *ResponsesEven
 		state.textByPart[part] = delivered
 	}
 	_, _ = delivered.WriteString(text)
-	state.textDelivered = true
+	if part.Refusal {
+		state.refusalDelivered = true
+	} else {
+		state.textDelivered = true
+	}
 
 	idx := state.ContentBlockIndex
 	events = append(events, AnthropicStreamEvent{
@@ -511,12 +579,21 @@ func resToAnthEmitText(text string, part responsesTextPart, state *ResponsesEven
 // not extend what was already delivered is left alone.
 func resToAnthRecoverText(text string, part responsesTextPart, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {
 	builder, known := state.textByPart[part]
-	if !known && state.textDelivered {
+	deliveredAny := state.textDelivered
+	if part.Refusal {
+		deliveredAny = state.refusalDelivered
+	}
+	if !known && deliveredAny {
 		// The payload is indexed differently from every delta seen so far, so
-		// which part it finishes cannot be established. Recovering it could
-		// repeat an answer the client already has, which is worse than leaving
-		// a partially delivered one alone.
-		return nil
+		// an ID is needed to establish a distinct refusal part safely.
+		if !part.Refusal || part.ItemID == "" {
+			return nil
+		}
+		for deliveredPart := range state.textByPart {
+			if deliveredPart.Refusal && deliveredPart.ItemID == "" {
+				return nil
+			}
+		}
 	}
 
 	var delivered string
@@ -539,7 +616,11 @@ func resToAnthHandleTextDone(evt *ResponsesStreamEvent, state *ResponsesEventToA
 		return resToAnthHandleBlockDone(state)
 	}
 
-	events := resToAnthRecoverText(evt.Text, resToAnthTextPartOf(evt), state)
+	text := evt.Text
+	if evt.Type == "response.refusal.done" {
+		text = evt.Refusal
+	}
+	events := resToAnthRecoverText(text, resToAnthTextPartOf(evt, state), state)
 	return append(events, resToAnthHandleBlockDone(state)...)
 }
 
@@ -668,6 +749,21 @@ func resToAnthHandleOutputItemDone(evt *ResponsesStreamEvent, state *ResponsesEv
 		return nil
 	}
 
+	if evt.Item.Type == "message" {
+		var events []AnthropicStreamEvent
+		for contentIndex, content := range evt.Item.Content {
+			switch content.Type {
+			case "output_text":
+				part := responsesTextPart{OutputIndex: evt.OutputIndex, ContentIndex: contentIndex}
+				events = append(events, resToAnthRecoverText(content.Text, part, state)...)
+			case "refusal":
+				part := resToAnthStreamRefusalPart(evt.OutputIndex, contentIndex, evt.Item.ID, state)
+				events = append(events, resToAnthRecoverText(content.Refusal, part, state)...)
+			}
+		}
+		return append(events, closeCurrentBlock(state)...)
+	}
+
 	// Handle web_search_call → synthesize server_tool_use + web_search_tool_result blocks.
 	if evt.Item.Type == "web_search_call" && evt.Item.Status == "completed" {
 		return resToAnthHandleWebSearchDone(evt, state)
@@ -744,16 +840,16 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 
 // resToAnthRecoverTerminalText emits assistant text that only ever appeared in
 // the terminal response payload, which some streams populate without sending
-// any output_text event.
+// any output_text or refusal event.
 //
-// It only runs when no text at all reached the client. Streamed events and the
-// terminal output array carry no guaranteed common identity, so reconciling
-// them part by part risks repeating an answer the client already has, which is
-// worse than leaving a partially streamed response as it is.
+// Text uses the existing conservative recovery when nothing has streamed.
+// Refusal item IDs also allow reconciliation across different output indices.
 func resToAnthRecoverTerminalText(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {
-	if state.textDelivered || evt.Response == nil {
+	if evt.Response == nil {
 		return nil
 	}
+	recoverText := !state.textDelivered
+	recoverRefusal := !state.refusalDelivered
 
 	var events []AnthropicStreamEvent
 	for outputIndex, item := range evt.Response.Output {
@@ -761,17 +857,72 @@ func resToAnthRecoverTerminalText(evt *ResponsesStreamEvent, state *ResponsesEve
 			continue
 		}
 		for contentIndex, content := range item.Content {
-			if content.Type != "output_text" {
-				continue
-			}
 			part := responsesTextPart{OutputIndex: outputIndex, ContentIndex: contentIndex}
-			events = append(events, resToAnthEmitText(content.Text, part, state)...)
+			switch {
+			case content.Type == "output_text" && recoverText:
+				events = append(events, resToAnthEmitText(content.Text, part, state)...)
+			case content.Type == "refusal" && recoverRefusal:
+				part = resToAnthRefusalPart(outputIndex, contentIndex, item.ID)
+				events = append(events, resToAnthEmitText(content.Refusal, part, state)...)
+			case content.Type == "refusal":
+				part = resToAnthRefusalPart(outputIndex, contentIndex, item.ID)
+				if state.textByPart[part] == nil && item.ID != "" {
+					// A terminal item can identify earlier unnamed deltas when
+					// their indices and delivered prefix still match.
+					unnamed := resToAnthRefusalPart(outputIndex, contentIndex, "")
+					if delivered := state.textByPart[unnamed]; delivered != nil && strings.HasPrefix(content.Refusal, delivered.String()) {
+						part = resToAnthStreamRefusalPart(outputIndex, contentIndex, item.ID, state)
+					}
+				}
+				if state.textByPart[part] == nil {
+					resToAnthReconcileUnnamedTerminalRefusal(content.Refusal, part, evt.Response, state)
+				}
+				events = append(events, resToAnthRecoverText(content.Refusal, part, state)...)
+			}
 		}
 	}
 	if len(events) > 0 {
 		events = append(events, closeCurrentBlock(state)...)
 	}
 	return events
+}
+
+// A terminal response can omit earlier items and shift an unnamed refusal's
+// indices. Recover its tail only when the delivered prefix identifies exactly
+// one streamed part and exactly one terminal part.
+func resToAnthReconcileUnnamedTerminalRefusal(text string, terminalPart responsesTextPart, response *ResponsesResponse, state *ResponsesEventToAnthropicState) {
+	var streamedPart responsesTextPart
+	var delivered *strings.Builder
+	for part, builder := range state.textByPart {
+		if !part.Refusal || part.ItemID != "" || builder.Len() == 0 || !strings.HasPrefix(text, builder.String()) {
+			continue
+		}
+		if delivered != nil {
+			return
+		}
+		streamedPart = part
+		delivered = builder
+	}
+	if delivered == nil {
+		return
+	}
+
+	terminalMatches := 0
+	for _, item := range response.Output {
+		if item.Type != "message" {
+			continue
+		}
+		for _, content := range item.Content {
+			if content.Type == "refusal" && strings.HasPrefix(content.Refusal, delivered.String()) {
+				terminalMatches++
+				if terminalMatches > 1 {
+					return
+				}
+			}
+		}
+	}
+	delete(state.textByPart, streamedPart)
+	state.textByPart[terminalPart] = delivered
 }
 
 func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {

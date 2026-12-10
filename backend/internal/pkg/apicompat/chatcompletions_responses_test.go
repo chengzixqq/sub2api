@@ -291,7 +291,7 @@ func mustMarshalJSON(t *testing.T, value any) []byte {
 }
 
 func TestChatCompletionsToResponses_MaxTokens(t *testing.T) {
-	t.Run("default floor", func(t *testing.T) {
+	t.Run("preserves small explicit limit by default", func(t *testing.T) {
 		maxTokens := 1
 		req := &ChatCompletionsRequest{
 			Model:     "gpt-4o",
@@ -301,7 +301,7 @@ func TestChatCompletionsToResponses_MaxTokens(t *testing.T) {
 		resp, err := ChatCompletionsToResponses(req)
 		require.NoError(t, err)
 		require.NotNil(t, resp.MaxOutputTokens)
-		assert.Equal(t, DefaultMinMaxOutputTokens, *resp.MaxOutputTokens)
+		assert.Equal(t, 1, *resp.MaxOutputTokens)
 	})
 
 	t.Run("configured floor", func(t *testing.T) {
@@ -341,8 +341,7 @@ func TestChatCompletionsToResponses_MaxTokens(t *testing.T) {
 		resp, err := ChatCompletionsToResponses(req)
 		require.NoError(t, err)
 		require.NotNil(t, resp.MaxOutputTokens)
-		// Below minMaxOutputTokens (128), should be clamped
-		assert.Equal(t, minMaxOutputTokens, *resp.MaxOutputTokens)
+		assert.Equal(t, 100, *resp.MaxOutputTokens)
 	})
 
 	t.Run("max_completion_tokens_preferred", func(t *testing.T) {
@@ -373,6 +372,21 @@ func TestChatCompletionsToResponses_MaxTokens(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, resp.MaxOutputTokens)
 		assert.Equal(t, 16, *resp.MaxOutputTokens)
+	})
+
+	t.Run("small max_completion_tokens preferred by default", func(t *testing.T) {
+		maxTokens := 500
+		maxCompletion := 1
+		req := &ChatCompletionsRequest{
+			Model:               "gpt-4o",
+			MaxTokens:           &maxTokens,
+			MaxCompletionTokens: &maxCompletion,
+			Messages:            []ChatMessage{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
+		}
+		resp, err := ChatCompletionsToResponses(req)
+		require.NoError(t, err)
+		require.NotNil(t, resp.MaxOutputTokens)
+		assert.Equal(t, 1, *resp.MaxOutputTokens)
 	})
 }
 
@@ -992,6 +1006,28 @@ func TestResponsesToChatCompletions_BasicText(t *testing.T) {
 	assert.Equal(t, 10, chat.Usage.PromptTokens)
 	assert.Equal(t, 5, chat.Usage.CompletionTokens)
 	assert.Equal(t, 15, chat.Usage.TotalTokens)
+}
+
+func TestResponsesToChatCompletions_EmptyTextIncludesNullContent(t *testing.T) {
+	for _, output := range []struct {
+		name string
+		item ResponsesOutput
+	}{
+		{name: "empty output"},
+		{name: "empty text", item: ResponsesOutput{Type: "message", Content: []ResponsesContentPart{{Type: "output_text"}}}},
+		{name: "reasoning only", item: ResponsesOutput{Type: "reasoning", Summary: []ResponsesSummary{{Type: "summary_text", Text: "Working."}}}},
+		{name: "tool only", item: ResponsesOutput{Type: "function_call", CallID: "call_1", Name: "lookup", Arguments: `{}`}},
+	} {
+		t.Run(output.name, func(t *testing.T) {
+			resp := &ResponsesResponse{Status: "completed"}
+			if output.item.Type != "" {
+				resp.Output = []ResponsesOutput{output.item}
+			}
+			msg := chatMessageJSON(t, ResponsesToChatCompletions(resp, "claude-opus-5-5"))
+			require.Contains(t, msg, "content")
+			require.Nil(t, msg["content"])
+		})
+	}
 }
 
 func TestResponsesToChatCompletions_ToolCalls(t *testing.T) {

@@ -158,7 +158,7 @@ func TestOpenAIGatewayService_Forward_APIKeyMissingInstructionsKeepsLargeInputRa
 	require.Equal(t, "9007199254740993", gjson.GetBytes(upstream.lastBody, "input.0.content.0.nonce").Raw)
 }
 
-func TestOpenAIGatewayService_Forward_DecodedMutationKeepsLaterFieldDeletes(t *testing.T) {
+func TestOpenAIGatewayService_Forward_DecodedMutationPreservesOutputLimit(t *testing.T) {
 	upstream := &httpUpstreamRecorder{
 		resp: &http.Response{
 			StatusCode: http.StatusOK,
@@ -191,13 +191,14 @@ func TestOpenAIGatewayService_Forward_DecodedMutationKeepsLaterFieldDeletes(t *t
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.False(t, gjson.GetBytes(upstream.lastBody, "max_completion_tokens").Exists())
+	require.Equal(t, int64(12), gjson.GetBytes(upstream.lastBody, "max_output_tokens").Int())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "tools.0.format").Exists())
 	require.Equal(t, "png", gjson.GetBytes(upstream.lastBody, "tools.0.output_format").String())
 }
 
-// #4417：/v1/responses 原生转发路径需将 Chat-Completions 风格的 max_tokens 归一化为
-// max_output_tokens，并移除兼容上游不接受的 prompt_cache_options。
-func TestOpenAIGatewayService_Forward_NormalizesMaxTokensAndStripsPromptCacheOptions(t *testing.T) {
+// Responses ingress normalizes Chat Completions token-limit aliases and retains
+// explicit native cache settings for upstream validation.
+func TestOpenAIGatewayService_Forward_NormalizesTokenLimitsAndPreservesCacheOptions(t *testing.T) {
 
 	runForward := func(t *testing.T, body []byte) []byte {
 		t.Helper()
@@ -234,11 +235,27 @@ func TestOpenAIGatewayService_Forward_NormalizesMaxTokensAndStripsPromptCacheOpt
 		return upstream.lastBody
 	}
 
-	t.Run("max_tokens 归一化为 max_output_tokens 并移除 prompt_cache_options", func(t *testing.T) {
-		out := runForward(t, []byte(`{"model":"gpt-5.4","stream":false,"max_tokens":256,"prompt_cache_options":{"enabled":true},"input":[{"type":"message","content":"hi"}]}`))
+	t.Run("max_tokens 归一化为 max_output_tokens 并保留缓存参数", func(t *testing.T) {
+		out := runForward(t, []byte(`{"model":"gpt-5.4","stream":false,"max_tokens":256,"prompt_cache_options":{"enabled":true},"prompt_cache_retention":"24h","safety_identifier":"user-explicit","input":[{"type":"message","content":"hi"}]}`))
 		require.Equal(t, int64(256), gjson.GetBytes(out, "max_output_tokens").Int())
 		require.False(t, gjson.GetBytes(out, "max_tokens").Exists())
-		require.False(t, gjson.GetBytes(out, "prompt_cache_options").Exists())
+		require.JSONEq(t, `{"enabled":true}`, gjson.GetBytes(out, "prompt_cache_options").Raw)
+		require.Equal(t, "24h", gjson.GetBytes(out, "prompt_cache_retention").String())
+		require.Equal(t, "user-explicit", gjson.GetBytes(out, "safety_identifier").String())
+	})
+
+	t.Run("max_completion_tokens takes precedence over max_tokens", func(t *testing.T) {
+		out := runForward(t, []byte(`{"model":"gpt-5.4","stream":false,"max_tokens":256,"max_completion_tokens":384,"input":"hi"}`))
+		require.Equal(t, int64(384), gjson.GetBytes(out, "max_output_tokens").Int())
+		require.False(t, gjson.GetBytes(out, "max_completion_tokens").Exists())
+		require.False(t, gjson.GetBytes(out, "max_tokens").Exists())
+	})
+
+	t.Run("native output limit takes precedence over both aliases", func(t *testing.T) {
+		out := runForward(t, []byte(`{"model":"gpt-5.4","stream":false,"max_tokens":256,"max_completion_tokens":384,"max_output_tokens":512,"input":"hi"}`))
+		require.Equal(t, int64(512), gjson.GetBytes(out, "max_output_tokens").Int())
+		require.False(t, gjson.GetBytes(out, "max_completion_tokens").Exists())
+		require.False(t, gjson.GetBytes(out, "max_tokens").Exists())
 	})
 
 	t.Run("同时存在时保留 max_output_tokens 丢弃 max_tokens", func(t *testing.T) {
@@ -566,7 +583,11 @@ func TestOpenAIGatewayService_Forward_HTTPRetryRecoveryDoesNotDecodeBeforeError(
 	}
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
-	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		cfg:            cfg,
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 	account := &Account{
 		ID:          10,
 		Name:        "openai-apikey",
@@ -612,7 +633,11 @@ func TestOpenAIGatewayService_Forward_HTTPRetryRecoveryDropsCompaction(t *testin
 	}
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
-	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		cfg:            cfg,
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 	account := &Account{
 		ID:          10,
 		Name:        "openai-apikey",
@@ -652,7 +677,11 @@ func TestOpenAIGatewayService_Forward_HTTPThinkingSignatureRecoveryAndLineage(t 
 	}}
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
-	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+	svc := &OpenAIGatewayService{
+		cfg:            cfg,
+		httpUpstream:   upstream,
+		settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+	}
 	account := &Account{ID: 10, Name: "openai-apikey", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 		Concurrency: 1, Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://example.com"},
 		Extra: map[string]any{"use_responses_api": true}}
@@ -693,7 +722,11 @@ func TestOpenAIGatewayService_Forward_HTTPThinkingSignatureDoesNotRetryUnrelated
 			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"` + tc.code + `","message":"` + tc.message + `"}}`))}}
 			cfg := &config.Config{}
 			cfg.Security.URLAllowlist.Enabled = false
-			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+			svc := &OpenAIGatewayService{
+				cfg:            cfg,
+				httpUpstream:   upstream,
+				settingService: newOpenAIRequestMutationTestSettings(`{"openai_encrypted_reasoning_retry_enabled":true}`),
+			}
 			account := &Account{ID: 10, Name: "openai-apikey", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://example.com"}, Extra: map[string]any{"use_responses_api": true}}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)

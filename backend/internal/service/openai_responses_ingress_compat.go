@@ -58,7 +58,6 @@ func normalizeOpenAIResponsesLegacyIngressWithConfig(cfg *config.Config, body []
 			if !hasNativeInput {
 				request["input"] = legacy.input
 				applyLegacyResponsesTopLevelFields(request, legacy)
-				delete(request, "previous_response_id")
 			}
 		}
 		// messages is not a Responses field. When native input is present but the
@@ -200,7 +199,7 @@ func applyLegacyResponsesTopLevelFields(request map[string]any, legacy converted
 	if legacy.instructions != "" && strings.TrimSpace(firstNonEmptyString(request["instructions"])) == "" {
 		request["instructions"] = legacy.instructions
 	}
-	if legacy.maxOutputTokens != nil {
+	if _, hasNativeLimit := request["max_output_tokens"]; !hasNativeLimit && legacy.maxOutputTokens != nil {
 		request["max_output_tokens"] = *legacy.maxOutputTokens
 	}
 	if legacy.temperature != nil {

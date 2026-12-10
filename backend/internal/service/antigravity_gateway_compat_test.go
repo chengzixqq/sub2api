@@ -230,7 +230,7 @@ func TestConvertAntigravityCompatResponsesToAnthropic_VersionlessCodex(t *testin
 				require.NoError(t, err)
 				var request apicompat.ResponsesRequest
 				require.NoError(t, json.Unmarshal(encoded, &request))
-				got, err := convertAntigravityCompatResponsesToAnthropic(&request)
+				got, err := convertAntigravityCompatResponsesToAnthropic(&request, true)
 				require.NoError(t, err)
 				want := text
 				if text == identity+task {
@@ -295,6 +295,7 @@ func TestAntigravitySystemIdentityAcrossProtocols(t *testing.T) {
 							},
 						}
 						svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+						svc.settingService.settingRepo = &antigravitySettingRepoStub{values: map[string]string{SettingKeyClaudeCustomization: `{"gemini_identity_patch_enabled":true}`, SettingKeyEnableIdentityPatch: "true"}}
 						account := newAntigravityCompatAccount(AccountTypeOAuth)
 						c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
 						switch protocol {
@@ -398,6 +399,7 @@ func TestAntigravitySystemIdentityMultipleBlocksForward(test *testing.T) {
 						},
 					}
 					svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+					svc.settingService.settingRepo = &antigravitySettingRepoStub{values: map[string]string{SettingKeyClaudeCustomization: `{"gemini_identity_patch_enabled":true}`, SettingKeyEnableIdentityPatch: "true"}}
 					account := newAntigravityCompatAccount(AccountTypeOAuth)
 					requestContext, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
 					switch protocol {
@@ -1595,4 +1597,66 @@ func TestAntigravityCompatInterleavedThoughtChunksResetIdleTimeout(t *testing.T)
 	require.Contains(t, out, "event: response.reasoning_summary_text.delta")
 	require.Contains(t, out, "event: response.completed")
 	require.NotContains(t, out, "stream_timeout")
+}
+
+func TestAntigravityIdentityPatchDisabledPreservesSystemAcrossProtocols(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const systemText = "x-anthropic-billing-header: cc_version=example;\nYou are Codex, based on GPT-6.\nYou are an interactive CLI tool.\nInstructions from: Keep every instruction."
+	for _, setting := range []struct {
+		name          string
+		customization string
+		legacy        string
+	}{
+		{"default", "{}", "true"},
+		{"explicit_off", `{"gemini_identity_patch_enabled":false}`, "true"},
+		{"legacy_off", `{"gemini_identity_patch_enabled":true}`, "false"},
+		{"invalid_settings", `{"gemini_identity_patch_enabled":true,`, "true"},
+	} {
+		for _, model := range []string{"gemini-3.1-pro-high", "claude-sonnet-4-6"} {
+			for _, protocol := range []string{"responses", "chat", "messages"} {
+				t.Run(setting.name+"/"+model+"/"+protocol, func(t *testing.T) {
+					request := map[string]any{"model": model, "max_tokens": 128}
+					switch protocol {
+					case "responses":
+						request["instructions"] = systemText
+						request["input"] = "hello"
+					case "chat":
+						request["messages"] = []map[string]string{{"role": "system", "content": systemText}, {"role": "user", "content": "hello"}}
+					case "messages":
+						request["system"] = systemText
+						request["messages"] = []map[string]string{{"role": "user", "content": "hello"}}
+					}
+					body, err := json.Marshal(request)
+					require.NoError(t, err)
+					upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+					svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+					svc.settingService = NewSettingService(&antigravitySettingRepoStub{values: map[string]string{
+						SettingKeyClaudeCustomization: setting.customization,
+						SettingKeyEnableIdentityPatch: setting.legacy,
+					}}, &config.Config{})
+					account := newAntigravityCompatAccount(AccountTypeOAuth)
+					c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+					switch protocol {
+					case "responses":
+						_, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+					case "chat":
+						_, err = svc.ForwardAsChatCompletions(t.Context(), c, account, body, nil)
+					case "messages":
+						_, err = svc.Forward(t.Context(), c, account, body, false)
+					}
+					require.NoError(t, err)
+					require.Equal(t, http.StatusOK, recorder.Code)
+					require.Len(t, upstream.requestBodies, 1)
+					parts := gjson.GetBytes(upstream.requestBodies[0], "request.systemInstruction.parts").Array()
+					require.Len(t, parts, 1)
+					require.Equal(t, systemText, parts[0].Get("text").String())
+				})
+			}
+		}
+	}
+}
+
+func TestInjectIdentityPatchToGeminiRequestRejectsNull(t *testing.T) {
+	_, err := injectIdentityPatchToGeminiRequest([]byte("null"))
+	require.Error(t, err)
 }

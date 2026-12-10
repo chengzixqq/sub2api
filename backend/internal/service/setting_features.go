@@ -565,10 +565,14 @@ func (s *SettingService) GetTencentCaptchaConfig(ctx context.Context) TencentCap
 
 // IsIdentityPatchEnabled 检查是否启用身份补丁（Claude -> Gemini systemInstruction 注入）
 func (s *SettingService) IsIdentityPatchEnabled(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return false
+	}
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyEnableIdentityPatch)
 	if err != nil {
-		// 默认开启，保持兼容
-		return true
+		// A missing legacy setting keeps its historical default. Repository
+		// failures fail closed so a transient outage cannot inject identity text.
+		return errors.Is(err, ErrSettingNotFound)
 	}
 	return value == "true"
 }
@@ -884,6 +888,9 @@ func (s *SettingService) IsUngroupedKeySchedulingAllowed(ctx context.Context) bo
 
 // GetRectifierSettings 获取请求整流器配置
 func (s *SettingService) GetRectifierSettings(ctx context.Context) (*RectifierSettings, error) {
+	if s == nil || s.settingRepo == nil {
+		return nil, errors.New("setting repository is not configured")
+	}
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyRectifierSettings)
 	if err != nil {
 		if errors.Is(err, ErrSettingNotFound) {
@@ -897,7 +904,7 @@ func (s *SettingService) GetRectifierSettings(ctx context.Context) (*RectifierSe
 
 	var settings RectifierSettings
 	if err := json.Unmarshal([]byte(value), &settings); err != nil {
-		return DefaultRectifierSettings(), nil
+		return nil, fmt.Errorf("decode rectifier settings: %w", err)
 	}
 
 	return &settings, nil
@@ -930,7 +937,7 @@ func (s *SettingService) IsSignatureRectifierEnabled(ctx context.Context) bool {
 func (s *SettingService) IsBudgetRectifierEnabled(ctx context.Context) bool {
 	settings, err := s.GetRectifierSettings(ctx)
 	if err != nil {
-		return true // fail-open: 查询失败时默认启用
+		return false
 	}
 	return settings.Enabled && settings.ThinkingBudgetEnabled
 }
