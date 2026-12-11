@@ -47,6 +47,11 @@ func observeClaudeStop(event gjson.Result, usage *ClaudeUsage) {
 	}
 	if reason := node.Get("stop_reason"); reason.Type == gjson.String && reason.Str != "" {
 		usage.StopReason = reason.Str
+		// A completed response can correct an initial output estimate downward.
+		// Sparse or non-positive terminal counters retain observed partial usage.
+		if output, ok := claudeCount(event.Get("usage.output_tokens")); ok && output > 0 {
+			usage.OutputTokens = output
+		}
 	}
 	details := node.Get("stop_details")
 	if !details.IsObject() {
