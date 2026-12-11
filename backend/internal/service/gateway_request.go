@@ -756,7 +756,7 @@ func validateClaude55Request(body []byte, model string) error {
 			// haiku-5-5：enabled 一律 400（用 adaptive）；disabled 仅 high 及以下
 			// 可用，xhigh/max 上 400。见官方 migration guide。
 			if thinkingType == "enabled" {
-				return fmt.Errorf("claude-haiku-5-5 requires adaptive thinking (received thinking.type=%s). Omit thinking or use thinking.type=adaptive and output_config.effort", thinkingType)
+				return fmt.Errorf(`"thinking.type.%s" is not supported for this model. Omit thinking or use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior for claude-haiku-5-5`, thinkingType)
 			}
 			switch gjson.GetBytes(body, "output_config.effort").String() {
 			case "xhigh", "max":
@@ -765,9 +765,9 @@ func validateClaude55Request(body []byte, model string) error {
 			break
 		}
 		if isSonnet55 {
-			return fmt.Errorf("claude-sonnet-5-5 requires adaptive thinking or thinking.type=between_tools (received thinking.type=%s). Omit thinking or use one of those modes", thinkingType)
+			return fmt.Errorf(`"thinking.type.%s" is not supported for this model. Omit thinking or use "thinking.type.adaptive" or "thinking.type.between_tools" for claude-sonnet-5-5`, thinkingType)
 		}
-		return fmt.Errorf("%s requires adaptive thinking (received thinking.type=%s). Omit thinking or use thinking.type=adaptive and output_config.effort", model, thinkingType)
+		return fmt.Errorf(`"thinking.type.%s" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior. Omit thinking to use the default for %s`, thinkingType, model)
 	case "between_tools":
 		if !isSonnet55 {
 			// Forward explicit modes so upstream can validate model availability.

@@ -76,7 +76,8 @@ func TestDirectOpus55RequestWithEnabledThinkingIsStillRejected(t *testing.T) {
 	rec, upstream, err := forwardCompositeThinkingRequest(t, "claude-opus-5-5", "claude-opus-5-5",
 		`{"model":"claude-opus-5-5","max_tokens":64,"stream":false,"thinking":{"type":"enabled","budget_tokens":4096},"messages":[{"role":"user","content":"hi"}]}`)
 
-	require.ErrorContains(t, err, "claude-opus-5-5 requires adaptive thinking")
+	require.ErrorContains(t, err, `"thinking.type.enabled" is not supported for this model.`)
+	require.ErrorContains(t, err, "claude-opus-5-5")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Nil(t, upstream.lastReq)
 }

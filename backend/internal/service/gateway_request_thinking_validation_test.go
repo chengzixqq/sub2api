@@ -13,30 +13,45 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestClaudeOpus55DisabledIncludesUpstreamError(t *testing.T) {
+	body := []byte(`{"model":"claude-opus-5-5","thinking":{"type":"disabled"}}`)
+	err := validateClaude55Request(body, "claude-opus-5-5")
+	require.ErrorContains(t, err, `"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.`)
+}
+
 func TestClaude55RejectedThinkingMode(t *testing.T) {
 	cases := []struct {
-		models []string
-		modes  []string
+		models       []string
+		modes        []string
+		modelName    string
+		alternatives []string
 	}{
 		{
-			models: []string{"claude-opus-5-5", "anthropic/claude-opus-5.5", "us.anthropic.claude-opus-5-5", "claude-opus-5-5-thinking", "claude-opus-5-5-20261109"},
-			modes:  []string{"disabled", "enabled"},
+			models:       []string{"claude-opus-5-5", "anthropic/claude-opus-5.5", "us.anthropic.claude-opus-5-5", "claude-opus-5-5-thinking", "claude-opus-5-5-20261109"},
+			modes:        []string{"disabled", "enabled"},
+			alternatives: []string{"thinking.type.adaptive", "output_config.effort"},
 		},
 		{
-			models: []string{"claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5-thinking", "claude-sonnet-5-5-20261109"},
-			modes:  []string{"disabled", "enabled"},
+			models:       []string{"claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5-thinking", "claude-sonnet-5-5-20261109"},
+			modes:        []string{"disabled", "enabled"},
+			modelName:    "claude-sonnet-5-5",
+			alternatives: []string{"thinking.type.adaptive", "thinking.type.between_tools"},
 		},
 		{
-			models: []string{"claude-haiku-5-5", "anthropic/claude-haiku-5.5", "us.anthropic.claude-haiku-5-5", "claude-haiku-5-5-thinking", "claude-haiku-5-5-20261109"},
-			modes:  []string{"enabled"},
+			models:       []string{"claude-haiku-5-5", "anthropic/claude-haiku-5.5", "us.anthropic.claude-haiku-5-5", "claude-haiku-5-5-thinking", "claude-haiku-5-5-20261109"},
+			modes:        []string{"enabled"},
+			modelName:    "claude-haiku-5-5",
+			alternatives: []string{"thinking.type.adaptive", "output_config.effort"},
 		},
 		{
-			models: []string{"claude-fable-5-2", "anthropic/claude-fable-5-2", "global.anthropic.claude-fable-5-2", "claude-fable-5-2-thinking", "claude-fable-5-2-20261109"},
-			modes:  []string{"disabled", "enabled"},
+			models:       []string{"claude-fable-5-2", "anthropic/claude-fable-5-2", "global.anthropic.claude-fable-5-2", "claude-fable-5-2-thinking", "claude-fable-5-2-20261109"},
+			modes:        []string{"disabled", "enabled"},
+			alternatives: []string{"thinking.type.adaptive", "output_config.effort"},
 		},
 		{
-			models: []string{"claude-mythos-5-2", "anthropic/claude-mythos-5-2", "global.anthropic.claude-mythos-5-2", "claude-mythos-5-2-thinking", "claude-mythos-5-2-20261109"},
-			modes:  []string{"disabled", "enabled"},
+			models:       []string{"claude-mythos-5-2", "anthropic/claude-mythos-5-2", "global.anthropic.claude-mythos-5-2", "claude-mythos-5-2-thinking", "claude-mythos-5-2-20261109"},
+			modes:        []string{"disabled", "enabled"},
+			alternatives: []string{"thinking.type.adaptive", "output_config.effort"},
 		},
 	}
 	for _, tc := range cases {
@@ -44,12 +59,20 @@ func TestClaude55RejectedThinkingMode(t *testing.T) {
 			for _, mode := range tc.modes {
 				t.Run(model+"/"+mode, func(t *testing.T) {
 					body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":256,"thinking":{"type":%q},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hello"}]}`, model, mode))
-					wantMode := "received thinking.type=" + mode
+					wantRejection := fmt.Sprintf(`"thinking.type.%s" is not supported for this model.`, mode)
+					wantModel := model
+					if tc.modelName != "" {
+						wantModel = tc.modelName
+					}
 
 					t.Run("validation", func(t *testing.T) {
 						err := validateClaude55Request(body, model)
-						require.ErrorContains(t, err, wantMode)
-						require.ErrorContains(t, err, "requires adaptive thinking")
+						require.ErrorContains(t, err, wantRejection)
+						require.ErrorContains(t, err, wantModel)
+						require.ErrorContains(t, err, "Omit thinking")
+						for _, alternative := range tc.alternatives {
+							require.ErrorContains(t, err, alternative)
+						}
 					})
 
 					for _, endpoint := range []string{"messages", "chat/completions"} {
@@ -74,11 +97,15 @@ func TestClaude55RejectedThinkingMode(t *testing.T) {
 							require.Equal(t, http.StatusBadRequest, rec.Code)
 							require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 							require.Nil(t, upstream.lastReq, "invalid thinking mode must be rejected before calling upstream")
-							require.ErrorContains(t, err, wantMode)
+							require.ErrorContains(t, err, wantRejection)
 							message := gjson.GetBytes(rec.Body.Bytes(), "error.message").String()
 							require.Equal(t, err.Error(), message)
-							require.Contains(t, message, wantMode)
-							require.Contains(t, message, "requires adaptive thinking")
+							require.Contains(t, message, wantRejection)
+							require.Contains(t, message, wantModel)
+							require.Contains(t, message, "Omit thinking")
+							for _, alternative := range tc.alternatives {
+								require.Contains(t, message, alternative)
+							}
 						})
 					}
 				})

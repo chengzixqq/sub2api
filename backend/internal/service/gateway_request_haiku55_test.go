@@ -21,7 +21,7 @@ func TestValidateClaude55Request_Haiku55(t *testing.T) {
 	}{
 		{name: "adaptive thinking passes", extra: `,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}`},
 		{name: "omitted thinking passes", extra: ``},
-		{name: "enabled thinking rejected", extra: `,"thinking":{"type":"enabled","budget_tokens":8000}`, wantErr: "requires adaptive thinking"},
+		{name: "enabled thinking rejected", extra: `,"thinking":{"type":"enabled","budget_tokens":8000}`, wantErr: `"thinking.type.enabled" is not supported for this model.`},
 		{name: "explicit between_tools reaches upstream validation", extra: `,"thinking":{"type":"between_tools"}`},
 		{name: "disabled thinking allowed at medium effort", extra: `,"thinking":{"type":"disabled"},"output_config":{"effort":"medium"}`},
 		{name: "disabled thinking allowed when effort omitted", extra: `,"thinking":{"type":"disabled"}`},
