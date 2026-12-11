@@ -1041,8 +1041,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		// Cache TTL Override: 重写 SSE 事件中的 cache_creation 分类。
 		// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
 		hasCompaction := usage.HasCompactionUsage()
-		usagePatch := claudeEventUsagePatch(gjson.Parse(dataLine))
+		parsedEvent := gjson.Parse(dataLine)
+		usagePatch := claudeEventUsagePatch(parsedEvent)
 		if pendingRawUsage != nil && (eventType == "message_start" || eventType == "message_delta") {
+			observeClaudeStop(parsedEvent, pendingRawUsage)
 			mergeSSEUsagePatch(pendingRawUsage, usagePatch)
 			if hasCompaction {
 				pendingRawUsage.IterationUsage = usage.IterationUsage

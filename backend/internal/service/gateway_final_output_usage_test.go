@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,91 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestClaudeFinalOutputUsageWithCacheTTLAndCompaction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, mode := range []struct {
+		name, accountMode string
+		beta, compaction  bool
+	}{
+		{"plain", "", false, false},
+		{"account TTL 5m", "account/5m", false, false},
+		{"account TTL 1h", "account/1h", false, false},
+		{"global TTL", "global", false, false},
+		{"beta", "", true, false},
+		{"beta with compaction", "", true, true},
+		{"TTL with compaction", "account/1h", true, true},
+	} {
+		for _, startTokens := range []int{3, 5} {
+			for _, final := range []struct {
+				name, field string
+				want        int
+			}{
+				{"corrected", `"output_tokens":1`, 1},
+				{"larger", `"output_tokens":8`, 8},
+				{"missing", `"input_tokens":2`, 5},
+				{"null", `"output_tokens":null`, 5},
+				{"zero", `"output_tokens":0`, 5},
+				{"negative", `"output_tokens":-1`, 5},
+			} {
+				t.Run(fmt.Sprintf("%s/start=%d/%s", mode.name, startTokens, final.name), func(t *testing.T) {
+					account := &Account{ID: 701}
+					service := newMinimalGatewayService()
+					if mode.accountMode != "" {
+						var settings *SettingService
+						account, settings, _ = cacheTTLOverrideBoundaryAccount(t, mode.accountMode)
+						service.settingService = settings
+					}
+					iterations := ""
+					if mode.compaction {
+						iterations = `,"iterations":[{"type":"compaction","input_tokens":10,"output_tokens":2}]`
+					}
+					stream := fmt.Sprintf("event: message_start\ndata: "+`{"type":"message_start","message":{"usage":{"input_tokens":2,"output_tokens":%d,"cache_creation_input_tokens":4}}}`+"\n\n", startTokens)
+					stream += "event: message_delta\ndata: " + `{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{` + final.field + iterations + `}}` + "\n\n"
+					stream += "event: message_stop\ndata: " + `{"type":"message_stop"}` + "\n\n"
+
+					recorder := httptest.NewRecorder()
+					ctx, _ := gin.CreateTestContext(recorder)
+					ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+					if mode.beta {
+						ctx.Request.Header.Set("Anthropic-Beta", "compact-2026-01-12")
+					}
+					response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(stream))}
+					result, err := service.handleStreamingResponse(context.Background(), response, ctx, account, time.Now(), "claude-sonnet-4", "claude-sonnet-4", false)
+					require.NoError(t, err)
+					wantOutput := final.want
+					if wantOutput == 5 && startTokens == 3 {
+						wantOutput = 3
+					}
+					require.Equal(t, wantOutput, result.usage.OutputTokens)
+					require.Equal(t, 2, result.usage.InputTokens)
+					require.Equal(t, 4, result.usage.CacheCreationInputTokens)
+					require.Equal(t, "max_tokens", result.usage.StopReason)
+					if mode.compaction {
+						require.True(t, result.usage.HasCompactionUsage())
+						bill := (&ForwardResult{Usage: *result.usage}).withCompactionUsage(context.Background())
+						require.Equal(t, wantOutput+2, bill.Usage.OutputTokens)
+					}
+					if final.name == "corrected" {
+						var terminal gjson.Result
+						for _, line := range strings.Split(recorder.Body.String(), "\n") {
+							if data, ok := extractAnthropicSSEDataLine(line); ok && gjson.Get(data, "delta.stop_reason").String() == "max_tokens" {
+								terminal = gjson.Parse(data)
+							}
+						}
+						require.Equal(t, int64(1), terminal.Get("usage.output_tokens").Int())
+						log := recordCompactionUsage(t, *result.usage, true, false, "")
+						billedOutput := 1
+						if mode.compaction {
+							billedOutput += 2
+						}
+						require.Equal(t, billedOutput, log.OutputTokens)
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestClaudeFinalOutputUsage(t *testing.T) {
 	parsers := messageStartUsageParsers()
