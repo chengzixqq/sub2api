@@ -24,6 +24,12 @@ func ChatCompletionsToResponses(req *ChatCompletionsRequest) (*ResponsesRequest,
 // ChatCompletionsToResponsesWithMinOutputTokens converts a Chat Completions
 // request using the supplied max_output_tokens floor.
 func ChatCompletionsToResponsesWithMinOutputTokens(req *ChatCompletionsRequest, minOutputTokens int) (*ResponsesRequest, error) {
+	if req.MaxTokens != nil && *req.MaxTokens <= 0 {
+		return nil, fmt.Errorf("max_tokens must be greater than 0")
+	}
+	if req.MaxCompletionTokens != nil && *req.MaxCompletionTokens <= 0 {
+		return nil, fmt.Errorf("max_completion_tokens must be greater than 0")
+	}
 	if err := openai.ValidateGPT61ReasoningEffort(req.Model, req.ReasoningEffort); err != nil {
 		return nil, err
 	}

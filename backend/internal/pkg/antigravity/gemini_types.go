@@ -85,7 +85,7 @@ type GeminiImageConfig struct {
 // GeminiThinkingConfig Gemini thinking 配置
 type GeminiThinkingConfig struct {
 	IncludeThoughts bool   `json:"includeThoughts"`
-	ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
+	ThinkingBudget  *int   `json:"thinkingBudget,omitempty"`
 	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
 }
 

@@ -71,3 +71,25 @@ func TestForwardCountTokensRejectsForeignOAuthAsUnsupported(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func TestAnthropicOAuthMimicPreservesExplicitAPIVersion(t *testing.T) {
+	for _, countTokens := range []bool{false, true} {
+		for _, version := range []string{"2023-06-01", "2026-10-21"} {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			c.Request.Header.Set("anthropic-version", version)
+			account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
+			body := []byte(`{"model":"claude-sonnet-4-6","thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"hello"}]}`)
+			svc := &GatewayService{}
+			var req *http.Request
+			var err error
+			if countTokens {
+				req, _, err = svc.buildCountTokensRequest(context.Background(), c, account, body, "token", "oauth", "claude-sonnet-4-6", true)
+			} else {
+				req, _, err = svc.buildUpstreamRequest(context.Background(), c, account, body, "token", "oauth", "claude-sonnet-4-6", false, true)
+			}
+			require.NoError(t, err)
+			require.Equal(t, version, getHeaderRaw(req.Header, "anthropic-version"), "count_tokens=%v", countTokens)
+		}
+	}
+}

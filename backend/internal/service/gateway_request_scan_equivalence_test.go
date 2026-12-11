@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -63,7 +64,7 @@ func legacyParseGatewayRequestCurrentBody(parsed *ParsedRequest, protocol string
 
 	thinkingType := gjson.Get(jsonStr, "thinking.type").String()
 	parsed.ThinkingEnabled = thinkingType == "enabled" || thinkingType == "adaptive" || thinkingType == "between_tools" ||
-		(protocol == domain.PlatformAnthropic && isClaude55SignedThinkingModel(parsed.Model))
+		(thinkingType == "" && protocol == domain.PlatformAnthropic && claude.ThinkingEnabledByDefault(parsed.Model))
 
 	parsed.OutputEffort = strings.Clone(strings.TrimSpace(gjson.Get(jsonStr, "output_config.effort").String()))
 	if protocol == domain.PlatformAnthropic {

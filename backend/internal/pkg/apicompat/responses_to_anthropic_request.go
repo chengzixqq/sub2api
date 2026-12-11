@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -14,12 +15,27 @@ import (
 // enables Anthropic platform groups to accept OpenAI Responses API requests
 // by converting them to the native /v1/messages format before forwarding upstream.
 func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, error) {
+	return ResponsesToAnthropicRequestWithOptions(req, ResponsesToAnthropicOptions{})
+}
+
+// ResponsesToAnthropicOptions describes native controls restored by the caller
+// after conversion. They take precedence over synthesized OpenAI equivalents.
+type ResponsesToAnthropicOptions struct {
+	SkipThinkingSynthesis bool
+	EffortOverride        *string
+}
+
+func ResponsesToAnthropicRequestWithOptions(req *ResponsesRequest, options ResponsesToAnthropicOptions) (*AnthropicRequest, error) {
 	isOpus55 := claude.IsOpus55(req.Model)
 	isSonnet55 := claude.IsSonnet55(req.Model)
 	isHaiku55 := claude.IsHaiku55(req.Model)
 	isFableOrMythos52 := claude.IsFable52(req.Model) || claude.IsMythos52(req.Model)
-	isAdaptiveModel := isOpus55 || isSonnet55 || isHaiku55 || isFableOrMythos52
-	system, messages, err := convertResponsesInputToAnthropic(req.Instructions, req.Input, isAdaptiveModel)
+	effortLevels := claude.EffortLevelsForModel(req.Model)
+	thinkingEnabledByDefault := claude.ThinkingEnabledByDefault(req.Model)
+	// The max-capable models in the current catalog also include Opus/Sonnet
+	// 4.6 and Mythos Preview, which accept both adaptive and manual thinking.
+	isAdaptiveModel := thinkingEnabledByDefault || claude.RejectsThinkingBudget(req.Model) || slices.Contains(effortLevels, "max")
+	system, messages, err := convertResponsesInputToAnthropic(req.Instructions, req.Input, true)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +53,10 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 	}
 
 	// max_output_tokens → max_tokens
-	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 {
+	if req.MaxOutputTokens != nil {
+		if *req.MaxOutputTokens <= 0 {
+			return nil, fmt.Errorf("max_output_tokens must be greater than 0")
+		}
 		out.MaxTokens = *req.MaxOutputTokens
 	}
 	if out.MaxTokens == 0 {
@@ -66,7 +85,7 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 	// Haiku 5.5 uses disabled (at high effort or below) instead.
 	// Resolve the upstream model before conversion: client aliases need not
 	// identify a Claude model.
-	if isAdaptiveModel {
+	if isOpus55 || isSonnet55 || isHaiku55 || isFableOrMythos52 {
 		var choice struct {
 			Type string `json:"type"`
 		}
@@ -78,73 +97,84 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		if (choice.Type == "any" || choice.Type == "tool") && !isHaiku55 {
 			return nil, fmt.Errorf("%s does not support forced tool_choice; use auto or none", req.Model)
 		}
-		effort := "medium"
-		if isSonnet55 || isFableOrMythos52 {
-			effort = "high"
+		if req.Temperature != nil && *req.Temperature != 1 {
+			return nil, fmt.Errorf("%s does not support non-default temperature", req.Model)
 		}
+		if req.TopP != nil && *req.TopP != 0.99 {
+			return nil, fmt.Errorf("%s does not support non-default top_p", req.Model)
+		}
+		if req.Temperature != nil && req.TopP != nil {
+			return nil, fmt.Errorf("%s does not allow temperature and top_p together; omit both", req.Model)
+		}
+	}
+
+	if req.Reasoning == nil || req.Reasoning.Effort == "" {
+		return out, nil
+	}
+
+	effort := req.Reasoning.Effort
+	if effort == "none" {
+		if options.SkipThinkingSynthesis {
+			out.OutputConfig = &AnthropicOutputConfig{Effort: "low"}
+			return out, nil
+		}
+		modelID := strings.ToLower(req.Model[strings.LastIndexByte(req.Model, '/')+1:])
+		if thinkingEnabledByDefault && (isOpus55 || strings.Contains(modelID, "claude-fable-") || strings.Contains(modelID, "claude-mythos-")) {
+			return nil, fmt.Errorf("%s does not support reasoning effort %q; thinking cannot be disabled", req.Model, effort)
+		}
+		out.Thinking = &AnthropicThinking{Type: "disabled"}
 		if isSonnet55 {
-			if req.Temperature != nil && *req.Temperature != 1 {
-				return nil, fmt.Errorf("claude-sonnet-5-5 does not support non-default temperature")
-			}
-			if req.TopP != nil && (*req.TopP < 0.99 || *req.TopP > 1) {
-				return nil, fmt.Errorf("claude-sonnet-5-5 does not support non-default top_p")
-			}
+			out.Thinking.Type = "between_tools"
 		}
-		if isHaiku55 || isFableOrMythos52 {
-			if req.Temperature != nil && *req.Temperature != 1 {
-				return nil, fmt.Errorf("%s does not support non-default temperature", req.Model)
-			}
-			if req.TopP != nil && *req.TopP != 0.99 {
-				return nil, fmt.Errorf("%s does not support non-default top_p", req.Model)
-			}
-			if req.Temperature != nil && req.TopP != nil {
-				return nil, fmt.Errorf("%s does not allow temperature and top_p together; omit both", req.Model)
-			}
+		// Low effort satisfies the high-or-below requirement for disabling
+		// thinking on Opus 5 and Haiku/Sonnet 5.5. Models without effort
+		// support need only the explicit disabled mode.
+		if len(effortLevels) > 0 {
+			out.OutputConfig = &AnthropicOutputConfig{Effort: "low"}
 		}
-		if req.Reasoning != nil && req.Reasoning.Effort != "" {
-			effort = req.Reasoning.Effort
-		}
-		if isSonnet55 && effort == "none" {
-			// OpenAI's no-reasoning request maps to Sonnet 5.5's lowest
-			// thinking mode. between_tools still preserves signed progress
-			// blocks produced during tool use.
-			out.Thinking = &AnthropicThinking{Type: "between_tools"}
-			if out.OutputConfig == nil {
-				out.OutputConfig = &AnthropicOutputConfig{}
-			}
-			out.OutputConfig.Effort = "low"
-			return out, nil
-		}
-		if isHaiku55 && effort == "none" {
-			// Haiku 5.5's lowest thinking mode is disabled (valid at high
-			// effort or below); low keeps token spend minimal like Sonnet above.
-			out.Thinking = &AnthropicThinking{Type: "disabled"}
-			if out.OutputConfig == nil {
-				out.OutputConfig = &AnthropicOutputConfig{}
-			}
-			out.OutputConfig.Effort = "low"
-			return out, nil
-		}
+		return out, nil
+	}
+	if options.EffortOverride != nil {
+		effort = *options.EffortOverride
 		switch effort {
 		case "low", "medium", "high", "xhigh", "max":
 		default:
-			return nil, fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", req.Model, effort)
+			// Preserve native extensions and invalid values for upstream
+			// validation without deriving a mode from an unknown effort.
+			return out, nil
 		}
-		out.Thinking = &AnthropicThinking{Type: "adaptive"}
+	}
+
+	if isAdaptiveModel {
+		if effort == "xhigh" && !slices.Contains(effortLevels, "xhigh") {
+			// Opus/Sonnet 4.6 and Mythos Preview predate the xhigh level.
+			effort = mapResponsesEffortToAnthropic(effort)
+		}
+		if options.EffortOverride == nil {
+			switch effort {
+			case "low", "medium", "high", "xhigh", "max":
+			default:
+				return nil, fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", req.Model, effort)
+			}
+		}
+		if !options.SkipThinkingSynthesis {
+			out.Thinking = &AnthropicThinking{Type: "adaptive"}
+		}
 		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
 		return out, nil
 	}
 
 	// reasoning.effort → output_config.effort + thinking
-	if req.Reasoning != nil && req.Reasoning.Effort != "" {
-		effort := mapResponsesEffortToAnthropic(req.Reasoning.Effort)
-		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
-		// Enable thinking for non-low efforts
-		if effort != "low" {
-			out.Thinking = &AnthropicThinking{
-				Type:         "enabled",
-				BudgetTokens: defaultThinkingBudget(effort),
-			}
+	effort = mapResponsesEffortToAnthropic(effort)
+	out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
+	// Enable thinking for non-low efforts
+	if slices.Contains([]string{"medium", "high", "max"}, effort) && !options.SkipThinkingSynthesis {
+		if out.MaxTokens <= 1024 {
+			return nil, fmt.Errorf("%s reasoning effort %q requires max_tokens greater than 1024 for manual thinking", req.Model, req.Reasoning.Effort)
+		}
+		out.Thinking = &AnthropicThinking{
+			Type:         "enabled",
+			BudgetTokens: min(defaultThinkingBudget(effort), out.MaxTokens-1),
 		}
 	}
 
@@ -205,6 +235,9 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 	if err := json.Unmarshal(inputRaw, &items); err != nil {
 		return nil, nil, fmt.Errorf("parse responses input: %w", err)
 	}
+	preserveSignedHistory := preserveThinking && slices.ContainsFunc(items, func(item ResponsesInputItem) bool {
+		return item.Type == "reasoning" && strings.HasPrefix(item.EncryptedContent, anthropicThinkingEnvelopePrefix)
+	})
 
 	var messages []AnthropicMessage
 
@@ -287,13 +320,13 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 			})
 
 		case item.Role == "assistant":
-			content, err := convertResponsesAssistantToAnthropicContent(item.Content)
+			content, err := convertResponsesAssistantToAnthropicContent(item.Content, preserveSignedHistory)
 			if err != nil {
 				return nil, nil, err
 			}
 			// 同上：分片全不认识时会退化成单个空 text 块，而 Anthropic 拒收
 			// 空文本块（"text content blocks must contain non-whitespace text"）。
-			if anthropicContentIsEmpty(content) || anthropicContentIsOnlyBlankText(content) {
+			if !preserveSignedHistory && (anthropicContentIsEmpty(content) || anthropicContentIsOnlyBlankText(content)) {
 				continue
 			}
 			messages = append(messages, AnthropicMessage{
@@ -329,8 +362,12 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 	// the pairing pass may re-split a user turn (e.g. when an injected message
 	// sat between a call and its output), so a second merge restores alternation.
 	messages = mergeConsecutiveMessages(messages)
-	messages = normalizeAnthropicToolPairing(messages)
-	messages = mergeConsecutiveMessages(messages)
+	// Signed histories bind the original block sequence, including text and
+	// tool calls. Let the upstream validate their pairing without rewriting it.
+	if !preserveSignedHistory {
+		messages = normalizeAnthropicToolPairing(messages)
+		messages = mergeConsecutiveMessages(messages)
+	}
 
 	var system json.RawMessage
 	if len(systemParts) > 0 {
@@ -602,7 +639,7 @@ func convertResponsesUserToAnthropicContent(raw json.RawMessage) (json.RawMessag
 
 // convertResponsesAssistantToAnthropicContent converts a Responses assistant
 // message content field into Anthropic content blocks JSON.
-func convertResponsesAssistantToAnthropicContent(raw json.RawMessage) (json.RawMessage, error) {
+func convertResponsesAssistantToAnthropicContent(raw json.RawMessage, preserveSignedHistory bool) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		return json.Marshal([]AnthropicContentBlock{{Type: "text", Text: ""}})
 	}
@@ -623,7 +660,7 @@ func convertResponsesAssistantToAnthropicContent(raw json.RawMessage) (json.RawM
 	for _, p := range parts {
 		switch p.Type {
 		case "output_text", "text":
-			if p.Text != "" {
+			if preserveSignedHistory || p.Text != "" {
 				blocks = append(blocks, AnthropicContentBlock{
 					Type: "text",
 					Text: p.Text,

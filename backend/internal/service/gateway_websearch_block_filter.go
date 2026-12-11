@@ -57,7 +57,9 @@ func FilterWebSearchHistoryBlocks(body []byte, mappedModel string) []byte {
 	}
 
 	var messages []any
-	if err := json.Unmarshal(sliceRawFromBody(body, msgsRes), &messages); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(sliceRawFromBody(body, msgsRes)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&messages); err != nil {
 		return body
 	}
 

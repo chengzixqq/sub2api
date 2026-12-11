@@ -75,6 +75,7 @@ func TestContextBetaPolicyForwarding(t *testing.T) {
 							require.Equal(t, []string{""}, headers, "ordinary requests preserve the filtered empty header on the wire")
 						}
 						kept := gjson.GetBytes(upstream.lastBody, "context_management").Exists()
+						require.True(t, kept, "the default preserves explicit context_management independently of beta filtering")
 						t.Logf("wire %q %s", headers, upstream.lastBody)
 						switch mode {
 						case "managed-lines":
@@ -83,9 +84,7 @@ func TestContextBetaPolicyForwarding(t *testing.T) {
 							} else {
 								require.Equal(t, lines[:1], headers)
 							}
-							require.Equal(t, beta == compact, kept)
 						case "filter", "strict", "official":
-							require.Equal(t, beta == compact, kept)
 							if beta == compact {
 								require.Equal(t, lines, headers)
 							} else {
@@ -93,7 +92,6 @@ func TestContextBetaPolicyForwarding(t *testing.T) {
 							}
 						default:
 							require.Equal(t, lines, headers)
-							require.Equal(t, mode != "empty" && (mode != "direct-lines" || beta == compact), kept)
 						}
 					})
 				}

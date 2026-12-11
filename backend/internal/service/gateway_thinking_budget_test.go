@@ -123,3 +123,18 @@ func TestRectifyThinkingBudgetFinalAnswerReserve(t *testing.T) {
 	require.False(t, changed)
 	require.Equal(t, legacy, got)
 }
+
+func TestRectifyThinkingBudgetPreservesOtherModes(t *testing.T) {
+	for _, thinking := range []string{"", `,"thinking":null`, `,"thinking":{"type":"disabled"}`, `,"thinking":{"type":"adaptive"}`, `,"thinking":{"type":"between_tools"}`, `,"thinking":{"type":"custom"}`} {
+		body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":2000,"messages":[]` + thinking + `}`)
+		out, changed := RectifyThinkingBudget(body)
+		require.False(t, changed, thinking)
+		require.Equal(t, string(body), string(out))
+	}
+	for _, model := range []string{"claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+		body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":2000,"thinking":{"type":"enabled","budget_tokens":512},"messages":[]}`, model))
+		out, changed := RectifyThinkingBudget(body)
+		require.False(t, changed, model)
+		require.Equal(t, string(body), string(out))
+	}
+}

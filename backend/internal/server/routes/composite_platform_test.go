@@ -416,37 +416,31 @@ func TestCompositeLiveRouteDispatchesBySessionModelNotTopLevelAlias(t *testing.T
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
-// A route that rewrites the model to a Claude 5.5 model also rewrites a
-// thinking mode that model rejects into the nearest one it accepts; a route
-// that keeps the client's model leaves thinking as the client sent it.
-func TestCompositeTargetPlatformMiddlewareAdaptsThinkingToRewrittenModel(t *testing.T) {
+// Composite routing preserves thinking for validation against the target model.
+func TestCompositeTargetPlatformMiddlewarePreservesThinkingAcrossModelRewrites(t *testing.T) {
 	cases := []struct {
 		name          string
 		publicModel   string
 		upstreamModel string
 		thinking      string
-		wantThinking  string
 	}{
 		{
-			name:          "enabled becomes adaptive on opus 5.5",
+			name:          "mapped opus 5.5 preserves enabled",
 			publicModel:   "claude-sonnet-5",
 			upstreamModel: "claude-opus-5-5",
 			thinking:      `{"type":"enabled","budget_tokens":4096}`,
-			wantThinking:  `{"type":"adaptive"}`,
 		},
 		{
-			name:          "disabled becomes between_tools on sonnet 5.5",
+			name:          "mapped sonnet 5.5 preserves disabled",
 			publicModel:   "claude-sonnet-5",
 			upstreamModel: "claude-sonnet-5-5",
 			thinking:      `{"type":"disabled"}`,
-			wantThinking:  `{"type":"between_tools"}`,
 		},
 		{
-			name:          "model not rewritten keeps enabled",
+			name:          "same model preserves enabled",
 			publicModel:   "claude-opus-5-5",
 			upstreamModel: "claude-opus-5-5",
 			thinking:      `{"type":"enabled","budget_tokens":4096}`,
-			wantThinking:  `{"type":"enabled","budget_tokens":4096}`,
 		},
 	}
 	for _, tc := range cases {
@@ -479,7 +473,7 @@ func TestCompositeTargetPlatformMiddlewareAdaptsThinkingToRewrittenModel(t *test
 				body, err := io.ReadAll(c.Request.Body)
 				require.NoError(t, err)
 				require.JSONEq(t,
-					`{"model":"`+tc.upstreamModel+`","max_tokens":64,"thinking":`+tc.wantThinking+`,"messages":[]}`,
+					`{"model":"`+tc.upstreamModel+`","max_tokens":64,"thinking":`+tc.thinking+`,"messages":[]}`,
 					string(body))
 				c.Status(http.StatusNoContent)
 			})

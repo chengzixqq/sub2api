@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,47 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestGeminiExplicitThinkingControlsRemainExact(t *testing.T) {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-4-carbon", "gemini-4-carbon-high"} {
+		for _, budget := range []string{"50", "40000", "-1", "9007199254740993"} {
+			t.Run(model+"/"+budget, func(t *testing.T) {
+				body := []byte(fmt.Sprintf(`{"thinking":{"type":"enabled","budget_tokens":%s}}`, budget))
+				out, err := applyGeminiCompatThinkingConfig([]byte(`{}`), body, model, true)
+				require.NoError(t, err)
+				require.Equal(t, budget, gjson.GetBytes(out, "generationConfig.thinkingConfig.thinkingBudget").Raw)
+				require.False(t, gjson.GetBytes(out, "generationConfig.thinkingConfig.thinkingLevel").Exists())
+			})
+		}
+		t.Run(model+"/disabled", func(t *testing.T) {
+			out, err := applyGeminiCompatThinkingConfig([]byte(`{}`), []byte(`{"thinking":{"type":"disabled"}}`), model, true)
+			require.NoError(t, err)
+			require.Equal(t, "0", gjson.GetBytes(out, "generationConfig.thinkingConfig.thinkingBudget").Raw)
+			require.False(t, gjson.GetBytes(out, "generationConfig.thinkingConfig.includeThoughts").Bool())
+			require.False(t, gjson.GetBytes(out, "generationConfig.thinkingConfig.thinkingLevel").Exists())
+		})
+	}
+}
+
+func TestGeminiThinkingControlsRejectLossyCombinations(t *testing.T) {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-3.8-flash", "gemini-4-carbon-high"} {
+		for _, body := range []string{
+			`{"thinking":{"type":"enabled","budget_tokens":40000},"output_config":{"effort":"low"}}`,
+			`{"thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`,
+			`{"thinking":{"type":"disabled","budget_tokens":4096}}`,
+			`{"thinking":{"type":"between_tools"}}`,
+			`{"thinking":{"type":"adaptive","display":"omitted"}}`,
+			`{"thinking":{}}`,
+			`{"output_config":{"effort":null}}`,
+		} {
+			t.Run(model+"/"+body, func(t *testing.T) {
+				_, err := applyGeminiCompatThinkingConfig([]byte(`{}`), []byte(body), model, false)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "adapter cannot represent")
+			})
+		}
+	}
+}
+
 func TestApplyGeminiCompatThinkingConfig(t *testing.T) {
 	budget := func(v int64) *int64 { return &v }
 	const baseReq = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":8192}}`
@@ -27,54 +69,60 @@ func TestApplyGeminiCompatThinkingConfig(t *testing.T) {
 		wantBudget      *int64
 		wantThoughts    bool
 		wantNoConfig    bool
+		wantError       bool
 	}{
-		{name: "effort medium on flash", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"medium"},"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
+		{name: "effort medium on flash", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"medium"},"thinking":{"type":"enabled","budget_tokens":4096}}`, wantError: true},
 		{name: "effort low", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
-		{name: "effort none on flash", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"none"},"thinking":{"type":"enabled","budget_tokens":10240}}`, wantLevel: "minimal"},
-		{name: "effort minimal on pro", model: "gemini-3.1-pro-preview", claudeBody: `{"output_config":{"effort":"minimal"}}`, wantLevel: "low"},
-		{name: "effort medium on gemini 3 pro", model: "gemini-3-pro-preview", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
+		{name: "effort none on flash", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"none"},"thinking":{"type":"enabled","budget_tokens":10240}}`, wantError: true},
+		{name: "effort minimal on pro", model: "gemini-3.1-pro-preview", claudeBody: `{"output_config":{"effort":"minimal"}}`, wantLevel: "minimal"},
+		{name: "effort medium on gemini 3 pro", model: "gemini-3-pro-preview", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "effort medium on gemini 3.1 pro", model: "gemini-3.1-pro-preview", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "effort max", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"max"}}`, wantLevel: "high"},
-		{name: "effort xhigh", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "high"},
-		{name: "thinking disabled wins over effort", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`, wantLevel: "minimal"},
-		{name: "budget only maps to high", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":31999}}`, wantLevel: "high"},
-		{name: "budget only maps to medium", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
-		{name: "budget only maps to low", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":1024}}`, wantLevel: "low"},
+		{name: "effort xhigh", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "xhigh"},
+		{name: "thinking disabled wins over effort", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`, wantError: true},
+		{name: "budget only maps to high", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":31999}}`, wantBudget: budget(31999)},
+		{name: "budget only maps to medium", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantBudget: budget(4096)},
+		{name: "budget only maps to low", model: "gemini-3.8-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":1024}}`, wantBudget: budget(1024)},
 		{name: "adaptive keeps default level", model: "gemini-3.7-flash", claudeBody: `{"thinking":{"type":"adaptive"}}`, includeThoughts: true, wantThoughts: true},
 		{name: "no thinking params streams thoughts only", model: "gemini-3.7-flash", claudeBody: `{}`, includeThoughts: true, wantThoughts: true},
-		{name: "unknown effort ignored", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"turbo"}}`, wantNoConfig: true},
+		{name: "unknown effort ignored", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"turbo"}}`, wantLevel: "turbo"},
 		{name: "level with thoughts", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantLevel: "high", wantThoughts: true},
 		{name: "carbon low", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
 		{name: "carbon medium", model: "models/gemini-4-carbon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "carbon high", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"high"}}`, wantLevel: "high"},
-		{name: "carbon medium budget", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
-		{name: "carbon cannot disable thinking", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"disabled"}}`, wantLevel: "low"},
+		{name: "carbon medium budget", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantBudget: budget(4096)},
+		{name: "carbon cannot disable thinking", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"disabled"}}`, wantBudget: budget(0)},
 		{name: "carbon preserves upstream default", model: "gemini-4-carbon", claudeBody: `{}`, wantNoConfig: true},
 		{name: "gemini 4 uses level", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
-		{name: "medium outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
-		{name: "medium budget outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "high"},
-		{name: "medium on unverified pro becomes high", model: "gemini-3.5-pro", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
+		{name: "medium outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
+		{name: "medium budget outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantBudget: budget(4096)},
+		{name: "medium on unverified pro becomes high", model: "gemini-3.5-pro", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "medium on flash lite", model: "gemini-3.1-flash-lite", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
-		{name: "tier suffix model keeps name tier", model: "gemini-4-argon-high", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantThoughts: true},
-		{name: "tiered suffix model keeps name tier", model: "gemini-3.8-flash-tiered", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantThoughts: true},
+		{name: "tier suffix model keeps name tier", model: "gemini-4-argon-high", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantLevel: "low", wantThoughts: true},
+		{name: "tiered suffix model keeps name tier", model: "gemini-3.8-flash-tiered", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantLevel: "low", wantThoughts: true},
 		{name: "2.5 flash low", model: "gemini-2.5-flash", claudeBody: `{"output_config":{"effort":"low"}}`, wantBudget: budget(1024)},
 		{name: "2.5 flash high", model: "gemini-2.5-flash", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantBudget: budget(24576), wantThoughts: true},
 		{name: "2.5 flash none disables thinking and thoughts", model: "gemini-2.5-flash", claudeBody: `{"output_config":{"effort":"none"}}`, includeThoughts: true, wantBudget: budget(0)},
-		{name: "2.5 pro cannot disable thinking", model: "gemini-2.5-pro", claudeBody: `{"thinking":{"type":"disabled"}}`, includeThoughts: true, wantBudget: budget(128), wantThoughts: true},
+		{name: "2.5 pro cannot disable thinking", model: "gemini-2.5-pro", claudeBody: `{"thinking":{"type":"disabled"}}`, includeThoughts: true, wantBudget: budget(0)},
 		{name: "2.5 pro high", model: "gemini-2.5-pro", claudeBody: `{"output_config":{"effort":"max"}}`, wantBudget: budget(32768)},
-		{name: "2.5 pro budget clamps up", model: "gemini-2.5-pro", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":50}}`, wantBudget: budget(128)},
-		{name: "2.5 flash budget clamps down", model: "gemini-2.5-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":31999}}`, wantBudget: budget(24576)},
-		{name: "2.5 flash lite budget clamps up", model: "gemini-2.5-flash-lite", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":100}}`, wantBudget: budget(512)},
+		{name: "2.5 pro budget clamps up", model: "gemini-2.5-pro", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":50}}`, wantBudget: budget(50)},
+		{name: "2.5 flash budget clamps down", model: "gemini-2.5-flash", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":31999}}`, wantBudget: budget(31999)},
+		{name: "2.5 flash lite budget clamps up", model: "gemini-2.5-flash-lite", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":100}}`, wantBudget: budget(100)},
 		{name: "2.5 adaptive keeps dynamic budget", model: "gemini-2.5-flash", claudeBody: `{"thinking":{"type":"adaptive"}}`, wantNoConfig: true},
-		{name: "2.0 untouched", model: "gemini-2.0-flash", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantNoConfig: true},
-		{name: "image model untouched", model: "gemini-3-pro-image-preview", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantNoConfig: true},
-		{name: "unparsable model untouched", model: "gemini-flash-latest", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantNoConfig: true},
-		{name: "non gemini model untouched", model: "custom-model", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantNoConfig: true},
+		{name: "2.0 untouched", model: "gemini-2.0-flash", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantError: true},
+		{name: "image model untouched", model: "gemini-3-pro-image-preview", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantError: true},
+		{name: "unparsable model untouched", model: "gemini-flash-latest", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantError: true},
+		{name: "non gemini model untouched", model: "custom-model", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantError: true},
 		{name: "models prefix", model: "models/gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out := applyGeminiCompatThinkingConfig([]byte(baseReq), []byte(tt.claudeBody), tt.model, tt.includeThoughts)
+			out, err := applyGeminiCompatThinkingConfig([]byte(baseReq), []byte(tt.claudeBody), tt.model, tt.includeThoughts)
+			if tt.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
 			require.Equal(t, int64(8192), gjson.GetBytes(out, "generationConfig.maxOutputTokens").Int())
 			require.Equal(t, "hi", gjson.GetBytes(out, "contents.0.parts.0.text").String())
 			cfg := gjson.GetBytes(out, "generationConfig.thinkingConfig")
@@ -174,6 +222,42 @@ func TestGeminiForwardAsChatCompletions_NonStreamForwardsEffortWithoutThoughts(t
 	require.Equal(t, "ok", gjson.Get(recorder.Body.String(), "choices.0.message.content").String())
 }
 
+func TestGeminiChatThinkingPreservesMappedControlsAndTokenLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, controls string
+		wantMax, wantBudget   string
+		wantLevel             string
+	}{
+		{name: "omitted controls", model: "gemini-3.8-flash"},
+		{name: "explicit high with small ceiling", model: "gemini-3.8-flash", controls: `,"max_tokens":8,"reasoning_effort":"high"`, wantMax: "8", wantLevel: "high"},
+		{name: "mapped 2.5 effort", model: "gemini-2.5-pro", controls: `,"reasoning_effort":"high"`, wantBudget: "32768"},
+		{name: "none level", model: "gemini-3.8-flash", controls: `,"reasoning_effort":"none"`, wantLevel: "minimal"},
+		{name: "native effort overrides reasoning", model: "gemini-4-carbon", controls: `,"reasoning_effort":"high","output_config":{"effort":"low"}`, wantLevel: "low"},
+		{name: "native budget", model: "gemini-2.5-pro", controls: `,"thinking":{"type":"enabled","budget_tokens":40000}`, wantBudget: "40000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`)),
+			}}}
+			svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{Gateway: config.GatewayConfig{MinOutputTokens: 4096}}}
+			account := geminiCompatThinkingTestAccount()
+			account.Credentials["model_mapping"] = map[string]any{"client-alias": tc.model}
+			body := []byte(`{"model":"client-alias","messages":[{"role":"user","content":"hi"}]` + tc.controls + `}`)
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+			_, err := svc.ForwardAsChatCompletions(t.Context(), c, account, body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Len(t, upstream.requestBodies, 1)
+			cfg := gjson.GetBytes(upstream.requestBodies[0], "generationConfig")
+			require.Equal(t, tc.wantMax, cfg.Get("maxOutputTokens").Raw)
+			require.Equal(t, tc.wantBudget, cfg.Get("thinkingConfig.thinkingBudget").Raw)
+			require.Equal(t, tc.wantLevel, cfg.Get("thinkingConfig.thinkingLevel").String())
+		})
+	}
+}
+
 func TestGeminiMessagesForward_IncludeThoughtsFollowsClientThinking(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
@@ -184,7 +268,7 @@ func TestGeminiMessagesForward_IncludeThoughtsFollowsClientThinking(t *testing.T
 	}{
 		{name: "stream with adaptive thinking", body: `{"model":"gemini-3.7-flash","stream":true,"max_tokens":1024,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"},"messages":[{"role":"user","content":"hi"}]}`, wantThoughts: true, wantLevel: "medium"},
 		{name: "stream without thinking", body: `{"model":"gemini-3.7-flash","stream":true,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`},
-		{name: "non stream with thinking", body: `{"model":"gemini-3.7-flash","max_tokens":1024,"thinking":{"type":"enabled","budget_tokens":31999},"messages":[{"role":"user","content":"hi"}]}`, wantLevel: "high"},
+		{name: "non stream with thinking", body: `{"model":"gemini-3.7-flash","max_tokens":1024,"thinking":{"type":"adaptive"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`, wantLevel: "high"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

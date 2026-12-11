@@ -18,20 +18,21 @@ func TestFableMythos52ResponsesAdaptiveThinking(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
+					if effort == "" {
+						require.Nil(t, out.Thinking)
+						require.Nil(t, out.OutputConfig)
+						return
+					}
 					require.NotNil(t, out.Thinking)
 					require.Equal(t, "adaptive", out.Thinking.Type)
 					require.Zero(t, out.Thinking.BudgetTokens)
-					want := effort
-					if want == "" {
-						want = "high"
-					}
-					require.Equal(t, want, out.OutputConfig.Effort)
+					require.Equal(t, effort, out.OutputConfig.Effort)
 				})
 			}
 			out, err := ResponsesToAnthropicRequest(&ResponsesRequest{Model: model, Input: json.RawMessage(`"hello"`)})
 			require.NoError(t, err)
-			require.Equal(t, "adaptive", out.Thinking.Type)
-			require.Equal(t, "high", out.OutputConfig.Effort)
+			require.Nil(t, out.Thinking)
+			require.Nil(t, out.OutputConfig)
 			for _, choice := range []string{`"required"`, `{"type":"function","name":"lookup"}`, `"auto"`, `"none"`} {
 				_, err := ResponsesToAnthropicRequest(&ResponsesRequest{Model: model, Input: json.RawMessage(`"hello"`), ToolChoice: json.RawMessage(choice)})
 				if choice == `"auto"` || choice == `"none"` {
@@ -86,12 +87,13 @@ func TestFableMythos52ChatAdapter(t *testing.T) {
 					continue
 				}
 				require.NoError(t, err)
-				require.Equal(t, "adaptive", out.Thinking.Type)
-				want := effort
-				if want == "" {
-					want = "high"
+				if effort == "" {
+					require.Nil(t, out.Thinking)
+					require.Nil(t, out.OutputConfig)
+					continue
 				}
-				require.Equal(t, want, out.OutputConfig.Effort)
+				require.Equal(t, "adaptive", out.Thinking.Type)
+				require.Equal(t, effort, out.OutputConfig.Effort)
 			}
 			for _, choice := range []string{`"required"`, `{"type":"function","function":{"name":"lookup"}}`} {
 				responses, err := ChatCompletionsToResponses(&ChatCompletionsRequest{Model: model, ToolChoice: json.RawMessage(choice), Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hello"`)}}})
@@ -103,13 +105,18 @@ func TestFableMythos52ChatAdapter(t *testing.T) {
 	}
 }
 
-func TestFableMythos52DoesNotChangeOlderModelConversion(t *testing.T) {
+func TestResponsesThinkingModeForOlderClaudeModels(t *testing.T) {
 	for _, model := range []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"} {
 		out, err := ResponsesToAnthropicRequest(&ResponsesRequest{Model: model, Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: "xhigh"}, ToolChoice: json.RawMessage(`"required"`)})
 		require.NoError(t, err)
 		require.Equal(t, "max", out.OutputConfig.Effort)
-		require.Equal(t, "enabled", out.Thinking.Type)
-		require.Positive(t, out.Thinking.BudgetTokens)
+		if model == "claude-haiku-4-5" {
+			require.Equal(t, "enabled", out.Thinking.Type)
+			require.Positive(t, out.Thinking.BudgetTokens)
+		} else {
+			require.Equal(t, "adaptive", out.Thinking.Type)
+			require.Zero(t, out.Thinking.BudgetTokens)
+		}
 	}
 }
 
@@ -117,7 +124,6 @@ func TestFableMythos52StreamPreservesThinking(t *testing.T) {
 	for _, model := range []string{"claude-fable-5-2", "claude-mythos-5-2"} {
 		state := NewAnthropicEventToResponsesState()
 		AnthropicEventToResponsesEvents(&AnthropicStreamEvent{Type: "message_start", Message: &AnthropicResponse{Model: model}}, state)
-		require.True(t, state.PreserveThinkingSignatures)
 		index := 0
 		AnthropicEventToResponsesEvents(&AnthropicStreamEvent{Type: "content_block_start", Index: &index, ContentBlock: &AnthropicContentBlock{Type: "thinking"}}, state)
 		AnthropicEventToResponsesEvents(&AnthropicStreamEvent{Type: "content_block_delta", Index: &index, Delta: &AnthropicDelta{Type: "signature_delta", Signature: "signed-stream"}}, state)

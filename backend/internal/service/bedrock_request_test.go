@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,12 +66,34 @@ func TestPrepareBedrockRequestBody_OutputFormatInlineSchema(t *testing.T) {
 	})
 }
 
-func TestPrepareBedrockRequestBody_RemoveOutputConfig(t *testing.T) {
-	input := `{"model":"claude-sonnet-4-5","output_config":{"max_tokens":100},"messages":[]}`
-	result, err := PrepareBedrockRequestBody([]byte(input), "us.anthropic.claude-sonnet-4-5-v1", "")
-	require.NoError(t, err)
-
-	assert.False(t, gjson.GetBytes(result, "output_config").Exists())
+func TestPrepareBedrockRequestBody_PreservesOutputConfig(t *testing.T) {
+	for _, model := range []string{
+		"us.anthropic.claude-sonnet-4-5-v1",
+		"us.anthropic.claude-opus-4-5-v1",
+		"us.anthropic.claude-opus-4-6-v1",
+		"us.anthropic.claude-opus-4-7-v1",
+		"us.anthropic.claude-opus-4-8-v1",
+		"global.anthropic.claude-opus-5-5",
+		"global.anthropic.claude-sonnet-5-5",
+	} {
+		for _, ccCompat := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/ccCompat=%t", model, ccCompat), func(t *testing.T) {
+				for _, outputConfig := range []string{
+					`{"effort":"low","format":{"type":"json_schema","schema":{"type":"object"}},"extension":{"value":true}}`,
+					`{"max_tokens":100}`,
+					`{}`,
+					`null`,
+				} {
+					input := []byte(`{"model":"client-model","max_tokens":1000,"output_config":` + outputConfig + `,"messages":[{"role":"user","content":"hello"}]}`)
+					result, err := PrepareBedrockRequestBodyWithTokens(input, model, nil, ccCompat)
+					require.NoError(t, err)
+					assert.JSONEq(t, outputConfig, gjson.GetBytes(result, "output_config").Raw)
+					assert.JSONEq(t, gjson.GetBytes(input, "messages").Raw, gjson.GetBytes(result, "messages").Raw)
+					assert.Equal(t, int64(1000), gjson.GetBytes(result, "max_tokens").Int())
+				}
+			})
+		}
+	}
 }
 
 func TestRemoveCustomFieldFromTools(t *testing.T) {
@@ -236,7 +259,7 @@ func TestPrepareBedrockRequestBody_FullIntegration(t *testing.T) {
 
 	// output_format 应被移除，schema 内联到最后一条 user message
 	assert.False(t, gjson.GetBytes(result, "output_format").Exists())
-	assert.False(t, gjson.GetBytes(result, "output_config").Exists())
+	assert.JSONEq(t, `{"max_tokens":100}`, gjson.GetBytes(result, "output_config").Raw)
 	// content 数组：原始 text block + 内联 schema block
 	contentArr := gjson.GetBytes(result, "messages.0.content").Array()
 	require.Len(t, contentArr, 2)
@@ -1049,13 +1072,13 @@ func TestPrepareBedrockSonnet55PreservesEffort(t *testing.T) {
 	result, err := PrepareBedrockRequestBodyWithTokens(input, "global.anthropic.claude-sonnet-5-5", nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, "medium", gjson.GetBytes(result, "output_config.effort").String())
-	assert.False(t, gjson.GetBytes(result, "output_config.format").Exists())
-	assert.Contains(t, gjson.GetBytes(result, "messages.0.content.1.text").String(), `"type":"object"`, "schema should still be included in the final user message")
+	assert.JSONEq(t, gjson.GetBytes(input, "output_config").Raw, gjson.GetBytes(result, "output_config").Raw)
+	assert.Equal(t, "hello", gjson.GetBytes(result, "messages.0.content").String())
 	assert.False(t, gjson.GetBytes(result, "model").Exists())
 
 	oldModel, err := PrepareBedrockRequestBodyWithTokens(input, "us.anthropic.claude-sonnet-4-6", nil, false)
 	require.NoError(t, err)
-	assert.False(t, gjson.GetBytes(oldModel, "output_config").Exists())
+	assert.JSONEq(t, gjson.GetBytes(input, "output_config").Raw, gjson.GetBytes(oldModel, "output_config").Raw)
 }
 
 func TestSanitizeBedrockCCFields(t *testing.T) {

@@ -42,6 +42,25 @@ func TestParseGatewayRequest_ThinkingAdaptiveEnabled(t *testing.T) {
 	require.True(t, parsed.ThinkingEnabled)
 }
 
+func TestParseGatewayRequest_ThinkingDefaultsAndExplicitModes(t *testing.T) {
+	for _, model := range []string{"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-mythos-5-1", "claude-mythos-preview", "claude-opus-4-7", "claude-sonnet-4-6"} {
+		for _, mode := range []string{"", "disabled", "enabled", "adaptive", "between_tools"} {
+			t.Run(model+"/"+mode, func(t *testing.T) {
+				body := []byte(`{"model":"` + model + `","messages":[]}`)
+				if mode != "" {
+					body = []byte(`{"model":"` + model + `","thinking":{"type":"` + mode + `"},"messages":[]}`)
+				}
+				parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+				require.NoError(t, err)
+				defaultOn := model != "claude-opus-4-7" && model != "claude-sonnet-4-6"
+				wantEnabled := mode == "enabled" || mode == "adaptive" || mode == "between_tools" || (mode == "" && defaultOn)
+				require.Equal(t, wantEnabled, parsed.ThinkingEnabled)
+				require.Equal(t, string(body), string(parsed.Body.Bytes()))
+			})
+		}
+	}
+}
+
 func TestParseGatewayRequest_AnthropicFastSpeed(t *testing.T) {
 	parsed, err := ParseGatewayRequest(
 		NewRequestBodyRef([]byte(`{"model":"claude-opus-4-8","speed":" FAST "}`)),
@@ -677,6 +696,26 @@ func TestStripEmptyTextBlocks(t *testing.T) {
 		require.Len(t, deepContent, 1)
 		require.Equal(t, "deep", deepContent[0].(map[string]any)["text"])
 	})
+}
+
+func TestHistoryCleanupPreservesToolInputNumbers(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"inspect","input":{"integer":9007199254740993,"fraction":0.1234567890123456789,"exponent":1e+100}},{"type":"text","text":""},{"type":"server_tool_use","id":"` + webSearchToolUseIDPrefix + `1","name":"web_search","input":{}}]}]}`)
+	filters := map[string]func([]byte) []byte{
+		"empty text": StripEmptyTextBlocks,
+		"web search": func(input []byte) []byte {
+			return FilterWebSearchHistoryBlocks(input, "claude-sonnet-4-6")
+		},
+	}
+	for name, filter := range filters {
+		t.Run(name, func(t *testing.T) {
+			out := filter(body)
+			require.NotEqual(t, string(body), string(out), "exercise the cleanup path")
+			for _, field := range []string{"integer", "fraction", "exponent"} {
+				path := "messages.0.content.0.input." + field
+				require.Equal(t, gjson.GetBytes(body, path).Raw, gjson.GetBytes(out, path).Raw, field)
+			}
+		})
+	}
 }
 
 func TestFilterThinkingBlocksForRetry_PreservesNonEmptyTextBlocks(t *testing.T) {

@@ -59,25 +59,66 @@ func DefaultTransformOptions() TransformOptions {
 // webSearchFallbackModel web_search 请求使用的降级模型
 const webSearchFallbackModel = "gemini-2.5-flash"
 
-// MaxTokensBudgetPadding max_tokens 自动调整时在 budget_tokens 基础上增加的额度
-// Claude API 要求 max_tokens > thinking.budget_tokens，否则返回 400 错误
-const MaxTokensBudgetPadding = 1000
+// UnsupportedThinkingControlError identifies an explicit control that the
+// Antigravity Cloud Code adapter cannot faithfully convert.
+type UnsupportedThinkingControlError struct {
+	Field string
+}
 
-// Gemini 2.5 Flash thinking budget 上限
-const Gemini25FlashThinkingBudgetLimit = 24576
+func (e *UnsupportedThinkingControlError) Error() string {
+	return fmt.Sprintf("Claude-to-Gemini adapter cannot represent explicit %s", e.Field)
+}
 
-// 对于 Antigravity 的 Claude（budget-only）模型，该语义最终等价为 thinkingBudget=24576。
-// 这里复用相同数值以保持行为一致。
-const ClaudeAdaptiveHighThinkingBudgetTokens = Gemini25FlashThinkingBudgetLimit
-
-// ensureMaxTokensGreaterThanBudget 确保 max_tokens > budget_tokens
-// Claude API 要求启用 thinking 时，max_tokens 必须大于 thinking.budget_tokens
-// 返回调整后的 maxTokens 和是否进行了调整
-func ensureMaxTokensGreaterThanBudget(maxTokens, budgetTokens int) (int, bool) {
-	if budgetTokens > 0 && maxTokens <= budgetTokens {
-		return budgetTokens + MaxTokensBudgetPadding, true
+// ValidateThinkingControls checks the current adapter's thinking mappings.
+func ValidateThinkingControls(req *ClaudeRequest, targetModel string) error {
+	if req == nil {
+		return nil
 	}
-	return maxTokens, false
+	model := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(targetModel)), "models/")
+	isGeminiTarget := strings.HasPrefix(model, "gemini-")
+	if req.Thinking != nil {
+		if req.Thinking.Display != nil {
+			return &UnsupportedThinkingControlError{Field: "thinking.display"}
+		}
+		if req.Thinking.BlockBinding != nil {
+			return &UnsupportedThinkingControlError{Field: "thinking.block_binding"}
+		}
+		switch req.Thinking.Type {
+		case "enabled", "adaptive":
+		case "disabled":
+			if !isGeminiTarget {
+				return &UnsupportedThinkingControlError{Field: "thinking.type=disabled"}
+			}
+			if req.Thinking.budgetTokensPresent || req.Thinking.BudgetTokens != 0 {
+				return &UnsupportedThinkingControlError{Field: "thinking.budget_tokens with disabled thinking"}
+			}
+		case "":
+			return &UnsupportedThinkingControlError{Field: "thinking.type"}
+		default:
+			return &UnsupportedThinkingControlError{Field: "thinking.type=" + req.Thinking.Type}
+		}
+		if req.Thinking.BudgetTokens < -1 || (req.Thinking.budgetTokensPresent && req.Thinking.BudgetTokens == 0) {
+			return &UnsupportedThinkingControlError{Field: "thinking.budget_tokens"}
+		}
+	}
+	hasEffort := req.OutputConfig != nil && (req.OutputConfig.effortPresent || req.OutputConfig.Effort != "")
+	if hasEffort {
+		if !isGeminiTarget || req.OutputConfig.Effort == "" {
+			return &UnsupportedThinkingControlError{Field: "output_config.effort"}
+		}
+		if req.Thinking != nil && (req.Thinking.budgetTokensPresent || req.Thinking.BudgetTokens != 0 || req.Thinking.Type == "disabled") {
+			return &UnsupportedThinkingControlError{Field: "output_config.effort together with a thinking budget or disabled thinking"}
+		}
+		if gemini.ThinkingParameterForModel(model) == gemini.ThinkingParameterBudget {
+			if _, ok := gemini.ThinkingBudgetForEffort(model, req.OutputConfig.Effort); !ok {
+				return &UnsupportedThinkingControlError{Field: "output_config.effort=" + req.OutputConfig.Effort}
+			}
+		}
+	}
+	if isGeminiTarget && gemini.ThinkingParameterForModel(model) == gemini.ThinkingParameterNone && (req.Thinking != nil || hasEffort) {
+		return &UnsupportedThinkingControlError{Field: "thinking controls for " + targetModel}
+	}
+	return nil
 }
 
 // TransformClaudeToGemini 将 Claude 请求转换为 v1internal Gemini 格式
@@ -103,6 +144,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 			targetModel = webSearchFallbackModel
 		}
 	}
+	if err := ValidateThinkingControls(claudeReq, targetModel); err != nil {
+		return nil, err
+	}
 
 	// 检测是否启用 thinking
 	isThinkingEnabled := claudeReq.Thinking != nil && (claudeReq.Thinking.Type == "enabled" || claudeReq.Thinking.Type == "adaptive")
@@ -112,7 +156,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	allowDummyThought := strings.HasPrefix(targetModel, "gemini-")
 
 	// 1. 构建 contents
-	contents, messageSystemParts, strippedThinking, err := buildContents(claudeReq.Messages, toolIDToName, isThinkingEnabled, allowDummyThought, gemini.SupportsMultimodalFunctionResponses(targetModel))
+	contents, messageSystemParts, err := buildContents(claudeReq.Messages, toolIDToName, isThinkingEnabled, allowDummyThought, gemini.SupportsMultimodalFunctionResponses(targetModel))
 	if err != nil {
 		return nil, fmt.Errorf("build contents: %w", err)
 	}
@@ -128,13 +172,6 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 
 	// 3. 构建 generationConfig
 	reqForConfig := claudeReq
-	if strippedThinking {
-		// If we had to downgrade thinking blocks to plain text due to missing/invalid signatures,
-		// disable upstream thinking mode to avoid signature/structure validation errors.
-		reqCopy := *claudeReq
-		reqCopy.Thinking = nil
-		reqForConfig = &reqCopy
-	}
 	if targetModel != "" && targetModel != reqForConfig.Model {
 		reqCopy := *reqForConfig
 		reqCopy.Model = targetModel
@@ -417,10 +454,9 @@ func buildSystemInstruction(system json.RawMessage, modelName string, opts Trans
 }
 
 // buildContents 构建 contents
-func buildContents(messages []ClaudeMessage, toolIDToName map[string]string, isThinkingEnabled, allowDummyThought, multimodalToolResults bool) ([]GeminiContent, []GeminiPart, bool, error) {
+func buildContents(messages []ClaudeMessage, toolIDToName map[string]string, isThinkingEnabled, allowDummyThought, multimodalToolResults bool) ([]GeminiContent, []GeminiPart, error) {
 	var contents []GeminiContent
 	var systemParts []GeminiPart
-	strippedThinking := false
 
 	for i, msg := range messages {
 		role := msg.Role
@@ -428,12 +464,9 @@ func buildContents(messages []ClaudeMessage, toolIDToName map[string]string, isT
 			role = "model"
 		}
 
-		parts, strippedThisMsg, err := buildParts(msg.Content, toolIDToName, allowDummyThought, multimodalToolResults)
+		parts, err := buildParts(msg.Content, toolIDToName, allowDummyThought, multimodalToolResults)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("build parts for message %d: %w", i, err)
-		}
-		if strippedThisMsg {
-			strippedThinking = true
+			return nil, nil, fmt.Errorf("build parts for message %d: %w", i, err)
 		}
 
 		if role == "system" {
@@ -472,7 +505,7 @@ func buildContents(messages []ClaudeMessage, toolIDToName map[string]string, isT
 		})
 	}
 
-	return contents, systemParts, strippedThinking, nil
+	return contents, systemParts, nil
 }
 
 // DummyThoughtSignature 用于跳过 Gemini 3 thought_signature 验证
@@ -482,9 +515,8 @@ const DummyThoughtSignature = "skip_thought_signature_validator"
 
 // buildParts 构建消息的 parts
 // allowDummyThought: 只有 Gemini 模型支持 dummy thought signature
-func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDummyThought, multimodalToolResults bool) ([]GeminiPart, bool, error) {
+func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDummyThought, multimodalToolResults bool) ([]GeminiPart, error) {
 	var parts []GeminiPart
-	strippedThinking := false
 
 	// 尝试解析为字符串
 	var textContent string
@@ -492,13 +524,13 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 		if textContent != "(no content)" && strings.TrimSpace(textContent) != "" {
 			parts = append(parts, GeminiPart{Text: strings.TrimSpace(textContent)})
 		}
-		return parts, false, nil
+		return parts, nil
 	}
 
 	// 解析为内容块数组
 	var blocks []ContentBlock
 	if err := json.Unmarshal(content, &blocks); err != nil {
-		return nil, false, fmt.Errorf("parse content blocks: %w", err)
+		return nil, fmt.Errorf("parse content blocks: %w", err)
 	}
 
 	var toolMediaParts []GeminiPart
@@ -521,17 +553,15 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 			if block.Signature != "" && (allowDummyThought || block.Signature != DummyThoughtSignature) {
 				part.ThoughtSignature = block.Signature
 			} else if !allowDummyThought {
-				// Claude 模型需要有效 signature；在缺失时降级为普通文本，并在上层禁用 thinking mode。
-				if strings.TrimSpace(block.Thinking) != "" {
-					parts = append(parts, GeminiPart{Text: block.Thinking})
-				}
-				strippedThinking = true
-				continue
+				return nil, &UnsupportedThinkingControlError{Field: "thinking history without an upstream signature"}
 			} else {
 				// Gemini 模型使用 dummy signature
 				part.ThoughtSignature = DummyThoughtSignature
 			}
 			parts = append(parts, part)
+
+		case "redacted_thinking":
+			return nil, &UnsupportedThinkingControlError{Field: "redacted_thinking history"}
 
 		case "image", "document":
 			if block.Source != nil && block.Source.Type == "base64" && strings.TrimSpace(block.Source.Data) != "" {
@@ -600,7 +630,7 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 	parts = append(parts, toolMediaParts...)
 
 	// Interleaved notices must not split a parallel tool-result batch.
-	return append(toolResults, parts...), strippedThinking, nil
+	return append(toolResults, parts...), nil
 }
 
 // parseToolResultContent 解析 tool_result 的 content
@@ -672,72 +702,43 @@ func extractToolResultInlineParts(content json.RawMessage) []GeminiPart {
 	return inlineParts
 }
 
-// buildGenerationConfig 构建 generationConfig
-const (
-	defaultMaxOutputTokens    = 64000
-	maxOutputTokensUpperBound = 65000
-	maxOutputTokensClaude     = 64000
-)
-
-func maxOutputTokensLimit(model string) int {
-	if strings.HasPrefix(model, "claude-") {
-		return maxOutputTokensClaude
-	}
-	return maxOutputTokensUpperBound
-}
-
-// isAntigravityOpusHighTierModel 判断是否为高阶 Opus 模型（4.6+），
-// 用于 adaptive thinking 时覆写为高预算。
-func isAntigravityOpusHighTierModel(model string) bool {
-	lower := strings.ToLower(model)
-	return strings.HasPrefix(lower, "claude-opus-4-6") ||
-		strings.HasPrefix(lower, "claude-opus-4-7") ||
-		strings.HasPrefix(lower, "claude-opus-4-8")
-}
-
-// carbonThinkingConfig preserves the upstream default when no effort is specified.
-// https://aistudio.google.com/docs/whats-new-gemini-4-carbon
-func carbonThinkingConfig(req *ClaudeRequest, bareModel bool) *GeminiThinkingConfig {
+// geminiTargetThinkingConfig preserves omitted controls and uses the mapped
+// model's supported effort parameter.
+func geminiTargetThinkingConfig(req *ClaudeRequest) *GeminiThinkingConfig {
 	cfg := &GeminiThinkingConfig{}
-	if req.Thinking != nil {
-		cfg.IncludeThoughts = req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive"
-	}
-	if bareModel {
-		if req.OutputConfig != nil {
-			switch strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort)) {
-			case "none", "minimal", "low":
-				cfg.ThinkingLevel = "low"
-			case "medium":
-				cfg.ThinkingLevel = "medium"
-			case "high", "xhigh", "max":
+	if req.OutputConfig != nil && req.OutputConfig.Effort != "" {
+		if gemini.ThinkingParameterForModel(req.Model) == gemini.ThinkingParameterBudget {
+			budget, _ := gemini.ThinkingBudgetForEffort(req.Model, req.OutputConfig.Effort)
+			cfg.ThinkingBudget = &budget
+		} else {
+			cfg.ThinkingLevel = req.OutputConfig.Effort
+			switch cfg.ThinkingLevel {
+			case "none":
+				cfg.ThinkingLevel = "minimal"
+			case "max":
 				cfg.ThinkingLevel = "high"
 			}
 		}
-		if req.Thinking != nil {
-			if req.Thinking.Type == "disabled" {
-				cfg.ThinkingLevel = "low"
-			} else if cfg.ThinkingLevel == "" && req.Thinking.Type == "enabled" && req.Thinking.BudgetTokens > 0 {
-				switch {
-				case req.Thinking.BudgetTokens <= 1024:
-					cfg.ThinkingLevel = "low"
-				case req.Thinking.BudgetTokens <= 8192:
-					cfg.ThinkingLevel = "medium"
-				default:
-					cfg.ThinkingLevel = "high"
-				}
-			}
+	}
+	if req.Thinking != nil {
+		cfg.IncludeThoughts = req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive"
+		switch {
+		case req.Thinking.Type == "disabled":
+			cfg.ThinkingBudget = new(int)
+		case req.Thinking.budgetTokensPresent || req.Thinking.BudgetTokens != 0:
+			budget := req.Thinking.BudgetTokens
+			cfg.ThinkingBudget = &budget
 		}
 	}
-	if !cfg.IncludeThoughts && cfg.ThinkingLevel == "" {
+	if !cfg.IncludeThoughts && cfg.ThinkingLevel == "" && cfg.ThinkingBudget == nil {
 		return nil
 	}
 	return cfg
 }
 
 func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
-	maxLimit := maxOutputTokensLimit(req.Model)
 	config := &GeminiGenerationConfig{
-		MaxOutputTokens: defaultMaxOutputTokens, // 默认最大输出
+		MaxOutputTokens: req.MaxTokens,
 	}
 
 	isReasoning := IsGeminiReasoningModel(req.Model)
@@ -745,54 +746,26 @@ func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 		config.StopSequences = DefaultStopSequences
 	}
 
-	// 如果请求中指定了 MaxTokens，使用请求值
-	if req.MaxTokens > 0 {
-		config.MaxOutputTokens = req.MaxTokens
-	}
-
-	// Carbon accepts thinking levels rather than token budgets. Tiered IDs, when
-	// supplied by the account catalog, already select the level upstream.
-	carbonModel := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.Model)), "models/")
-	isCarbon := carbonModel == "gemini-4-carbon" || carbonModel == "gemini-4-carbon-low" || carbonModel == "gemini-4-carbon-medium" || carbonModel == "gemini-4-carbon-high"
-	if isCarbon {
-		config.ThinkingConfig = carbonThinkingConfig(req, carbonModel == "gemini-4-carbon")
+	// Preserve numeric budgets even for level-oriented or tier-suffixed Gemini
+	// models. The upstream validates the exact control against the mapped model.
+	isGeminiTarget := strings.HasPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.Model)), "models/"), "gemini-")
+	if isGeminiTarget {
+		config.ThinkingConfig = geminiTargetThinkingConfig(req)
 	}
 
 	// Thinking 配置
-	if !isCarbon && req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive") {
+	if !isGeminiTarget && req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive") {
 		config.ThinkingConfig = &GeminiThinkingConfig{
 			IncludeThoughts: true,
 		}
 
-		// - thinking.type=enabled：budget_tokens>0 用显式预算
-		// - thinking.type=adaptive：在 Antigravity 的高阶 Opus（4.6+）上覆写为 （24576）
+		// Preserve explicit budgets and use the transport's dynamic mode when
+		// no budget was supplied.
 		budget := -1
 		if req.Thinking.BudgetTokens > 0 {
 			budget = req.Thinking.BudgetTokens
 		}
-		if req.Thinking.Type == "adaptive" && isAntigravityOpusHighTierModel(req.Model) {
-			budget = ClaudeAdaptiveHighThinkingBudgetTokens
-		}
-
-		// 正预算需要做上限与 max_tokens 约束；动态预算（-1）直接透传给上游。
-		if budget > 0 {
-			// gemini-2.5-flash 上限
-			if strings.Contains(req.Model, "gemini-2.5-flash") && budget > Gemini25FlashThinkingBudgetLimit {
-				budget = Gemini25FlashThinkingBudgetLimit
-			}
-
-			// 自动修正：max_tokens 必须大于 budget_tokens（Claude 上游要求）
-			if adjusted, ok := ensureMaxTokensGreaterThanBudget(config.MaxOutputTokens, budget); ok {
-				log.Printf("[Antigravity] Auto-adjusted max_tokens from %d to %d (must be > budget_tokens=%d)",
-					config.MaxOutputTokens, adjusted, budget)
-				config.MaxOutputTokens = adjusted
-			}
-		}
-		config.ThinkingConfig.ThinkingBudget = budget
-	}
-
-	if config.MaxOutputTokens > maxLimit {
-		config.MaxOutputTokens = maxLimit
+		config.ThinkingConfig.ThinkingBudget = &budget
 	}
 
 	// 其他参数

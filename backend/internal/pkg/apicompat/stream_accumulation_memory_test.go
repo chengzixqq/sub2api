@@ -28,7 +28,6 @@ func TestStreamAccumulationAnthropicPublicStringsAndReset(t *testing.T) {
 	for _, tc := range streamAccumulationFieldCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			state := NewAnthropicEventToResponsesState()
-			state.PreserveThinkingSignatures = true
 			block := &AnthropicContentBlock{Type: tc.blockType, ID: "call_seed", Name: "tool"}
 			if tc.name == "thinking" {
 				block.Thinking = "seed-"
@@ -87,7 +86,6 @@ func TestStreamAccumulationAnthropicCopiedStateBranches(t *testing.T) {
 	for _, tc := range streamAccumulationFieldCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			original := NewAnthropicEventToResponsesState()
-			original.PreserveThinkingSignatures = true
 			appendDelta := func(state *AnthropicEventToResponsesState, value string) {
 				AnthropicEventToResponsesEvents(&AnthropicStreamEvent{Type: "content_block_delta", Delta: tc.delta(value)}, state)
 			}
@@ -309,7 +307,6 @@ func BenchmarkStreamAccumulationAnthropic64ByteDeltas(b *testing.B) {
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					state := NewAnthropicEventToResponsesState()
-					state.PreserveThinkingSignatures = true
 					for received := 0; received < size; received += len(payload) {
 						AnthropicEventToResponsesEvents(event, state)
 					}

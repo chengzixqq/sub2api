@@ -4,106 +4,35 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
-	"strconv"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
-// geminiThinkingParam 是上游模型接受的思考参数形态。
-type geminiThinkingParam int
-
-const (
-	geminiThinkingParamNone geminiThinkingParam = iota
-	geminiThinkingParamBudget
-	geminiThinkingParamLevel
-)
-
-const (
-	gemini25ProMaxThinkingBudget       = 32768
-	gemini25ProMinThinkingBudget       = 128
-	gemini25FlashMaxThinkingBudget     = 24576
-	gemini25FlashLiteMinThinkingBudget = 512
-)
-
-// geminiThinkingParamForModel 按上游模型名判断思考参数形态：2.5 系列用 thinkingBudget，
-// 3 及以上用 thinkingLevel。2.5 之前的版本、无法解析版本号的名字、图像/语音/向量类模型
-// 不写思考参数。
-func geminiThinkingParamForModel(model string) geminiThinkingParam {
-	name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
-	rest, ok := strings.CutPrefix(name, "gemini-")
-	if !ok {
-		return geminiThinkingParamNone
-	}
-	for _, kind := range []string{"image", "tts", "embedding", "live", "audio"} {
-		if strings.Contains(rest, kind) {
-			return geminiThinkingParamNone
-		}
-	}
-	version, _, _ := strings.Cut(rest, "-")
-	majorText, minorText, _ := strings.Cut(version, ".")
-	major, err := strconv.Atoi(majorText)
-	if err != nil {
-		return geminiThinkingParamNone
-	}
-	minor := 0
-	if minorText != "" {
-		if minor, err = strconv.Atoi(minorText); err != nil {
-			return geminiThinkingParamNone
-		}
-	}
-	switch {
-	case major >= 3:
-		return geminiThinkingParamLevel
-	case major == 2 && minor >= 5:
-		return geminiThinkingParamBudget
-	default:
-		return geminiThinkingParamNone
-	}
-}
-
-// geminiModelNameCarriesThinkingTier 判断模型名是否以档位后缀结尾（如 -low/-high），
-// 这类名字由上游按名字选档，不再叠加思考档位参数。
-func geminiModelNameCarriesThinkingTier(model string) bool {
-	name := strings.ToLower(strings.TrimSpace(model))
-	for _, suffix := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered"} {
-		if strings.HasSuffix(name, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
 // claudeThinkingIntent 是 Anthropic 请求体里与思考相关的意图。
 type claudeThinkingIntent struct {
 	thinkingType string // enabled / adaptive / disabled / 空
-	tier         string // minimal / low / medium / high / 空
-	budgetTokens int    // thinking.type=enabled 时的 budget_tokens
+	tier         string
+	budgetTokens json.RawMessage
 }
 
-// parseClaudeThinkingIntent 读取 Anthropic 请求的思考参数。thinking.type=disabled 优先于
-// output_config.effort；effort 归一到 minimal/low/medium/high，未识别的取值视为未指定。
+// parseClaudeThinkingIntent 保留显式预算的 JSON 数值，并读取独立的 effort 控制。
 func parseClaudeThinkingIntent(claudeBody []byte) claudeThinkingIntent {
 	intent := claudeThinkingIntent{
 		thinkingType: strings.ToLower(strings.TrimSpace(gjson.GetBytes(claudeBody, "thinking.type").String())),
 	}
-	if intent.thinkingType == "disabled" {
-		intent.tier = "minimal"
-		return intent
-	}
-	switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(claudeBody, "output_config.effort").String())) {
+	intent.tier = gjson.GetBytes(claudeBody, "output_config.effort").String()
+	switch intent.tier {
 	case "none", "minimal":
 		intent.tier = "minimal"
-	case "low":
-		intent.tier = "low"
-	case "medium":
-		intent.tier = "medium"
-	case "high", "xhigh", "max":
+	case "max":
 		intent.tier = "high"
 	}
-	if intent.thinkingType == "enabled" {
-		intent.budgetTokens = int(gjson.GetBytes(claudeBody, "thinking.budget_tokens").Int())
+	if budget := gjson.GetBytes(claudeBody, "thinking.budget_tokens"); budget.Exists() {
+		intent.budgetTokens = json.RawMessage(budget.Raw)
 	}
 	return intent
 }
@@ -118,95 +47,60 @@ func claudeRequestEnablesThinking(claudeBody []byte) bool {
 	}
 }
 
-// geminiThinkingLevelFor 把思考意图映射为 thinkingLevel；返回空串表示交给模型默认档位。
-// minimal 只发给 flash 系列，其余模型用 low；medium 只发给 flash 系列、Gemini 3.1 Pro
-// 与 Gemini 4 Carbon，其余模型用 high。未指定档位时保留上游默认值。
-func geminiThinkingLevelFor(model string, intent claudeThinkingIntent) string {
-	tier := intent.tier
-	if tier == "" && intent.budgetTokens > 0 {
-		switch {
-		case intent.budgetTokens <= 1024:
-			tier = "low"
-		case intent.budgetTokens <= 8192:
-			tier = "medium"
-		default:
-			tier = "high"
-		}
-	}
-	name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
-	isFlash := strings.Contains(name, "flash")
-	if tier == "minimal" && !isFlash {
-		tier = "low"
-	}
-	if tier == "medium" && !isFlash && !strings.HasPrefix(name, "gemini-3.1-pro") && name != "gemini-4-carbon" {
-		tier = "high"
-	}
-	return tier
-}
-
-// geminiThinkingBudgetFor 把思考意图映射为 Gemini 2.5 的 thinkingBudget；ok=false 表示交给
-// 模型动态预算。Pro 不能关闭思考（最小 128，最大 32768），Flash 为 0–24576，
-// Flash-Lite 的正预算最小 512。
-func geminiThinkingBudgetFor(model string, intent claudeThinkingIntent) (budget int, ok bool) {
-	name := strings.ToLower(model)
-	isPro := strings.Contains(name, "pro")
-	maxBudget, minPositive := gemini25FlashMaxThinkingBudget, 1
-	switch {
-	case isPro:
-		maxBudget, minPositive = gemini25ProMaxThinkingBudget, gemini25ProMinThinkingBudget
-	case strings.Contains(name, "flash-lite"):
-		minPositive = gemini25FlashLiteMinThinkingBudget
-	}
-	switch intent.tier {
-	case "minimal":
-		if isPro {
-			return gemini25ProMinThinkingBudget, true
-		}
-		return 0, true
-	case "low":
-		budget = 1024
-	case "medium":
-		budget = 8192
-	case "high":
-		budget = maxBudget
-	default:
-		if intent.budgetTokens <= 0 {
-			return 0, false
-		}
-		budget = intent.budgetTokens
-	}
-	budget = min(max(budget, minPositive), maxBudget)
-	return budget, true
-}
-
 // applyGeminiCompatThinkingConfig 把兼容入口（Anthropic 形态请求体）的思考意图写进转换后的
 // Gemini 请求 generationConfig.thinkingConfig。includeThoughts 为 true 时要求上游返回
 // 思考摘要（thought=true 的 part）；思考被关闭（预算为 0）时不要求。
-func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel string, includeThoughts bool) []byte {
-	param := geminiThinkingParamForModel(upstreamModel)
-	if param == geminiThinkingParamNone {
-		return geminiReq
-	}
+func applyGeminiCompatThinkingConfig(geminiReq, claudeBody []byte, upstreamModel string, includeThoughts bool) ([]byte, error) {
+	param := gemini.ThinkingParameterForModel(upstreamModel)
 	intent := parseClaudeThinkingIntent(claudeBody)
-	out := geminiReq
-	thinkingOff := false
-	if !geminiModelNameCarriesThinkingTier(upstreamModel) {
-		switch param {
-		case geminiThinkingParamLevel:
-			if level := geminiThinkingLevelFor(upstreamModel, intent); level != "" {
-				out = setGeminiThinkingField(out, "thinkingLevel", level)
-			}
-		case geminiThinkingParamBudget:
-			if budget, ok := geminiThinkingBudgetFor(upstreamModel, intent); ok {
-				out = setGeminiThinkingField(out, "thinkingBudget", budget)
-				thinkingOff = budget == 0
-			}
+	if gjson.GetBytes(claudeBody, "thinking").Exists() {
+		switch intent.thinkingType {
+		case "enabled", "adaptive", "disabled":
+		default:
+			return nil, &antigravity.UnsupportedThinkingControlError{Field: "thinking.type=" + intent.thinkingType}
 		}
+	}
+	for _, field := range []string{"thinking.display", "thinking.block_binding"} {
+		if gjson.GetBytes(claudeBody, field).Exists() {
+			return nil, &antigravity.UnsupportedThinkingControlError{Field: field}
+		}
+	}
+	if effort := gjson.GetBytes(claudeBody, "output_config.effort"); effort.Exists() && (effort.Type != gjson.String || effort.String() == "") {
+		return nil, &antigravity.UnsupportedThinkingControlError{Field: "output_config.effort"}
+	}
+	if intent.thinkingType == "disabled" && intent.budgetTokens != nil {
+		return nil, &antigravity.UnsupportedThinkingControlError{Field: "thinking.budget_tokens with disabled thinking"}
+	}
+	if param == gemini.ThinkingParameterNone {
+		if intent.thinkingType != "" || intent.tier != "" || intent.budgetTokens != nil {
+			return nil, &antigravity.UnsupportedThinkingControlError{Field: "thinking controls for " + upstreamModel}
+		}
+		return geminiReq, nil
+	}
+	if intent.tier != "" && (intent.budgetTokens != nil || intent.thinkingType == "disabled") {
+		return nil, &antigravity.UnsupportedThinkingControlError{Field: "output_config.effort together with a thinking budget or disabled thinking"}
+	}
+	out := geminiReq
+	thinkingOff := intent.thinkingType == "disabled"
+	switch {
+	case thinkingOff:
+		out = setGeminiThinkingField(out, "thinkingBudget", 0)
+	case intent.budgetTokens != nil:
+		out = setGeminiThinkingField(out, "thinkingBudget", intent.budgetTokens)
+	case intent.tier != "" && param == gemini.ThinkingParameterLevel:
+		out = setGeminiThinkingField(out, "thinkingLevel", intent.tier)
+	case intent.tier != "":
+		budget, ok := gemini.ThinkingBudgetForEffort(upstreamModel, intent.tier)
+		if !ok {
+			return nil, &antigravity.UnsupportedThinkingControlError{Field: "output_config.effort=" + intent.tier}
+		}
+		out = setGeminiThinkingField(out, "thinkingBudget", budget)
+		thinkingOff = budget == 0
 	}
 	if includeThoughts && !thinkingOff {
 		out = setGeminiThinkingField(out, "includeThoughts", true)
 	}
-	return out
+	return out, nil
 }
 
 func setGeminiThinkingField(body []byte, field string, value any) []byte {
@@ -341,7 +235,10 @@ func nextGeminiSignatureRetryRequest(originalClaudeBody, currentGeminiReq []byte
 			return nil, stage, name, err
 		}
 		next = ensureGeminiFunctionCallThoughtSignatures(next)
-		next = applyGeminiCompatThinkingConfig(next, originalClaudeBody, mappedModel, includeThoughts)
+		next, err = applyGeminiCompatThinkingConfig(next, originalClaudeBody, mappedModel, includeThoughts)
+		if err != nil {
+			return nil, stage, name, err
+		}
 		var before, after any
 		if json.Unmarshal(currentGeminiReq, &before) == nil && json.Unmarshal(next, &after) == nil && reflect.DeepEqual(before, after) {
 			continue

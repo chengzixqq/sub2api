@@ -31,8 +31,6 @@ const (
 	AntigravityCredentialRejectedReason GatewayFailureReason = "antigravity_oauth_credential_rejected"
 )
 
-const antigravityCompatMaxTokens = 64000
-
 type antigravityCompatRequest struct {
 	protocol        antigravityCompatProtocol
 	originalBody    []byte
@@ -73,19 +71,29 @@ func (s *AntigravityGatewayService) ForwardAsChatCompletions(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 	}
 
-	responsesRequest, err := chatCompletionsToResponses(settingServiceConfig(s.settingService), &request)
+	// Budget synthesis must use the client's output ceiling.
+	responsesRequest, err := apicompat.ChatCompletionsToResponsesWithMinOutputTokens(&request, 0)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
-	claudeRequest, err := convertAntigravityCompatResponsesToAnthropic(responsesRequest, s.getClaudeTransformOptions(ctx).EnableIdentityPatch)
+	if mappedModel := s.getMappedModel(account, request.Model); mappedModel != "" {
+		responsesRequest.Model = mappedModel
+	}
+	claudeRequest, err := convertAntigravityCompatResponsesToAnthropic(responsesRequest, s.getClaudeTransformOptions(ctx).EnableIdentityPatch, body)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
-	preserveChatCompletionTokenLimit(&request, claudeRequest)
+	if err := preserveChatCompletionTokenLimit(&request, claudeRequest); err != nil {
+		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	}
 	claudeRequest.Stream = request.Stream
 	claudeBody, err := json.Marshal(claudeRequest)
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
+	}
+	claudeBody, err = restoreClaudeThinkingConfig(claudeBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("restore thinking config: %w", err)
 	}
 
 	return s.forwardAntigravityCompat(ctx, c, account, antigravityCompatRequest{
@@ -120,7 +128,11 @@ func (s *AntigravityGatewayService) ForwardAsResponses(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 	}
 
-	claudeRequest, err := convertAntigravityCompatResponsesToAnthropic(&request, s.getClaudeTransformOptions(ctx).EnableIdentityPatch)
+	originalModel := request.Model
+	if mappedModel := s.getMappedModel(account, originalModel); mappedModel != "" {
+		request.Model = mappedModel
+	}
+	claudeRequest, err := convertAntigravityCompatResponsesToAnthropic(&request, s.getClaudeTransformOptions(ctx).EnableIdentityPatch, body)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
@@ -129,12 +141,16 @@ func (s *AntigravityGatewayService) ForwardAsResponses(
 	if err != nil {
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
 	}
+	claudeBody, err = restoreClaudeThinkingConfig(claudeBody, body)
+	if err != nil {
+		return nil, fmt.Errorf("restore thinking config: %w", err)
+	}
 
 	return s.forwardAntigravityCompat(ctx, c, account, antigravityCompatRequest{
 		protocol:        antigravityCompatResponses,
 		originalBody:    body,
 		claudeBody:      claudeBody,
-		originalModel:   request.Model,
+		originalModel:   originalModel,
 		clientStream:    request.Stream,
 		startTime:       time.Now(),
 		reasoningEffort: ExtractResponsesReasoningEffortFromBody(body),
@@ -153,9 +169,9 @@ func (s *AntigravityGatewayService) validateAntigravityCompatAccount(c *gin.Cont
 	)
 }
 
-func convertAntigravityCompatResponsesToAnthropic(request *apicompat.ResponsesRequest, enableIdentityPatch bool) (*apicompat.AnthropicRequest, error) {
+func convertAntigravityCompatResponsesToAnthropic(request *apicompat.ResponsesRequest, enableIdentityPatch bool, original []byte) (*apicompat.AnthropicRequest, error) {
 	if !enableIdentityPatch {
-		return apicompat.ResponsesToAnthropicRequest(request)
+		return responsesToAnthropicWithNativeThinking(request, original)
 	}
 	request.Instructions = antigravity.NeutralizeSystemIdentity(request.Instructions)
 	neutralizeText := func(path string, text gjson.Result) error {
@@ -195,20 +211,27 @@ func convertAntigravityCompatResponsesToAnthropic(request *apicompat.ResponsesRe
 			}
 		}
 	}
-	return apicompat.ResponsesToAnthropicRequest(request)
+	return responsesToAnthropicWithNativeThinking(request, original)
 }
 
-func preserveChatCompletionTokenLimit(request *apicompat.ChatCompletionsRequest, claudeRequest *apicompat.AnthropicRequest) {
+func preserveChatCompletionTokenLimit(request *apicompat.ChatCompletionsRequest, claudeRequest *apicompat.AnthropicRequest) error {
 	if request == nil || claudeRequest == nil {
-		return
+		return nil
+	}
+	if request.MaxTokens != nil && *request.MaxTokens <= 0 {
+		return fmt.Errorf("max_tokens must be greater than 0")
+	}
+	if request.MaxCompletionTokens != nil && *request.MaxCompletionTokens <= 0 {
+		return fmt.Errorf("max_completion_tokens must be greater than 0")
 	}
 	limit := request.MaxTokens
 	if request.MaxCompletionTokens != nil {
 		limit = request.MaxCompletionTokens
 	}
-	if limit != nil && *limit > 0 {
-		claudeRequest.MaxTokens = min(*limit, antigravityCompatMaxTokens)
+	if limit != nil {
+		claudeRequest.MaxTokens = *limit
 	}
+	return nil
 }
 
 func (s *AntigravityGatewayService) forwardAntigravityCompat(
@@ -295,6 +318,10 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 	}
 	geminiBody, err := s.buildAntigravityCompatGeminiBody(ctx, request.claudeBody, &claudeRequest, projectID, mappedModel)
 	if err != nil {
+		var unsupported *antigravity.UnsupportedThinkingControlError
+		if errors.As(err, &unsupported) {
+			return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
 
@@ -316,6 +343,9 @@ func (s *AntigravityGatewayService) buildAntigravityCompatGeminiBody(
 	projectID string,
 	mappedModel string,
 ) ([]byte, error) {
+	if err := antigravity.ValidateThinkingControls(claudeRequest, mappedModel); err != nil {
+		return nil, err
+	}
 	options := s.getClaudeTransformOptions(ctx)
 	if strings.HasPrefix(strings.ToLower(mappedModel), "gemini-") {
 		body, err := convertClaudeMessagesToGeminiGenerateContent(claudeBody, mappedModel)
@@ -331,7 +361,10 @@ func (s *AntigravityGatewayService) buildAntigravityCompatGeminiBody(
 		if s.settingService != nil && s.settingService.cfg != nil && s.settingService.cfg.Gateway.AntigravityGeminiOmitIncludeThoughts {
 			includeThoughts = false
 		}
-		body = applyGeminiCompatThinkingConfig(body, claudeBody, mappedModel, includeThoughts)
+		body, err = applyGeminiCompatThinkingConfig(body, claudeBody, mappedModel, includeThoughts)
+		if err != nil {
+			return nil, err
+		}
 		if options.EnableIdentityPatch {
 			body, err = injectIdentityPatchToGeminiRequest(body)
 			if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,8 +13,10 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 type ForwardClaudeOption func(*forwardClaudeOptions)
@@ -78,6 +81,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	if strings.TrimSpace(claudeReq.Model) == "" {
 		return nil, s.writeClaudeError(c, nil, http.StatusBadRequest, "invalid_request_error", "Missing model")
 	}
+	if limit := gjson.GetBytes(body, "max_tokens"); limit.Exists() && claudeReq.MaxTokens <= 0 {
+		return nil, s.writeClaudeError(c, nil, http.StatusBadRequest, "invalid_request_error", "max_tokens must be greater than 0")
+	}
 
 	originalModel := claudeReq.Model
 	mappedModel := s.getMappedModelForThinkingLevel(
@@ -128,6 +134,10 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	// 转换 Claude 请求为 Gemini 格式
 	geminiBody, err := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, mappedModel, transformOpts)
 	if err != nil {
+		var unsupported *antigravity.UnsupportedThinkingControlError
+		if errors.As(err, &unsupported) {
+			return nil, s.writeClaudeError(c, nil, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
 		return nil, s.writeClaudeError(c, nil, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
 
@@ -343,8 +353,8 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 					Detail:             s.getUpstreamErrorDetail(respBody),
 				})
 
-				// 修正 claudeReq 的 thinking 参数（adaptive 模式不修正）
-				if claudeReq.Thinking == nil || claudeReq.Thinking.Type != "adaptive" {
+				// Only an explicit manual mode on a compatible model can be rectified.
+				if claudeReq.Thinking != nil && claudeReq.Thinking.Type == "enabled" && !claude.RejectsThinkingBudget(mappedModel) {
 					retryClaudeReq := claudeReq
 					retryClaudeReq.Messages = append([]antigravity.ClaudeMessage(nil), claudeReq.Messages...)
 					// 创建新的 ThinkingConfig 避免修改原始 claudeReq.Thinking 指针

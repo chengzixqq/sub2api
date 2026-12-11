@@ -206,3 +206,21 @@ func TestNativeAnthropicPassthroughLeavesOtherThinkingUntouched(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeAnthropicPassthroughPreservesSignedClaudeHistory(t *testing.T) {
+	for _, block := range []string{
+		`{"type":"thinking","thinking":"","signature":"signed-history"}`,
+		`{"type":"redacted_thinking","data":"opaque-history"}`,
+	} {
+		t.Run(gjson.Get(block, "type").String(), func(t *testing.T) {
+			body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":2000,"thinking":{"type":"disabled"},"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},"messages":[{"role":"assistant","content":[` + block + `,{"type":"text","text":""},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":9007199254740993}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`)
+			upstream := &httpUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			_, err := svc.ForwardAsAnthropic(t.Context(),
+				adaptiveProtocolTestContext("/v1/messages", body), nativeAnthropicTestAccount(), body, "", "")
+			require.NoError(t, err)
+			require.Equal(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(upstream.lastBody, "messages").Raw)
+			require.JSONEq(t, string(body), string(upstream.lastBody))
+		})
+	}
+}

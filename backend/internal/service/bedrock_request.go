@@ -190,7 +190,7 @@ func BuildBedrockURL(region, modelID string, stream bool) string {
 // PrepareBedrockRequestBody 处理请求体以适配 Bedrock API
 //  1. 注入 anthropic_version
 //  2. 注入 anthropic_beta（从客户端 anthropic-beta 头解析）
-//  3. 移除 Bedrock 不支持的字段（model, stream, output_format）；Sonnet 5.5 保留 output_config.effort
+//  3. 移除 model、stream，并保留旧 output_format 的 schema 内联兼容处理
 //  4. 移除工具定义中的 custom 字段（Claude Code 会发送 custom: {defer_loading: true}）
 //  5. 清理 cache_control 中 Bedrock 不支持的字段（scope, ttl）
 //  6. 修复 thinking 字段兼容性（Opus 4.7 仅支持 adaptive，enabled 需要 budget_tokens）
@@ -245,25 +245,9 @@ func PrepareBedrockRequestBodyWithTokens(body []byte, modelID string, betaTokens
 		return nil, fmt.Errorf("remove stream field: %w", err)
 	}
 
-	// 转换 output_format（Bedrock Invoke 不支持此字段，但可将 schema 内联到最后一条 user message）
-	// 参考 litellm: _convert_output_format_to_inline_schema()
+	// 保留旧 output_format 的内联兼容行为。InvokeModel 原生支持
+	// output_config.format 和 output_config.effort，显式配置交由上游校验。
 	body = convertOutputFormatToInlineSchema(body)
-
-	// InvokeModel accepts output_config.effort for Sonnet 5.5. Keep just that
-	// field; output_config.format has already been inlined above, and older
-	// models retain the existing output_config stripping behavior.
-	if claude.IsSonnet55(modelID) {
-		if effort := gjson.GetBytes(body, "output_config.effort"); effort.Exists() {
-			body, err = sjson.SetRawBytes(body, "output_config", []byte(`{"effort":`+effort.Raw+`}`))
-		} else {
-			body, err = deleteJSONPathIfPresent(body, "output_config")
-		}
-	} else {
-		body, err = deleteJSONPathIfPresent(body, "output_config")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("normalize output_config field: %w", err)
-	}
 
 	// 移除工具定义中的 custom 字段
 	// Claude Code (v2.1.69+) 在 tool 定义中发送 custom: {defer_loading: true}，
@@ -299,21 +283,15 @@ func deleteJSONPathIfPresent(body []byte, path string) ([]byte, error) {
 	return sjson.DeleteBytes(body, path)
 }
 
-// convertOutputFormatToInlineSchema 将结构化输出的 JSON schema 内联到最后一条 user message
-// Bedrock Invoke 不支持 output_format 参数，litellm 的做法是将 schema 追加到用户消息中
-// 参考: litellm AmazonAnthropicClaudeMessagesConfig._convert_output_format_to_inline_schema()
+// convertOutputFormatToInlineSchema 保留旧 output_format 的 schema 内联兼容行为。
+// 原生 output_config.format 由 Bedrock InvokeModel 处理。
 func convertOutputFormatToInlineSchema(body []byte) []byte {
-	outputFormat := gjson.GetBytes(body, "output_config.format")
-	if !outputFormat.Exists() {
-		outputFormat = gjson.GetBytes(body, "output_format")
-	}
+	outputFormat := gjson.GetBytes(body, "output_format")
 	if !outputFormat.Exists() || !outputFormat.IsObject() {
 		return body
 	}
 
-	// 先从请求体中移除两个版本的结构化输出字段。
 	body, _ = sjson.DeleteBytes(body, "output_format")
-	body, _ = sjson.DeleteBytes(body, "output_config.format")
 
 	schema := outputFormat.Get("schema")
 	if !schema.Exists() {

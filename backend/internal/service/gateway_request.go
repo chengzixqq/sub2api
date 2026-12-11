@@ -14,6 +14,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
@@ -368,7 +369,7 @@ func parseGatewayRequestBody(parsed *ParsedRequest, protocol string, validate bo
 
 	thinkingType := fields.thinkingType.String()
 	parsed.ThinkingEnabled = thinkingType == "enabled" || thinkingType == "adaptive" || thinkingType == "between_tools" ||
-		(protocol == domain.PlatformAnthropic && isClaude55SignedThinkingModel(parsed.Model))
+		(thinkingType == "" && protocol == domain.PlatformAnthropic && claude.ThinkingEnabledByDefault(parsed.Model))
 
 	parsed.OutputEffort = strings.Clone(strings.TrimSpace(fields.outputEffort.String()))
 	if protocol == domain.PlatformAnthropic {
@@ -699,7 +700,9 @@ func StripEmptyTextBlocks(body []byte) []byte {
 	}
 
 	var messages []any
-	if err := json.Unmarshal(sliceRawFromBody(body, msgsRes), &messages); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(sliceRawFromBody(body, msgsRes)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&messages); err != nil {
 		return body
 	}
 
@@ -734,21 +737,20 @@ func StripEmptyTextBlocks(body []byte) []byte {
 	return out
 }
 
-// isClaude55SignedThinkingModel identifies models (including Fable/Mythos 5.2) whose default thinking mode
-// requires signed history to survive protocol conversion and request filtering.
+// isClaude55SignedThinkingModel identifies the newest models covered by local
+// request validation and response compatibility handling.
 func isClaude55SignedThinkingModel(model string) bool {
 	return claude.IsOpus55(model) || claude.IsSonnet55(model) || claude.IsHaiku55(model) || claude.IsFable52(model) || claude.IsMythos52(model)
 }
 
 // validateClaude55Request rejects settings that the upstream cannot honor.
-// Call before OAuth mimicry can remove tool_choice or alter thinking defaults.
+// Call with the resolved upstream model before request forwarding.
 func validateClaude55Request(body []byte, model string) error {
 	if !isClaude55SignedThinkingModel(model) {
 		return nil
 	}
 	isSonnet55 := claude.IsSonnet55(model)
 	isHaiku55 := claude.IsHaiku55(model)
-	isClaude52 := claude.IsFable52(model) || claude.IsMythos52(model)
 	thinkingType := gjson.GetBytes(body, "thinking.type").String()
 	switch thinkingType {
 	case "disabled", "enabled":
@@ -801,30 +803,83 @@ func validateClaude55Request(body []byte, model string) error {
 			return fmt.Errorf("%s does not support forced tool_choice; use auto or none", modelName)
 		}
 	}
-	if isSonnet55 || isHaiku55 || isClaude52 {
-		if temperature := gjson.GetBytes(body, "temperature"); temperature.Exists() && (temperature.Type != gjson.Number || temperature.Float() != 1) {
-			return fmt.Errorf("%s does not support non-default temperature", modelName)
-		}
-		// Haiku 5.5 只接受显式 top_p=0.99；保留 Sonnet 5.5 既有的区间策略。
-		if topP := gjson.GetBytes(body, "top_p"); topP.Exists() && (topP.Type != gjson.Number ||
-			((isHaiku55 || isClaude52) && topP.Float() != 0.99) || (isSonnet55 && (topP.Float() < 0.99 || topP.Float() > 1))) {
-			return fmt.Errorf("%s does not support non-default top_p", modelName)
-		}
-		if gjson.GetBytes(body, "top_k").Exists() {
-			return fmt.Errorf("%s does not support top_k", modelName)
-		}
-		if (isHaiku55 || isClaude52) && gjson.GetBytes(body, "temperature").Exists() && gjson.GetBytes(body, "top_p").Exists() {
-			return fmt.Errorf("%s does not allow temperature and top_p together; omit both", modelName)
-		}
+	if temperature := gjson.GetBytes(body, "temperature"); temperature.Exists() && (temperature.Type != gjson.Number || temperature.Float() != 1) {
+		return fmt.Errorf("%s does not support non-default temperature", modelName)
+	}
+	if topP := gjson.GetBytes(body, "top_p"); topP.Exists() && (topP.Type != gjson.Number || topP.Float() != 0.99) {
+		return fmt.Errorf("%s does not support non-default top_p", modelName)
+	}
+	if gjson.GetBytes(body, "top_k").Exists() {
+		return fmt.Errorf("%s does not support top_k", modelName)
+	}
+	if gjson.GetBytes(body, "temperature").Exists() && gjson.GetBytes(body, "top_p").Exists() {
+		return fmt.Errorf("%s does not allow temperature and top_p together; omit both", modelName)
 	}
 	return nil
 }
 
+// responsesToAnthropicWithNativeThinking keeps native controls authoritative
+// while converting the common message representation.
+func responsesToAnthropicWithNativeThinking(req *apicompat.ResponsesRequest, original []byte) (*apicompat.AnthropicRequest, error) {
+	model := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.Model)), "models/")
+	if strings.HasPrefix(model, "gemini-") {
+		// Gemini thinking and output limits are applied by its own adapter.
+		// A Claude intermediate request must not synthesize either control.
+		conversionRequest := *req
+		conversionRequest.Reasoning = nil
+		out, err := apicompat.ResponsesToAnthropicRequest(&conversionRequest)
+		if err != nil {
+			return nil, err
+		}
+		if req.MaxOutputTokens == nil {
+			out.MaxTokens = 0
+		}
+		if req.Reasoning != nil && req.Reasoning.Effort != "" {
+			out.OutputConfig = &apicompat.AnthropicOutputConfig{Effort: req.Reasoning.Effort}
+		}
+		return out, nil
+	}
+	options := apicompat.ResponsesToAnthropicOptions{
+		SkipThinkingSynthesis: gjson.GetBytes(original, "thinking").Exists(),
+	}
+	if effort := gjson.GetBytes(original, "output_config.effort"); effort.Exists() {
+		value := effort.String()
+		options.EffortOverride = &value
+	}
+	return apicompat.ResponsesToAnthropicRequestWithOptions(req, options)
+}
+
 // restoreClaudeThinkingConfig preserves explicit Anthropic thinking settings
 // through OpenAI request converters that generate their own thinking defaults.
+// Native Claude controls take precedence per field. An explicit thinking mode
+// suppresses generated modes and budgets while retaining a separate effort.
 func restoreClaudeThinkingConfig(converted, original []byte) ([]byte, error) {
 	for _, field := range []string{"thinking", "output_config"} {
 		if value := gjson.GetBytes(original, field); value.Exists() {
+			if field == "output_config" && value.IsObject() {
+				// Preserve generated effort when the client supplies only a format.
+				var generated map[string]json.RawMessage
+				if existing := gjson.GetBytes(converted, field); existing.IsObject() {
+					if err := json.Unmarshal([]byte(existing.Raw), &generated); err != nil {
+						return nil, err
+					}
+				}
+				if generated == nil {
+					generated = make(map[string]json.RawMessage)
+				}
+				for key, raw := range value.Map() {
+					generated[key] = json.RawMessage(raw.Raw)
+				}
+				raw, err := json.Marshal(generated)
+				if err != nil {
+					return nil, err
+				}
+				converted, err = sjson.SetRawBytes(converted, field, raw)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
 			var err error
 			converted, err = sjson.SetRawBytes(converted, field, []byte(value.Raw))
 			if err != nil {
@@ -845,15 +900,14 @@ func restoreClaudeThinkingConfig(converted, original []byte) ([]byte, error) {
 // (DeepSeek `/anthropic`、Kimi `/coding`、GLM、Moonshot 等)，详见
 // .pensieve/short-term/knowledge/thinking-block-filter-third-party-upstream-inversion/。
 //
-// 策略 (anthropic-strict only)：
-//   - 当 thinking.type 不是 "enabled"/"adaptive"/"between_tools"：移除所有 thinking 相关块
-//   - 当 thinking.type 是 "enabled"/"adaptive"/"between_tools"：移除缺失/无效 signature 的 thinking 块（避免 400）
-//   - 对要求签名历史完整的 5.5 模型，一旦有无效块，移除历史中的全部 thinking 块
+// The optional repair preserves valid signed assistant history across thinking
+// mode changes. It removes malformed blocks and clears incomplete bound history
+// for models whose thinking is enabled by default.
 func FilterThinkingBlocks(body []byte, mappedModel string) []byte {
 	if !ShouldPreFilterThinkingBlocks(mappedModel) {
 		return body
 	}
-	return filterThinkingBlocksInternal(body, isClaude55SignedThinkingModel(mappedModel))
+	return filterThinkingBlocksInternal(body, claude.ThinkingEnabledByDefault(mappedModel))
 }
 
 // FilterThinkingBlocksForRetry strips thinking-related constructs for retry scenarios.
@@ -937,7 +991,9 @@ func FilterThinkingBlocksForRetry(body []byte, mappedModel string) []byte {
 	}
 
 	var messages []any
-	if err := json.Unmarshal(sliceRawFromBody(body, msgsRes), &messages); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(sliceRawFromBody(body, msgsRes)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&messages); err != nil {
 		return body
 	}
 
@@ -1155,58 +1211,11 @@ func removeThinkingDependentContextStrategies(body []byte) []byte {
 	return body
 }
 
-// sanitizeAnthropicBodyForBetaTokens applies beta gates on translated and
-// compatibility routes. Context editing and compaction share the body field
-// context_management and advertise different beta tokens.
-//
-// fallbacks 场景：
-//   - `fallbacks` / `fallback_credit_token` 是 beta Messages API 的
-//     server-side refusal fallback 字段；标准 Messages schema 没有它们，
-//     客户端（Claude Code / SDK / OpenCode 等）最近开始默认透传
-//     `"fallbacks":"default"`（或模型列表）
-//   - 上游接受的前提是 anthropic-beta 含 `server-side-fallback-2026-07-01`
-//     （fallback_credit_token 额外接受 credit beta，见下）
-//   - 缺 token 时上游 Pydantic extra='forbid' 拒收：
-//     "fallbacks: Extra inputs are not permitted"
-//   - 本仓不写入该字段，全部来自客户端透传；OAuth mimic 用
-//     FullClaudeCodeMimicryBetas 覆盖客户端 beta（该列表不含 fallback beta），
-//     若不 strip，body 字段与 header 不对称 → 所有模型 400
-//
-// thinking.block_binding 场景：
-//   - Claude Fable 5.1 的会话前缀绑定控制受
-//     `thinking-binding-controls-2026-08-01` beta 保护
-//   - 缺 token 时上游拒收：
-//     "thinking.adaptive.block_binding: Extra inputs are not permitted"
-//
-// message-level output_config 场景：
-//   - pi-ai（Harness 使用的 Anthropic provider）会为 opus5 生成形如
-//     `{"role":"system","content":[],"output_config":{"effort":"high"}}` 的控制消息，
-//     并请求 `mid-conversation-output-config-2026-07-01` beta
-//   - Claude Code 也会以 `per-turn-control-2026-07-01` 请求该能力
-//   - 该 output_config 是 **message 级**字段，由上述任一 beta 保护；顶层 output_config/effort
-//     不受它们约束
-//   - OAuth mimic 用 FullClaudeCodeMimicryBetas 覆盖客户端 beta；固定列表漏该 beta 时
-//     body 字段与 header 不对称 → 上游报 "output_config: Extra inputs are not permitted"
-//   - 缺 token 时净化消息级 output_config（详见 stripAnthropicMessageOutputConfigUnlessBeta）
-//
-// 本函数按最终发送的 anthropic-beta header 决定是否保留 body 中的上述字段：
-// 缺对应 beta token → strip；客户端 header 已带对应 beta → 保留（不过度删除）。
-// 这将限制完全建立在 "能力维度" 上，与 model 名 / token type / mimicry 子路径无关。
-//
-// 调用约束：必须在 CCH 签名之前调用，否则签名 hash 与最终 body
-// 不一致，上游会以 third-party 拒收。
-//
-// 返回 (sanitized, changed)：changed 表示是否发生实际删除，供调用方决定
-// 是否重用原 body 引用。
+// sanitizeAnthropicBodyForBetaTokens retains client thinking, per-message effort
+// and context editing declarations for upstream validation. Legacy fallback
+// fields still require their beta tokens on these compatibility routes.
 func sanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string) ([]byte, bool) {
-	body, contextChanged := stripAnthropicContextManagementUnlessBeta(body, anthropicBetaHeader)
-	// Legacy compatibility routes also gate fallback fields on their beta tokens.
-	body, changed := sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, anthropicBetaHeader, "", true)
-	return body, contextChanged || changed
-}
-
-func stripAnthropicContextManagementUnlessBeta(body []byte, beta string) ([]byte, bool) {
-	return stripAnthropicBodyFieldUnlessBeta(body, "context_management", beta, claude.BetaContextManagement, claude.BetaCompact)
+	return sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, anthropicBetaHeader, "", true)
 }
 
 // sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy applies capability
@@ -1219,18 +1228,6 @@ func sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body []byte, anthropic
 	}
 
 	changed := false
-
-	// Native requests validate the beta against the final outbound body and header.
-	if !nativePassthrough {
-		body, changed = stripAnthropicContextManagementUnlessBeta(body, anthropicBetaHeader)
-	}
-
-	// thinking.block_binding：需要 thinking-binding-controls beta。
-	if b, deleted := stripAnthropicBodyFieldUnlessBeta(
-		body, "thinking.block_binding", anthropicBetaHeader, claude.BetaThinkingBindingControls,
-	); deleted {
-		body, changed = b, true
-	}
 
 	// Fallback fields are preserved on native/automatic passthrough exactly as
 	// the client sent them. The passthrough contract is to leave client fallback
@@ -1252,12 +1249,6 @@ func sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body []byte, anthropic
 		if b, deleted := stripAnthropicBodyFieldUnlessBeta(body, "fallback_credit_token", anthropicBetaHeader, claude.BetaServerSideFallback, claude.BetaFallbackCredit, claude.BetaFallbackCreditLegacy); deleted {
 			body, changed = b, true
 		}
-	}
-
-	// messages[].output_config：需要 mid-conversation-output-config 或 per-turn-control beta。
-	// 顶层 output_config / effort 不受该 beta 约束，本分支只净化消息内字段。
-	if b, deleted := stripAnthropicMessageOutputConfigUnlessBeta(body, anthropicBetaHeader); deleted {
-		body, changed = b, true
 	}
 
 	return body, changed
@@ -1314,107 +1305,6 @@ func anthropicBetaTokensContains(header, token string) bool {
 	return false
 }
 
-// stripAnthropicMessageOutputConfigUnlessBeta 在 anthropic-beta header 缺
-// mid-conversation-output-config 和 per-turn-control 两种 beta 时，净化 **messages[].output_config**：
-//   - 仅为携带 message-level output_config 的消息剥该字段；
-//   - 若该消息 role=system 且 content 无正文（缺失 / null / 空 string / 空 array /
-//     仅空 text 块），整条删除（pi-ai 为 opus5 生成的空 system 控制消息即此形态）；
-//   - system 有正文则保留正文与其余字段；user/assistant 只剥字段，绝不整条删除；
-//   - 无任何消息携带该字段时返回原 body（字节 no-op）。
-//
-// header 含任一 beta 时完全保留。顶层 output_config / effort 不属于这些 beta 保护范围，
-// 本函数不做任何处理。多条删除用「稳健重建」实现，保留其余字段与消息先后顺序。
-func stripAnthropicMessageOutputConfigUnlessBeta(body []byte, anthropicBetaHeader string) ([]byte, bool) {
-	if anthropicBetaTokensContains(anthropicBetaHeader, claude.BetaMidConversationOutputConfig) ||
-		anthropicBetaTokensContains(anthropicBetaHeader, claude.BetaPerTurnControl) {
-		return body, false
-	}
-	// 快速路径：body 中不含 output_config 字面量时无需解析。
-	if !bytes.Contains(body, []byte("output_config")) {
-		return body, false
-	}
-	msgsRes := gjson.GetBytes(body, "messages")
-	if !msgsRes.Exists() || !msgsRes.IsArray() {
-		return body, false
-	}
-
-	hasMessageOutputConfig := false
-	for _, msg := range msgsRes.Array() {
-		if msg.Get("output_config").Exists() {
-			hasMessageOutputConfig = true
-			break
-		}
-	}
-	if !hasMessageOutputConfig {
-		return body, false
-	}
-
-	var messages []json.RawMessage
-	if err := json.Unmarshal([]byte(msgsRes.Raw), &messages); err != nil {
-		// gjson 的 IsArray 只做形态判断、不保证 JSON 完整合法；此分支保守返回原 body。
-		return body, false
-	}
-
-	changed := false
-	rebuilt := make([]json.RawMessage, 0, len(messages))
-	for _, msg := range messages {
-		if !gjson.GetBytes(msg, "output_config").Exists() {
-			rebuilt = append(rebuilt, msg)
-			continue
-		}
-		changed = true
-
-		// 空正文的 system 控制消息整条删除；其余消息只剥字段。
-		if gjson.GetBytes(msg, "role").String() == "system" &&
-			!anthropicMessageContentHasBody(gjson.GetBytes(msg, "content")) {
-			continue
-		}
-		stripped, err := sjson.DeleteBytes(msg, "output_config")
-		if err != nil {
-			// 不应发生：字段存在且 msg 是合法 JSON。保守整条保留，不产出半成品。
-			rebuilt = append(rebuilt, msg)
-			continue
-		}
-		rebuilt = append(rebuilt, json.RawMessage(stripped))
-	}
-	if !changed {
-		return body, false
-	}
-
-	rebuiltBytes, err := json.Marshal(rebuilt)
-	if err != nil {
-		return body, false
-	}
-	out, err := sjson.SetRawBytes(body, "messages", rebuiltBytes)
-	if err != nil {
-		return body, false
-	}
-	return out, true
-}
-
-// anthropicMessageContentHasBody 判断单条消息的 content 是否携带正文。
-// 返回 false 表示「无正文」：content 缺失 / null / 空 string / 空 array /
-// 仅由空 text 块构成。未知或非 text 内容块（image / tool_use / tool_result 等）
-// 一律视为有正文，避免把未来新增内容块误判为空而连带删除整条 system 消息。
-func anthropicMessageContentHasBody(content gjson.Result) bool {
-	switch {
-	case !content.Exists():
-		return false
-	case content.Type == gjson.String:
-		return content.String() != ""
-	case content.IsArray():
-		var blocks []any
-		if err := json.Unmarshal([]byte(content.Raw), &blocks); err != nil {
-			return true // 无法解析时保守视为有正文
-		}
-		cleaned, _ := stripEmptyTextBlocksFromSlice(blocks)
-		return len(cleaned) > 0
-	default:
-		// null 视为无正文；object / number / bool 等非标准形态保守保留。
-		return content.Type != gjson.Null
-	}
-}
-
 // FilterSignatureSensitiveBlocksForRetry is a stronger retry filter for cases where upstream errors indicate
 // signature/thought_signature validation issues involving tool blocks.
 //
@@ -1446,8 +1336,13 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel string) []b
 		return body
 	}
 
+	if !json.Valid(body) {
+		return body
+	}
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
 		return body
 	}
 
@@ -1611,12 +1506,8 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel string) []b
 	return newBody
 }
 
-// filterThinkingBlocksInternal removes invalid thinking blocks from request
-// 策略：
-//   - 当 thinking.type 不是 "enabled"/"adaptive"/"between_tools"：移除所有 thinking 相关块
-//   - 当 thinking.type 是 "enabled"/"adaptive"/"between_tools"：仅移除缺失/无效 signature 的 thinking 块
-//   - 对 5.5 模型，只要历史中有无效 thinking，就移除所有 thinking/redacted_thinking，
-//     避免留下不连续的签名历史
+// filterThinkingBlocksInternal removes malformed thinking blocks while retaining
+// valid signed history independently of the current thinking mode.
 func filterThinkingBlocksInternal(body []byte, alwaysThinking bool) []byte {
 	// Fast path: if body doesn't contain "thinking", skip parsing
 	if !bytes.Contains(body, []byte(`"type":"thinking"`)) &&
@@ -1629,7 +1520,7 @@ func filterThinkingBlocksInternal(body []byte, alwaysThinking bool) []byte {
 	}
 	// Signed thinking history and top-level thinking config defeat the substring
 	// check on most requests; decide without decoding when nothing is dropped.
-	if needs, decided := thinkingBlocksNeedFiltering(body, alwaysThinking); decided && !needs {
+	if needs, decided := thinkingBlocksNeedFiltering(body); decided && !needs {
 		return body
 	}
 	return filterThinkingBlocksDecoded(body, alwaysThinking)
@@ -1641,36 +1532,20 @@ func filterThinkingBlocksInternal(body []byte, alwaysThinking bool) []byte {
 // during this call. A non-object root is left to the decoding path
 // (decided=false). Invalid JSON needs no separate scan: the decoding path
 // returns it unchanged, so either answer yields the same body.
-func thinkingBlocksNeedFiltering(body []byte, alwaysThinking bool) (needs, decided bool) {
+func thinkingBlocksNeedFiltering(body []byte) (needs, decided bool) {
 	view := openAIWSPayloadStringView(body)
 	root := gjson.Parse(view)
 	if !root.IsObject() {
 		return false, false
 	}
-	var thinking, messages gjson.Result
+	var messages gjson.Result
 	root.ForEach(func(key, value gjson.Result) bool {
-		switch key.String() {
-		case "thinking":
-			thinking = value
-		case "messages":
+		if key.String() == "messages" {
 			messages = value
 		}
 		return true
 	})
 
-	thinkingEnabled := alwaysThinking
-	if thinking.IsObject() {
-		var thinkType gjson.Result
-		thinking.ForEach(func(key, value gjson.Result) bool {
-			if key.String() == "type" {
-				thinkType = value
-			}
-			return true
-		})
-		if thinkType.Type == gjson.String && (thinkType.Str == "enabled" || thinkType.Str == "adaptive" || thinkType.Str == "between_tools") {
-			thinkingEnabled = true
-		}
-	}
 	if !messages.IsArray() {
 		return false, true
 	}
@@ -1718,8 +1593,8 @@ func thinkingBlocksNeedFiltering(body []byte, alwaysThinking bool) (needs, decid
 			}
 			switch {
 			case typ == "thinking" || typ == "redacted_thinking":
-				if thinkingEnabled && isAssistant {
-					if alwaysThinking && typ == "redacted_thinking" && data.Type == gjson.String && data.Str != "" {
+				if isAssistant {
+					if typ == "redacted_thinking" && data.Type == gjson.String && data.Str != "" {
 						return true
 					}
 					if signature.Type == gjson.String && signature.Str != "" && signature.Str != antigravity.DummyThoughtSignature {
@@ -1738,17 +1613,14 @@ func thinkingBlocksNeedFiltering(body []byte, alwaysThinking bool) (needs, decid
 }
 
 func filterThinkingBlocksDecoded(body []byte, alwaysThinking bool) []byte {
-	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if !json.Valid(body) {
 		return body
 	}
-
-	// Check if thinking is enabled
-	thinkingEnabled := alwaysThinking
-	if thinking, ok := req["thinking"].(map[string]any); ok {
-		if thinkType, ok := thinking["type"].(string); ok && (thinkType == "enabled" || thinkType == "adaptive" || thinkType == "between_tools") {
-			thinkingEnabled = true
-		}
+	var req map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
+		return body
 	}
 
 	messages, ok := req["messages"].([]any)
@@ -1782,10 +1654,8 @@ func filterThinkingBlocksDecoded(body []byte, alwaysThinking bool) []byte {
 			blockType, _ := blockMap["type"].(string)
 
 			if blockType == "thinking" || blockType == "redacted_thinking" {
-				// When thinking is enabled and this is an assistant message,
-				// only keep thinking blocks with valid signatures
-				if thinkingEnabled && role == "assistant" {
-					if alwaysThinking && blockType == "redacted_thinking" {
+				if role == "assistant" {
+					if blockType == "redacted_thinking" {
 						if data, ok := blockMap["data"].(string); ok && data != "" {
 							newContent = append(newContent, block)
 							continue
@@ -2099,26 +1969,17 @@ func isFinalAnswerReserveError(errMsg string) bool {
 }
 
 // RectifyThinkingBudget modifies the request body to fix budget_tokens constraint errors.
-// It sets thinking.budget_tokens = 32000, thinking.type = "enabled" (unless adaptive),
+// It sets thinking.budget_tokens = 32000 for explicitly enabled manual thinking,
 // and ensures max_tokens >= 32001.
 // Returns (modified body, true) if changes were applied, or (original body, false) if not.
 func RectifyThinkingBudget(body []byte) ([]byte, bool) {
-	// If thinking type is "adaptive", skip rectification entirely
 	thinkingType := gjson.GetBytes(body, "thinking.type").String()
-	if thinkingType == "adaptive" {
+	if thinkingType != "enabled" || claude.RejectsThinkingBudget(gjson.GetBytes(body, "model").String()) {
 		return body, false
 	}
 
 	modified := body
 	changed := false
-
-	// Set thinking.type = "enabled"
-	if thinkingType != "enabled" {
-		if result, err := sjson.SetBytes(modified, "thinking.type", "enabled"); err == nil {
-			modified = result
-			changed = true
-		}
-	}
 
 	// Set thinking.budget_tokens = 32000
 	currentBudget := gjson.GetBytes(modified, "thinking.budget_tokens").Int()

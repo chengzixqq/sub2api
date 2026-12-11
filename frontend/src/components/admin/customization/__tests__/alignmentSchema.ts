@@ -13,7 +13,7 @@ function field(
 }
 
 export const alignmentFields = [
-  field('context_management_missing_beta', ['strip', 'reject'], 'strip', 'reject', 'medium', true),
+  field('context_management_missing_beta', ['passthrough', 'strip', 'reject'], 'passthrough', 'reject', 'medium', true),
   field('request_id_mode', ['passthrough', 'fill'], 'passthrough', 'fill', 'low', false),
   field('cache_control_limit_mode', ['trim', 'passthrough', 'reject'], 'trim', 'reject', 'medium', true),
   field('unknown_beta_header', ['passthrough', 'reject'], 'passthrough', 'reject', 'high', true),
@@ -24,7 +24,7 @@ export const alignmentFields = [
 ]
 
 export const alignmentDefaults = {
-  context_management_missing_beta: 'strip',
+  context_management_missing_beta: 'passthrough',
   request_id_mode: 'passthrough',
   cache_control_limit_mode: 'trim',
   unknown_beta_header: 'passthrough',

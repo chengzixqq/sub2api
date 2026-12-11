@@ -56,7 +56,7 @@ func TestThinkingBlocksNeedFilteringMatchesDecodingPath(t *testing.T) {
 		for _, alwaysThinking := range []bool{false, true} {
 			decoded := filterThinkingBlocksDecoded([]byte(body), alwaysThinking)
 			changed := !bytes.Equal(decoded, []byte(body))
-			needs, decided := thinkingBlocksNeedFiltering([]byte(body), alwaysThinking)
+			needs, decided := thinkingBlocksNeedFiltering([]byte(body))
 			if decided && json.Valid([]byte(body)) {
 				require.Equal(t, changed, needs, "alwaysThinking=%v body=%s", alwaysThinking, body)
 			}
@@ -105,6 +105,64 @@ func TestFilterThinkingBlocksSignedHistorySkipsDecode(t *testing.T) {
 	require.Less(t, allocs, float64(16), "allocs: %v", allocs)
 }
 
+func TestFilterThinkingBlocksPreservesRedactedHistoryAcrossModels(t *testing.T) {
+	for _, model := range []string{"claude-sonnet-4-5", "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-fable-5-1", "claude-mythos-5", "claude-mythos-5-1", "claude-mythos-preview", "claude-sonnet-5-5"} {
+		t.Run(model, func(t *testing.T) {
+			body := []byte(`{"thinking":{"type":"enabled"},"messages":[{"role":"assistant","content":[{"type":"redacted_thinking","data":"encrypted"},{"type":"thinking","thinking":"","signature":"signed"},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":9007199254740993}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`)
+			require.Equal(t, string(body), string(FilterThinkingBlocks(body, model)))
+		})
+	}
+}
+
+func TestFilterThinkingBlocksPreservesToolArgumentNumbers(t *testing.T) {
+	body := []byte(`{"thinking":{"type":"enabled"},"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"invalid","signature":""},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":9007199254740993}}]}]}`)
+	out := FilterThinkingBlocks(body, "claude-sonnet-4-6")
+	require.NotContains(t, string(out), `"type":"thinking"`)
+	require.Contains(t, string(out), `9007199254740993`)
+}
+
+func TestThinkingRetryFiltersPreserveToolArgumentNumbers(t *testing.T) {
+	body := []byte(`{"thinking":{"type":"enabled","budget_tokens":1024},"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"retry","signature":"invalid"},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":9007199254740993,"thinking":{"id":9007199254740993}}}]}]}`)
+	for _, tc := range []struct {
+		name   string
+		filter func([]byte, string) []byte
+	}{
+		{name: "thinking", filter: FilterThinkingBlocksForRetry},
+		{name: "tool downgrade", filter: FilterSignatureSensitiveBlocksForRetry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := tc.filter(body, "claude-sonnet-4-6")
+			require.Contains(t, string(out), `9007199254740993`)
+			require.NotContains(t, string(out), `9007199254740992`)
+		})
+	}
+}
+
+func TestFilterThinkingBlocksPreservesDefaultThinkingHistory(t *testing.T) {
+	for _, model := range []string{"claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-fable-5-1", "claude-mythos-5", "claude-mythos-5-1", "claude-mythos-preview"} {
+		t.Run(model, func(t *testing.T) {
+			body := []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"signed"},{"type":"redacted_thinking","data":"encrypted"}]}]}`)
+			require.Equal(t, string(body), string(FilterThinkingBlocks(body, model)))
+		})
+	}
+}
+
+func TestFilterThinkingBlocksPreservesSignedHistoryAfterThinkingModeChanges(t *testing.T) {
+	for _, model := range []string{"claude-sonnet-4-5", "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-5", "claude-sonnet-5-5"} {
+		for _, thinking := range []string{"", `"thinking":{"type":"disabled"},`} {
+			t.Run(model+"/"+thinking, func(t *testing.T) {
+				body := []byte(`{` + thinking + `"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"signed"},{"type":"redacted_thinking","data":"encrypted"},{"type":"text","text":"done"}]},{"role":"user","content":"next turn"}]}`)
+				require.Equal(t, string(body), string(FilterThinkingBlocks(body, model)))
+			})
+		}
+	}
+}
+
+func TestFilterThinkingBlocksPreservesInvalidJSON(t *testing.T) {
+	body := []byte(`{"thinking":{"type":"enabled"},"messages":[{"role":"assistant","content":[{"type":"thinking","signature":""}]}]} {}`)
+	require.Equal(t, string(body), string(filterThinkingBlocksDecoded(body, false)))
+}
+
 func FuzzThinkingBlocksNeedFiltering(f *testing.F) {
 	f.Add([]byte(`{"thinking":{"type":"enabled"},"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"sig"}]}]}`), false)
 	f.Add([]byte(`{"thinking":{"type":"adaptive"},"messages":[{"role":"assistant","content":[{"type":"redacted_thinking","data":"d"},{"thinking":1}]}]}`), true)
@@ -112,7 +170,7 @@ func FuzzThinkingBlocksNeedFiltering(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, alwaysThinking bool) {
 		original := append([]byte(nil), body...)
 		decoded := filterThinkingBlocksDecoded(original, alwaysThinking)
-		needs, decided := thinkingBlocksNeedFiltering(body, alwaysThinking)
+		needs, decided := thinkingBlocksNeedFiltering(body)
 		if !bytes.Equal(filterThinkingBlocksInternal(body, alwaysThinking), decoded) {
 			t.Fatalf("filter output differs from decoding path for %q", body)
 		}

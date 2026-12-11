@@ -17,13 +17,14 @@ import (
 func TestAlignmentDefaultWireBytes(t *testing.T) {
 	const model = `{"model":"claude-sonnet-4-5","max_tokens":15,`
 	const plain = model + `"messages":[{"role":"user","content":"hello"}]}`
+	withContext := model + `"context_management":{},` + plain[len(model):]
 	const stripped = `{"type":"thinking","thinking":"h"}`
 	thinking := thinkingTestBody(thinkingTestMessage("assistant", thinkingTestBlock, redactedTestBlock))
 	thinkingStripped := thinkingTestBody(thinkingTestMessage("assistant", stripped, `{"type":"redacted_thinking","data":"x"}`))
 	for _, tc := range []struct {
 		name, body, want, beta string
 	}{
-		{"context_strip", model + `"context_management":{},` + plain[len(model):], plain, ""},
+		{"context_passthrough", withContext, withContext, ""},
 		{"thinking_strip", thinking, thinkingStripped, ""},
 		{"limit_trim", cacheControlFiveClientBreakpoints, strings.Replace(cacheControlFiveClientBreakpoints, `"input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}`, `"input_schema":{"type":"object"}`, 1), ""},
 		{"unknown_beta", plain, plain, "client-unknown"},
@@ -82,8 +83,8 @@ func TestAlignmentContextMultipleUnknownFields(t *testing.T) {
 	r := NewAlignmentHitRecorder(&memoryHitStore{})
 	body, changed, err := r.applyContextManagementMissingBeta(c, a, DefaultClaudeCustomizationSettings(), c.Request.Header, []byte(`{"extra":true,"context_management":{}}`))
 	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, `{"extra":true}`, string(body))
+	require.False(t, changed)
+	require.Equal(t, `{"extra":true,"context_management":{}}`, string(body))
 	got, err := r.Summary(t.Context(), &a.ID)
 	require.NoError(t, err)
 	require.Zero(t, got[ClaudeFieldContextManagementMissingBeta].Last24h)

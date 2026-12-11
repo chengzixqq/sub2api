@@ -25,7 +25,23 @@ type ClaudeRequest struct {
 
 // ClaudeOutputConfig carries the requested reasoning effort.
 type ClaudeOutputConfig struct {
-	Effort string `json:"effort,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	effortPresent bool
+}
+
+// UnmarshalJSON retains explicit effort presence for adapter validation.
+func (c *ClaudeOutputConfig) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		Effort json.RawMessage `json:"effort"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*c = ClaudeOutputConfig{effortPresent: fields.Effort != nil}
+	if c.effortPresent {
+		return json.Unmarshal(fields.Effort, &c.Effort)
+	}
+	return nil
 }
 
 // ClaudeMessage Claude 消息
@@ -36,8 +52,29 @@ type ClaudeMessage struct {
 
 // ThinkingConfig Thinking 配置
 type ThinkingConfig struct {
-	Type         string `json:"type"`                    // "enabled" / "adaptive" / "disabled"
-	BudgetTokens int    `json:"budget_tokens,omitempty"` // thinking budget
+	Type                string          `json:"type"` // "enabled" / "adaptive" / "disabled" / "between_tools"
+	BudgetTokens        int             `json:"budget_tokens,omitempty"`
+	Display             json.RawMessage `json:"display,omitempty"`
+	BlockBinding        json.RawMessage `json:"block_binding,omitempty"`
+	budgetTokensPresent bool
+}
+
+// UnmarshalJSON distinguishes an omitted budget from explicit zero or null.
+func (c *ThinkingConfig) UnmarshalJSON(data []byte) error {
+	type thinkingConfig ThinkingConfig
+	var decoded struct {
+		thinkingConfig
+		Budget json.RawMessage `json:"budget_tokens"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*c = ThinkingConfig(decoded.thinkingConfig)
+	c.budgetTokensPresent = decoded.Budget != nil
+	if c.budgetTokensPresent {
+		return json.Unmarshal(decoded.Budget, &c.BudgetTokens)
+	}
+	return nil
 }
 
 // ClaudeMetadata 请求元数据

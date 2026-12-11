@@ -1521,14 +1521,14 @@ export default {
         fields: {
           context_management_missing_beta: {
             label: 'context_management without its beta header',
-            hint: 'The client sends context_management (context editing or server-side compaction), but its anthropic-beta header includes neither context-management-2025-06-27 nor compact-2026-01-12. The official API returns 400. By default, the gateway removes the field and forwards the request, so the request can succeed without applying context management. This applies only to native Anthropic API key accounts.',
-            options: { strip: 'Remove the field and forward', reject: 'Return the official 400' },
+            hint: 'When context_management is present and anthropic-beta lacks context-management-2025-06-27 and compact-2026-01-12, the default passes the field through for upstream validation. You can select field removal or a local 400 in the official format. Version 0.2.26 removed the field by default. This applies only to native Anthropic API key accounts.',
+            options: { passthrough: 'Pass through unchanged', strip: 'Remove the field and forward', reject: 'Return the official 400' },
             impact: [
-              'Success rate: Matching requests that previously succeeded will fail with 400 if you select “Return the official 400”. The impact depends on the share of matching requests (see hit counts). Claude Code normally sends the beta header. Most matches come from custom clients or older SDKs.',
-              'Silent impact (default): The client assumes context editing is active, but it never runs. A long conversation may later exceed the context limit and fail.',
-              'Billing and upstream: The gateway returns 400 locally, with no upstream request or charge.',
-              'Account health: No account switch or cooldown. Ops records a client error.',
-              'Recommendation: Enable after confirming that clients on the channel send the required beta header.',
+              'Pass-through sends the field to the upstream, which may return 400 for the missing beta header.',
+              'Removing the field prevents context management from applying to this request.',
+              'The official 400 option rejects the request locally before forwarding.',
+              'Local rejections are recorded as client errors and require no account switch or cooldown.',
+              'Hit counts record requests that lack the required beta header.',
             ],
           },
           request_id_mode: {

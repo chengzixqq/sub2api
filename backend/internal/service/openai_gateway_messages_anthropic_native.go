@@ -23,7 +23,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -81,8 +80,10 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 
 	// 与 Anthropic 平台 passthrough 相同的 pre-filter：剥离空文本块与上游
 	// 无法接受的 web-search 历史块（GLM/Kimi/DeepSeek 对 server_tool_use 400）。
-	body = StripEmptyTextBlocks(body)
-	body = FilterWebSearchHistoryBlocks(body, upstreamModel)
+	if !preserveAnthropicSignedBody(body) {
+		body = StripEmptyTextBlocks(body)
+		body = FilterWebSearchHistoryBlocks(body, upstreamModel)
+	}
 
 	// thinking 模式下 DeepSeek 要求工具续接历史回传 thinking 块；缺失时上游
 	// 自动恢复失败会返回 400。仅对 DeepSeek 官方账号、thinking 启用时生效。
@@ -175,8 +176,8 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 	targetURL string,
 	sessionBodies ...[]byte,
 ) (*http.Request, []byte, error) {
-	// Third-party Anthropic endpoints require the context-management beta even
-	// when compact is present. Account header overrides determine the final beta.
+	// Explicit context and thinking controls are validated by the upstream with
+	// the final client or account-selected beta header.
 	clientBeta := ""
 	if c != nil && c.Request != nil {
 		clientBeta = getHeaderRaw(c.Request.Header, "anthropic-beta")
@@ -184,7 +185,6 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 	if beta, ok := account.requestHeaderOverrideValue(ctx, "anthropic-beta"); ok {
 		clientBeta = beta
 	}
-	body, _ = stripAnthropicBodyFieldUnlessBeta(body, "context_management", clientBeta, claude.BetaContextManagement)
 	body, _ = sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, clientBeta, "", true)
 
 	// Ollama Cloud DeepSeek 出站 max_tokens clamp：判定与 nativeAnthropicTargetURL

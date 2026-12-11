@@ -215,12 +215,20 @@ func checkClientCompactBetaRoute(t *testing.T, path, kind, policy, scope, action
 		lines = upstream.lastReq.Header["anthropic-beta"]
 	}
 	t.Logf("COMPACTROW %s calls=%d blocked=%t status=%d lines=%q kept=%t", t.Name(), upstream.calls, errors.As(err, &blocked), rec.Code, lines, kept)
-	if kind == "direct" && native && action != "none" {
-		require.False(t, kept)
+	wantBlocked := action == BetaPolicyActionBlock && !two &&
+		(!native || kind != "direct") && (kind != "oauth" || scope == BetaPolicyScopeAll)
+	if wantBlocked {
+		require.ErrorAs(t, err, &blocked)
+		require.Zero(t, upstream.calls)
+		return
+	}
+	require.NoError(t, err)
+	require.Equal(t, 1, upstream.calls)
+	if native {
+		require.Equal(t, hasField, kept)
 	}
 	if kind == "managed" && two && action != "none" {
 		require.NotContains(t, header, matrixCompact)
-		require.False(t, kept)
 	}
 	if !native && two {
 		require.NotContains(t, header, matrixCompact)

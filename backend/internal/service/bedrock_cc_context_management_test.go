@@ -225,6 +225,37 @@ func TestBedrockCCForwardWireBeta(t *testing.T) {
 	}
 }
 
+func TestBedrockCCForwardPreservesOutputConfig(t *testing.T) {
+	for _, model := range []string{"claude-opus-4-5-20251101", "claude-opus-4-6", "claude-opus-4-7", "claude-sonnet-5-5"} {
+		for _, ccCompat := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/ccCompat=%t", model, ccCompat), func(t *testing.T) {
+				gateway, _ := bedrockCCContextGateway(t, "passthrough", ccCompat)
+				upstream := &anthropicHTTPUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
+				svc := fallbackNativeGatewayForTest(t, upstream, nil)
+				svc.settingService, svc.channelService = gateway.settingService, gateway.channelService
+				account := newBedrockErrorTestAccount()
+				c := bedrockCCContextRequest("")
+				c.Request.Header.Set("User-Agent", "claude-cli/2.1.328 (external, cli)")
+				thinking := `{"type":"adaptive"}`
+				if model == "claude-opus-4-5-20251101" {
+					thinking = `{"type":"enabled","budget_tokens":1024}`
+				}
+				body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":4096,"thinking":%s,"output_config":{"effort":"low","format":{"type":"json_schema","schema":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}}},"messages":[{"role":"user","content":"hi"}]}`, model, thinking))
+				gid := int64(1)
+				prepared := svc.ApplyBedrockCCCompat(c, body, model, account, &gid)
+				parsed, err := ParseGatewayRequest(NewRequestBodyRef(prepared), PlatformAnthropic)
+				require.NoError(t, err)
+				_, err = svc.Forward(t.Context(), c, account, parsed)
+				require.NoError(t, err)
+				require.NotNil(t, upstream.lastReq)
+				require.JSONEq(t, gjson.GetBytes(body, "output_config").Raw, gjson.GetBytes(upstream.lastBody, "output_config").Raw)
+				require.JSONEq(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(upstream.lastBody, "messages").Raw)
+				require.Equal(t, int64(4096), gjson.GetBytes(upstream.lastBody, "max_tokens").Int())
+			})
+		}
+	}
+}
+
 func TestBedrockCCBodyOnlyCompactWire(t *testing.T) {
 	svc, _ := bedrockCCContextGateway(t, "strip", true)
 	repo := &bedrockCCSettingsReadCounter{}

@@ -7,7 +7,40 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestGeminiTargetExplicitThinkingControls(t *testing.T) {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-4-carbon", "gemini-4-carbon-high"} {
+		for _, controls := range []string{`{"type":"disabled"}`, `{"type":"enabled","budget_tokens":40000}`, `{"type":"enabled","budget_tokens":-1}`} {
+			t.Run(model+"/"+controls, func(t *testing.T) {
+				var req ClaudeRequest
+				require.NoError(t, json.Unmarshal([]byte(`{"model":"client-alias","max_tokens":50000,"thinking":`+controls+`,"messages":[{"role":"user","content":"hello"}]}`), &req))
+				data, err := TransformClaudeToGeminiWithOptions(&req, "project", model, TransformOptions{})
+				require.NoError(t, err)
+				budget := gjson.Get(controls, "budget_tokens").Raw
+				if gjson.Get(controls, "type").String() == "disabled" {
+					budget = "0"
+				}
+				require.Equal(t, budget, gjson.GetBytes(data, "request.generationConfig.thinkingConfig.thinkingBudget").Raw)
+				require.False(t, gjson.GetBytes(data, "request.generationConfig.thinkingConfig.thinkingLevel").Exists())
+			})
+		}
+	}
+}
+
+func TestGeminiTargetOmittedBudgetRemainsOmitted(t *testing.T) {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-carbon", "gemini-4-carbon-high"} {
+		for _, mode := range []string{"enabled", "adaptive"} {
+			req := &ClaudeRequest{Model: model, Thinking: &ThinkingConfig{Type: mode}}
+			data, err := TransformClaudeToGeminiWithOptions(req, "project", model, TransformOptions{})
+			require.NoError(t, err)
+			require.True(t, gjson.GetBytes(data, "request.generationConfig.thinkingConfig.includeThoughts").Bool())
+			require.False(t, gjson.GetBytes(data, "request.generationConfig.thinkingConfig.thinkingBudget").Exists(), string(data))
+			require.False(t, gjson.GetBytes(data, "request.generationConfig.thinkingConfig.thinkingLevel").Exists(), string(data))
+		}
+	}
+}
 
 // TestBuildParts_ThinkingBlockWithoutSignature 测试thinking block无signature时的处理
 func TestBuildParts_ThinkingBlockWithoutSignature(t *testing.T) {
@@ -16,18 +49,18 @@ func TestBuildParts_ThinkingBlockWithoutSignature(t *testing.T) {
 		content           string
 		allowDummyThought bool
 		expectedParts     int
+		expectedError     string
 		description       string
 	}{
 		{
-			name: "Claude model - downgrade thinking to text without signature",
+			name: "Claude model - reject unrepresentable unsigned thinking",
 			content: `[
 				{"type": "text", "text": "Hello"},
 				{"type": "thinking", "thinking": "Let me think...", "signature": ""},
 				{"type": "text", "text": "World"}
 			]`,
 			allowDummyThought: false,
-			expectedParts:     3, // thinking 内容降级为普通 text part
-			description:       "Claude模型缺少signature时应将thinking降级为text，并在上层禁用thinking mode",
+			expectedError:     "thinking history without an upstream signature",
 		},
 		{
 			name: "Claude model - preserve thinking block with signature",
@@ -56,7 +89,11 @@ func TestBuildParts_ThinkingBlockWithoutSignature(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			toolIDToName := make(map[string]string)
-			parts, _, err := buildParts(json.RawMessage(tt.content), toolIDToName, tt.allowDummyThought, false)
+			parts, err := buildParts(json.RawMessage(tt.content), toolIDToName, tt.allowDummyThought, false)
+			if tt.expectedError != "" {
+				require.ErrorContains(t, err, tt.expectedError)
+				return
+			}
 
 			if err != nil {
 				t.Fatalf("buildParts() error = %v", err)
@@ -74,17 +111,6 @@ func TestBuildParts_ThinkingBlockWithoutSignature(t *testing.T) {
 				if !parts[1].Thought || parts[1].ThoughtSignature != "sig_real_123" {
 					t.Fatalf("expected thought part with signature sig_real_123, got thought=%v signature=%q",
 						parts[1].Thought, parts[1].ThoughtSignature)
-				}
-			case "Claude model - downgrade thinking to text without signature":
-				if len(parts) != 3 {
-					t.Fatalf("expected 3 parts, got %d", len(parts))
-				}
-				if parts[1].Thought {
-					t.Fatalf("expected downgraded text part, got thought=%v signature=%q",
-						parts[1].Thought, parts[1].ThoughtSignature)
-				}
-				if parts[1].Text != "Let me think..." {
-					t.Fatalf("expected downgraded text %q, got %q", "Let me think...", parts[1].Text)
 				}
 			case "Gemini model - use dummy signature":
 				if len(parts) != 3 {
@@ -106,7 +132,7 @@ func TestBuildParts_ToolUseSignatureHandling(t *testing.T) {
 
 	t.Run("Gemini preserves provided tool_use signature", func(t *testing.T) {
 		toolIDToName := make(map[string]string)
-		parts, _, err := buildParts(json.RawMessage(content), toolIDToName, true, false)
+		parts, err := buildParts(json.RawMessage(content), toolIDToName, true, false)
 		if err != nil {
 			t.Fatalf("buildParts() error = %v", err)
 		}
@@ -123,7 +149,7 @@ func TestBuildParts_ToolUseSignatureHandling(t *testing.T) {
 			{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
 		]`
 		toolIDToName := make(map[string]string)
-		parts, _, err := buildParts(json.RawMessage(contentNoSig), toolIDToName, true, false)
+		parts, err := buildParts(json.RawMessage(contentNoSig), toolIDToName, true, false)
 		if err != nil {
 			t.Fatalf("buildParts() error = %v", err)
 		}
@@ -137,7 +163,7 @@ func TestBuildParts_ToolUseSignatureHandling(t *testing.T) {
 
 	t.Run("Claude model - preserve valid signature for tool_use", func(t *testing.T) {
 		toolIDToName := make(map[string]string)
-		parts, _, err := buildParts(json.RawMessage(content), toolIDToName, false, false)
+		parts, err := buildParts(json.RawMessage(content), toolIDToName, false, false)
 		if err != nil {
 			t.Fatalf("buildParts() error = %v", err)
 		}
@@ -331,10 +357,10 @@ func TestBuildGenerationConfig_ThinkingDynamicBudget(t *testing.T) {
 			wantPresent: true,
 		},
 		{
-			name:        "adaptive on opus4.6 maps to high budget (24576)",
+			name:        "adaptive on opus4.6 preserves explicit budget",
 			model:       "claude-opus-4-6-thinking",
 			thinking:    &ThinkingConfig{Type: "adaptive", BudgetTokens: 20000},
-			wantBudget:  ClaudeAdaptiveHighThinkingBudgetTokens,
+			wantBudget:  20000,
 			wantPresent: true,
 		},
 		{
@@ -378,8 +404,8 @@ func TestBuildGenerationConfig_ThinkingDynamicBudget(t *testing.T) {
 				if !cfg.ThinkingConfig.IncludeThoughts {
 					t.Fatalf("expected includeThoughts=true")
 				}
-				if cfg.ThinkingConfig.ThinkingBudget != tt.wantBudget {
-					t.Fatalf("expected thinkingBudget=%d, got %d", tt.wantBudget, cfg.ThinkingConfig.ThinkingBudget)
+				if cfg.ThinkingConfig.ThinkingBudget == nil || *cfg.ThinkingConfig.ThinkingBudget != tt.wantBudget {
+					t.Fatalf("expected thinkingBudget=%d, got %v", tt.wantBudget, cfg.ThinkingConfig.ThinkingBudget)
 				}
 				return
 			}
@@ -387,6 +413,110 @@ func TestBuildGenerationConfig_ThinkingDynamicBudget(t *testing.T) {
 			if cfg.ThinkingConfig != nil {
 				t.Fatalf("expected thinkingConfig to be nil, got %+v", cfg.ThinkingConfig)
 			}
+		})
+	}
+}
+
+func TestTransformClaudeToGemini_PreservesExplicitTokenLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		model      string
+		thinking   *ThinkingConfig
+		maxTokens  int
+		wantMax    int
+		wantBudget int
+	}{
+		{"opus46 small adaptive ceiling", "claude-opus-4-6-thinking", &ThinkingConfig{Type: "adaptive"}, 1000, 1000, -1},
+		{"opus47 small adaptive ceiling", "claude-opus-4-7-thinking", &ThinkingConfig{Type: "adaptive"}, 1000, 1000, -1},
+		{"opus48 small adaptive ceiling", "claude-opus-4-8-thinking", &ThinkingConfig{Type: "adaptive"}, 1000, 1000, -1},
+		{"minimum adaptive ceiling", "claude-opus-4-8-thinking", &ThinkingConfig{Type: "adaptive"}, 1, 1, -1},
+		{"adaptive explicit budget", "claude-opus-4-8-thinking", &ThinkingConfig{Type: "adaptive", BudgetTokens: 20000}, 1000, 1000, 20000},
+		{"manual explicit budget", "claude-opus-4-6-thinking", &ThinkingConfig{Type: "enabled", BudgetTokens: 20000}, 1000, 1000, 20000},
+		{"flash explicit budget", "gemini-2.5-flash", &ThinkingConfig{Type: "enabled", BudgetTokens: 30000}, 1000, 1000, 30000},
+		{"opus46 large ceiling", "claude-opus-4-6-thinking", nil, 128000, 128000, 0},
+		{"opus55 large ceiling", "claude-opus-5-5", nil, 128000, 128000, 0},
+		{"gemini large ceiling", "gemini-2.5-flash", nil, 128000, 128000, 0},
+		{"adaptive omitted ceiling", "claude-opus-4-8-thinking", &ThinkingConfig{Type: "adaptive"}, 0, 0, -1},
+		{"omitted controls preserve upstream defaults", "claude-opus-4-8-thinking", nil, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &ClaudeRequest{
+				Model: tc.model, MaxTokens: tc.maxTokens, Thinking: tc.thinking,
+				Messages: []ClaudeMessage{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+			}
+			data, err := TransformClaudeToGeminiWithOptions(req, "project", tc.model, TransformOptions{})
+			require.NoError(t, err)
+			var wire V1InternalRequest
+			require.NoError(t, json.Unmarshal(data, &wire))
+			require.NotNil(t, wire.Request.GenerationConfig)
+			require.Equal(t, tc.wantMax, wire.Request.GenerationConfig.MaxOutputTokens)
+			if tc.thinking != nil {
+				require.NotNil(t, wire.Request.GenerationConfig.ThinkingConfig)
+				require.True(t, wire.Request.GenerationConfig.ThinkingConfig.IncludeThoughts)
+				require.NotNil(t, wire.Request.GenerationConfig.ThinkingConfig.ThinkingBudget)
+				require.Equal(t, tc.wantBudget, *wire.Request.GenerationConfig.ThinkingConfig.ThinkingBudget)
+			}
+			require.Equal(t, tc.maxTokens, req.MaxTokens, "conversion must preserve caller state")
+		})
+	}
+}
+
+func TestTransformClaudeToGeminiRejectsUnmappedThinkingControls(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, controls, field string
+	}{
+		{"omitted display", "claude-opus-5-5", `"thinking":{"type":"adaptive","display":"omitted"}`, "thinking.display"},
+		{"summarized display", "claude-opus-5-5", `"thinking":{"type":"adaptive","display":"summarized"}`, "thinking.display"},
+		{"updates display", "claude-sonnet-5-5", `"thinking":{"type":"adaptive","display":"updates"}`, "thinking.display"},
+		{"null display", "claude-opus-5-5", `"thinking":{"type":"adaptive","display":null}`, "thinking.display"},
+		{"block binding", "claude-opus-5-5", `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`, "thinking.block_binding"},
+		{"null block binding", "claude-opus-5-5", `"thinking":{"type":"adaptive","block_binding":null}`, "thinking.block_binding"},
+		{"between tools", "claude-sonnet-5-5", `"thinking":{"type":"between_tools"}`, "thinking.type=between_tools"},
+		{"Claude disabled", "claude-opus-4-6-thinking", `"thinking":{"type":"disabled"}`, "thinking.type=disabled"},
+		{"unknown mode", "claude-opus-4-6-thinking", `"thinking":{"type":"future-mode"}`, "thinking.type=future-mode"},
+		{"missing mode", "claude-opus-4-6-thinking", `"thinking":{"budget_tokens":2048}`, "thinking.type"},
+		{"enabled zero budget", "claude-opus-4-6-thinking", `"thinking":{"type":"enabled","budget_tokens":0}`, "thinking.budget_tokens"},
+		{"adaptive null budget", "claude-opus-4-6-thinking", `"thinking":{"type":"adaptive","budget_tokens":null}`, "thinking.budget_tokens"},
+		{"negative budget", "claude-opus-4-6-thinking", `"thinking":{"type":"enabled","budget_tokens":-512}`, "thinking.budget_tokens"},
+		{"Claude low effort", "claude-opus-5-5", `"output_config":{"effort":"low"}`, "output_config.effort"},
+		{"Claude xhigh effort", "claude-opus-5", `"output_config":{"effort":"xhigh"}`, "output_config.effort"},
+		{"Claude empty effort", "claude-opus-5-5", `"output_config":{"effort":""}`, "output_config.effort"},
+		{"Claude null effort", "anthropic/claude-opus-5-5", `"output_config":{"effort":null}`, "output_config.effort"},
+		{"Gemini display", "gemini-4-carbon", `"thinking":{"type":"adaptive","display":"omitted"}`, "thinking.display"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req ClaudeRequest
+			require.NoError(t, json.Unmarshal([]byte(`{"model":"client-alias","max_tokens":1000,"messages":[{"role":"user","content":"hello"}],`+tc.controls+`}`), &req))
+			_, err := TransformClaudeToGeminiWithOptions(&req, "project", tc.model, TransformOptions{})
+			require.ErrorContains(t, err, "Claude-to-Gemini adapter")
+			require.ErrorContains(t, err, tc.field)
+		})
+	}
+}
+
+func TestTransformClaudeToGeminiRejectsUnrepresentableThinkingHistory(t *testing.T) {
+	for _, content := range []string{
+		`[{"type":"redacted_thinking","data":"opaque-encrypted-history"}]`,
+		`[{"type":"thinking","thinking":"private reasoning"}]`,
+		`[{"type":"thinking","thinking":"private reasoning","signature":"skip_thought_signature_validator"}]`,
+	} {
+		t.Run(content, func(t *testing.T) {
+			req := &ClaudeRequest{
+				Model: "claude-opus-4-6", MaxTokens: 2048,
+				Thinking: &ThinkingConfig{Type: "adaptive"},
+				Messages: []ClaudeMessage{
+					{Role: "assistant", Content: json.RawMessage(content)},
+					{Role: "user", Content: json.RawMessage(`"continue"`)},
+				},
+			}
+			original, err := json.Marshal(req)
+			require.NoError(t, err)
+			_, err = TransformClaudeToGeminiWithOptions(req, "project", req.Model, TransformOptions{})
+			var unsupported *UnsupportedThinkingControlError
+			require.ErrorAs(t, err, &unsupported)
+			after, err := json.Marshal(req)
+			require.NoError(t, err)
+			require.Equal(t, string(original), string(after))
 		})
 	}
 }
@@ -652,9 +782,8 @@ func TestBuildParts_DocumentBecomesInlineData(t *testing.T) {
 		{"type":"text","text":"read this"},
 		{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}
 	]`
-	parts, stripped, err := buildParts(json.RawMessage(content), map[string]string{}, true, false)
+	parts, err := buildParts(json.RawMessage(content), map[string]string{}, true, false)
 	require.NoError(t, err)
-	require.False(t, stripped)
 	require.Len(t, parts, 2)
 	require.NotNil(t, parts[1].InlineData)
 	require.Equal(t, "application/pdf", parts[1].InlineData.MimeType)
@@ -765,9 +894,8 @@ func TestBuildParts_ParallelResultsWithInterleavedNotice(t *testing.T) {
 				{"type":"text","text":"Keep this notice."},
 				{"type":"tool_result","tool_use_id":"image-2","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}]}
 			]`)
-			parts, stripped, err := buildParts(content, map[string]string{"image-1": "Read", "image-2": "Read"}, true, multimodal)
+			parts, err := buildParts(content, map[string]string{"image-1": "Read", "image-2": "Read"}, true, multimodal)
 			require.NoError(t, err)
-			require.False(t, stripped)
 			for i, id := range []string{"image-1", "image-2"} {
 				require.NotNil(t, parts[i].FunctionResponse)
 				require.Equal(t, id, parts[i].FunctionResponse.ID)

@@ -40,6 +40,49 @@ func TestAnthropicBetaTokensContains_EmptyInputs(t *testing.T) {
 	require.False(t, anthropicBetaTokensContains("oauth-2025-04-20", ""))
 }
 
+func TestNativeContextManagementDefaultPassthrough(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("managed=%v", managed), func(t *testing.T) {
+			body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":1000,"messages":[{"role":"user","content":"hello"}],"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}}`)
+			upstream := &anthropicHTTPUpstreamRecorder{resp: nativeAnthropicBufferedResponse()}
+			svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream, rateLimitService: &RateLimitService{}, deferredService: &DeferredService{}}
+			account := newAnthropicAPIKeyAccountForTest()
+			account.Extra["anthropic_passthrough"] = !managed
+			parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+			require.NoError(t, err)
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+			_, err = svc.Forward(t.Context(), c, account, parsed)
+			require.NoError(t, err, recorder.Body.String())
+			require.NotNil(t, upstream.lastReq)
+			require.JSONEq(t, gjson.GetBytes(body, "context_management").Raw, gjson.GetBytes(upstream.lastBody, "context_management").Raw)
+			require.Empty(t, anthropicBetaHeader(upstream.lastReq.Header))
+		})
+	}
+}
+
+func TestContextManagementMissingBetaExplicitModes(t *testing.T) {
+	const body = `{"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}}`
+	for _, mode := range []string{ClaudeAlignPassthrough, ClaudeAlignStrip, ClaudeAlignReject} {
+		t.Run(mode, func(t *testing.T) {
+			policy := DefaultClaudeCustomizationSettings()
+			policy.ContextManagementMissingBeta = mode
+			c := alignmentTestContext("/v1/messages")
+			wire, changed, err := (*AlignmentHitRecorder)(nil).applyContextManagementMissingBeta(c, fallbackNativeAccountForTest(false), policy, c.Request.Header, []byte(body))
+			if mode == ClaudeAlignReject {
+				require.ErrorIs(t, err, ErrLocalAnthropicRejected)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, mode == ClaudeAlignStrip, changed)
+			if mode == ClaudeAlignPassthrough {
+				require.Equal(t, body, string(wire))
+			} else {
+				require.JSONEq(t, `{}`, string(wire))
+			}
+		})
+	}
+}
+
 func TestAnthropicBetaTokensContains_SingleToken(t *testing.T) {
 	require.True(t, anthropicBetaTokensContains("context-management-2025-06-27", "context-management-2025-06-27"))
 }
@@ -83,19 +126,31 @@ func TestSanitizeAnthropicBodyForBetaTokens_FieldKeptWhenBetaPresent(t *testing.
 		gjson.GetBytes(out, "context_management.edits.0.type").String())
 }
 
-func TestSanitizeAnthropicBodyForBetaTokens_FieldStrippedWhenBetaMissing(t *testing.T) {
+func TestSanitizeAnthropicBodyForBetaTokens_FieldPreservedWhenBetaMissing(t *testing.T) {
 	body := []byte(`{"model":"claude-haiku-4-5","context_management":{"edits":[{"type":"clear_thinking_20251015"}]},"messages":[]}`)
 	out, changed := sanitizeAnthropicBodyForBetaTokens(body, "oauth-2025-04-20,interleaved-thinking-2025-05-14")
-	require.True(t, changed)
-	require.False(t, gjson.GetBytes(out, "context_management").Exists(),
-		"header 不含 context-management beta 时必须 strip 同名字段")
+	require.False(t, changed)
+	require.Equal(t, string(body), string(out))
+	require.True(t, gjson.GetBytes(out, "context_management").Exists())
+	require.Equal(t, "clear_thinking_20251015", gjson.GetBytes(out, "context_management.edits.0.type").String())
+
+	out, changed = sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, "oauth-2025-04-20,interleaved-thinking-2025-05-14", ClaudeFallbackNativePassthrough, false)
+	require.False(t, changed)
+	require.Equal(t, string(body), string(out))
+	require.True(t, gjson.GetBytes(out, "context_management").Exists())
 }
 
-func TestSanitizeAnthropicBodyForBetaTokens_FieldStrippedWhenBetaEmpty(t *testing.T) {
+func TestSanitizeAnthropicBodyForBetaTokens_FieldPreservedWhenBetaEmpty(t *testing.T) {
 	body := []byte(`{"context_management":{"edits":[]},"messages":[]}`)
 	out, changed := sanitizeAnthropicBodyForBetaTokens(body, "")
-	require.True(t, changed)
-	require.False(t, gjson.GetBytes(out, "context_management").Exists())
+	require.False(t, changed)
+	require.Equal(t, string(body), string(out))
+	require.True(t, gjson.GetBytes(out, "context_management").Exists())
+
+	out, changed = sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, "", ClaudeFallbackNativePassthrough, false)
+	require.False(t, changed)
+	require.Equal(t, string(body), string(out))
+	require.True(t, gjson.GetBytes(out, "context_management").Exists())
 }
 
 func TestSanitizeAnthropicBodyForBetaTokens_EmptyBody(t *testing.T) {
@@ -116,11 +171,12 @@ func TestSanitizeAnthropicBodyForBetaTokens_ThinkingBlockBindingKeptWhenBetaPres
 		gjson.GetBytes(out, "thinking.block_binding.prefix_mismatch_behavior").String())
 }
 
-func TestSanitizeAnthropicBodyForBetaTokens_ThinkingBlockBindingStrippedWhenBetaMissing(t *testing.T) {
+func TestSanitizeAnthropicBodyForBetaTokens_ThinkingBlockBindingPreservedWhenBetaMissing(t *testing.T) {
 	body := []byte(`{"model":"claude-fable-5-1","thinking":{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"messages":[]}`)
 	out, changed := sanitizeAnthropicBodyForBetaTokens(body, claude.BetaContextManagement)
-	require.True(t, changed)
-	require.False(t, gjson.GetBytes(out, "thinking.block_binding").Exists())
+	require.False(t, changed)
+	require.Equal(t, string(body), string(out))
+	require.Equal(t, "drop_block", gjson.GetBytes(out, "thinking.block_binding.prefix_mismatch_behavior").String())
 	require.Equal(t, "adaptive", gjson.GetBytes(out, "thinking.type").String())
 	require.Equal(t, "summarized", gjson.GetBytes(out, "thinking.display").String())
 }
@@ -314,34 +370,28 @@ func TestComputeFinalCountTokensAnthropicBeta_OAuthTransparent_AppendsBetaTokenC
 }
 
 // ============================================================================
-// normalizeClaudeOAuthRequestBody — 回归：context_management 补齐恢复原行为
+// normalizeClaudeOAuthRequestBody — 回归：保留省略的默认字段与客户端显式参数
 // ============================================================================
-//
-// 重构后该函数不再按 model 名短路：thinking=enabled/adaptive 时补齐 context_management，
-// 与 model 无关。strip 责任移交 sanitizeAnthropicBodyForBetaTokens（在
-// buildUpstreamRequest 层按最终 beta header 执行）。
 
-func TestNormalizeClaudeOAuthRequestBody_InjectsContextManagement_ThinkingEnabled(t *testing.T) {
+func TestNormalizeClaudeOAuthRequestBody_OmitsContextManagement_ThinkingEnabled(t *testing.T) {
 	body := []byte(`{"model":"claude-sonnet-4-6","thinking":{"type":"enabled","budget_tokens":1000},"messages":[]}`)
 	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-sonnet-4-6", claudeOAuthNormalizeOptions{})
-	require.True(t, gjson.GetBytes(out, "context_management").Exists())
-	require.Equal(t, "clear_thinking_20251015",
-		gjson.GetBytes(out, "context_management.edits.0.type").String())
+	require.False(t, gjson.GetBytes(out, "context_management").Exists())
+	require.Equal(t, `{"type":"enabled","budget_tokens":1000}`, gjson.GetBytes(out, "thinking").Raw)
 }
 
-func TestNormalizeClaudeOAuthRequestBody_InjectsContextManagement_ThinkingAdaptive(t *testing.T) {
+func TestNormalizeClaudeOAuthRequestBody_OmitsContextManagement_ThinkingAdaptive(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-4-7","thinking":{"type":"adaptive"},"messages":[]}`)
 	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-opus-4-7", claudeOAuthNormalizeOptions{})
-	require.True(t, gjson.GetBytes(out, "context_management").Exists())
+	require.False(t, gjson.GetBytes(out, "context_management").Exists())
+	require.Equal(t, `{"type":"adaptive"}`, gjson.GetBytes(out, "thinking").Raw)
 }
 
-func TestNormalizeClaudeOAuthRequestBody_HaikuStillInjects_StripDeferredToSanitize(t *testing.T) {
-	// Haiku + thinking=enabled：normalize 阶段仍按 CLI mimicry 行为补齐字段；
-	// 最终是否保留仍由 beta 能力对称的 sanitize 统一决定。
+func TestNormalizeClaudeOAuthRequestBody_HaikuOmitsContextManagement(t *testing.T) {
 	body := []byte(`{"model":"claude-haiku-4-5","thinking":{"type":"enabled","budget_tokens":1000},"messages":[]}`)
 	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-haiku-4-5", claudeOAuthNormalizeOptions{})
-	require.True(t, gjson.GetBytes(out, "context_management").Exists(),
-		"normalize 不再按 model 名短路；strip 责任移交 sanitize 层")
+	require.False(t, gjson.GetBytes(out, "context_management").Exists())
+	require.Equal(t, "claude-haiku-4-5-20251001", gjson.GetBytes(out, "model").String())
 }
 
 func TestNormalizeClaudeOAuthRequestBody_PreservesClientContextManagement(t *testing.T) {
@@ -377,11 +427,11 @@ func TestNormalizeClaudeOAuthRequestBody_SkipsTemperatureTopUpWithTopPOnLockedMo
 	}
 }
 
-func TestNormalizeClaudeOAuthRequestBody_StillTopsUpTemperatureWithoutTopP(t *testing.T) {
+func TestNormalizeClaudeOAuthRequestBody_PreservesOmittedTemperatureWithoutTopP(t *testing.T) {
 	body := []byte(`{"model":"claude-haiku-5-5","messages":[]}`)
 	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-haiku-5-5", claudeOAuthNormalizeOptions{})
-	require.Equal(t, int64(1), gjson.GetBytes(out, "temperature").Int(),
-		"无 top_p 时 temperature:1 补齐保持不变")
+	require.False(t, gjson.GetBytes(out, "temperature").Exists(),
+		"省略 temperature 时不得补齐默认值")
 }
 
 func TestApplyClaudeCodeOAuthMimicryToBody_HaikuRewritesSystem(t *testing.T) {
@@ -461,7 +511,7 @@ func TestNativeContextManagementUpstreamRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name, edit, clientBeta, override, wantBeta string
 		ruleToken, ruleAction                      string
-		strict, unknownFilter, stripped, blocked   bool
+		strict, unknownFilter, blocked             bool
 	}{
 		{name: "missing", edit: toolEdit},
 		{name: "unrelated", edit: thinkingEdit, clientBeta: claude.BetaInterleavedThinking, wantBeta: claude.BetaInterleavedThinking},
@@ -471,18 +521,18 @@ func TestNativeContextManagementUpstreamRequest(t *testing.T) {
 		{name: "both", edit: compactEdit, clientBeta: both, wantBeta: both},
 		{name: "strict", edit: compactEdit, clientBeta: both, wantBeta: both, strict: true},
 		{name: "unknown filter", edit: compactEdit, clientBeta: both, wantBeta: both, unknownFilter: true},
-		{name: "explicit filter", edit: toolEdit, clientBeta: clear, ruleToken: clear, ruleAction: BetaPolicyActionFilter, stripped: true},
-		{name: "filter compact", edit: compactEdit, clientBeta: compact, ruleToken: compact, ruleAction: BetaPolicyActionFilter, stripped: true},
+		{name: "explicit filter", edit: toolEdit, clientBeta: clear, ruleToken: clear, ruleAction: BetaPolicyActionFilter},
+		{name: "filter compact", edit: compactEdit, clientBeta: compact, ruleToken: compact, ruleAction: BetaPolicyActionFilter},
 		{name: "filter one beta", edit: compactEdit, clientBeta: both, ruleToken: clear, ruleAction: BetaPolicyActionFilter, wantBeta: compact},
 		{name: "filter including override", edit: toolEdit, clientBeta: clear, override: clear, ruleToken: clear, ruleAction: BetaPolicyActionFilter, wantBeta: clear},
 		{name: "block override", edit: compactEdit, override: compact, ruleToken: compact, ruleAction: BetaPolicyActionBlock, wantBeta: compact},
 		{name: "allow override with other named filter", edit: compactEdit, clientBeta: both, override: compact, ruleToken: clear, ruleAction: BetaPolicyActionFilter, strict: true, wantBeta: compact},
-		// The builder leaves the field for the missing-beta check when the client did not declare the token.
+		// Beta rules and header overrides preserve the body under the default passthrough policy.
 		{name: "filter without beta", edit: toolEdit, ruleToken: clear, ruleAction: BetaPolicyActionFilter},
 		{name: "block without beta", edit: compactEdit, ruleToken: compact, ruleAction: BetaPolicyActionBlock},
 		{name: "block second line", edit: toolEdit, clientBeta: compact + "\n" + clear, ruleToken: clear, ruleAction: BetaPolicyActionBlock, blocked: true},
 		{name: "two header lines", edit: compactEdit, clientBeta: compact + "\n" + clear, wantBeta: both},
-		{name: "override removes context", edit: toolEdit, clientBeta: clear, override: claude.BetaInterleavedThinking, wantBeta: claude.BetaInterleavedThinking, stripped: true},
+		{name: "override replaces context beta", edit: toolEdit, clientBeta: clear, override: claude.BetaInterleavedThinking, wantBeta: claude.BetaInterleavedThinking},
 		{name: "override", edit: compactEdit, clientBeta: both, override: "account-beta," + compact, wantBeta: "account-beta," + compact, strict: true},
 	} {
 		for _, passthrough := range []bool{false, true} {
@@ -539,13 +589,12 @@ func TestNativeContextManagementUpstreamRequest(t *testing.T) {
 					default:
 						req, _, err = svc.buildUpstreamRequest(t.Context(), c, account, body, "key", "apikey", model, false, false)
 					}
-					wantBeta, stripped, blocked := tc.wantBeta, tc.stripped, tc.blocked
+					wantBeta, blocked := tc.wantBeta, tc.blocked
 					if passthrough {
 						wantBeta = strings.ReplaceAll(tc.clientBeta, "\n", ",")
 						if tc.override != "" {
 							wantBeta = tc.override
 						}
-						stripped = tc.override != "" && !hasContextManagementBeta(wantBeta)
 						blocked = false
 					} else if tc.name == "strict" || tc.name == "unknown filter" || tc.name == "block second line" || tc.name == "two header lines" {
 						wantBeta, blocked = compact, false
@@ -558,11 +607,7 @@ func TestNativeContextManagementUpstreamRequest(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, wantBeta, strings.Join(req.Header["anthropic-beta"], ","))
 					wireBody := readUpstreamBodyForTest(t, req)
-					if stripped {
-						require.JSONEq(t, `{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hello"}]}`, string(wireBody))
-					} else {
-						require.Equal(t, body, wireBody)
-					}
+					require.Equal(t, body, wireBody)
 				})
 			}
 		}
@@ -652,8 +697,10 @@ func TestNativeContextManagementBeforeDispatch(t *testing.T) {
 				stream, reject, strip, filter bool
 				rejectMode                    bool
 			}{
-				{name: "StripDefault", strip: true},
-				{name: "StripDefaultStream", stream: true, strip: true},
+				{name: "DefaultPassthrough"},
+				{name: "DefaultPassthroughStream", stream: true},
+				{name: "ExplicitStrip", strip: true},
+				{name: "ExplicitStripStream", stream: true, strip: true},
 				{name: "PassthroughAccountConfig", rejectMode: true, reject: true},
 				{name: "RejectGoldenStream", stream: true, rejectMode: true, reject: true},
 				{name: "RejectDefersWhenOtherUnknownField", rejectMode: true, extra: `,"bogus_field_xyz":false`},
@@ -701,6 +748,8 @@ func TestNativeContextManagementBeforeDispatch(t *testing.T) {
 					}
 					if tc.rejectMode {
 						overrides["context_management_missing_beta"] = ClaudeAlignReject
+					} else if tc.strip {
+						overrides["context_management_missing_beta"] = ClaudeAlignStrip
 					}
 					account.Extra[AccountClaudeCustomizationExtraKey] = overrides
 					account.Credentials["temp_unschedulable_enabled"] = true
@@ -1085,7 +1134,7 @@ func TestCompatibleNativeMessagesContextManagement(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			require.JSONEq(t, `{"type":"error","error":{"type":"invalid_request_error","message":"Request validation failed"}}`, rec.Body.String())
-			require.False(t, gjson.GetBytes(upstream.lastBody, "context_management").Exists())
+			require.Equal(t, gjson.GetBytes(body, "context_management").Raw, gjson.GetBytes(upstream.lastBody, "context_management").Raw)
 			require.Equal(t, beta, getHeaderRaw(upstream.lastReq.Header, "anthropic-beta"))
 		})
 	}
@@ -1103,7 +1152,7 @@ func TestAntigravityContextManagementFinalBeta(t *testing.T) {
 		_, err := svc.ForwardUpstream(t.Context(), c, account, body)
 		require.NoError(t, err)
 		require.Equal(t, beta, upstream.lastReq.Header.Get("anthropic-beta"))
-		require.Equal(t, beta != "", gjson.GetBytes(upstream.lastBody, "context_management").Exists())
+		require.Equal(t, gjson.GetBytes(body, "context_management").Raw, gjson.GetBytes(upstream.lastBody, "context_management").Raw)
 	}
 }
 
@@ -1116,7 +1165,7 @@ func TestRebuiltContextManagementBetaHeaders(t *testing.T) {
 	vertex, _, err := svc.buildUpstreamRequest(t.Context(), c, newVertexServiceAccount(402), body, "token", "service_account", model, false, false)
 	require.NoError(t, err)
 	require.Empty(t, getHeaderRaw(vertex.Header, "anthropic-beta"))
-	require.False(t, gjson.GetBytes(readUpstreamBodyForTest(t, vertex), "context_management").Exists())
+	require.Equal(t, gjson.GetBytes(body, "context_management").Raw, gjson.GetBytes(readUpstreamBodyForTest(t, vertex), "context_management").Raw)
 
 	oauth := &Account{ID: 401, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
 	setBetaPolicyFilterSet(c, oauth, model, map[string]struct{}{claude.BetaContextManagement: {}})
@@ -1125,7 +1174,7 @@ func TestRebuiltContextManagementBetaHeaders(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, getHeaderRaw(messages.Header, "anthropic-beta"), compact)
 	require.NotContains(t, getHeaderRaw(messages.Header, "anthropic-beta"), claude.BetaContextManagement)
-	require.False(t, gjson.GetBytes(readUpstreamBodyForTest(t, messages), "context_management").Exists())
+	require.Equal(t, gjson.GetBytes(body, "context_management").Raw, gjson.GetBytes(readUpstreamBodyForTest(t, messages), "context_management").Raw)
 	count, _, err := svc.buildCountTokensRequest(t.Context(), c, oauth, body, "token", "oauth", model, true)
 	require.NoError(t, err)
 	require.Contains(t, getHeaderRaw(count.Header, "anthropic-beta"), compact)
@@ -1165,10 +1214,12 @@ func TestTranslatedContextManagementUsesFinalCompactBeta(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-4-6","messages":[],"context_management":{"edits":[{"type":"compact_20260112"}]}}`)
 	for _, beta := range []string{"", compact, compact + "-other"} {
 		want := beta == compact
-		out, _ := sanitizeAnthropicBodyForBetaTokens(body, beta)
-		require.Equal(t, want, gjson.GetBytes(out, "context_management").Exists())
-		out, _ = sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, beta, ClaudeFallbackNativePassthrough, false)
-		require.Equal(t, want, gjson.GetBytes(out, "context_management").Exists())
+		out, changed := sanitizeAnthropicBodyForBetaTokens(body, beta)
+		require.False(t, changed)
+		require.True(t, gjson.GetBytes(out, "context_management").Exists())
+		out, changed = sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, beta, ClaudeFallbackNativePassthrough, false)
+		require.False(t, changed)
+		require.True(t, gjson.GetBytes(out, "context_management").Exists())
 		bedrock, err := PrepareBedrockRequestBody(body, "us.anthropic.claude-opus-4-6-v1", beta)
 		require.NoError(t, err)
 		require.Equal(t, want, gjson.GetBytes(bedrock, "context_management").Exists())
@@ -1331,9 +1382,10 @@ func TestBuildCountTokensRequest_OAuthMimicHaiku_PreservesContextManagementEndTo
 		"count_tokens 路径必须含 token-counting beta")
 }
 
-func TestBuildCountTokensRequest_OAuthMimic_DropsInjectedMaxTokens(t *testing.T) {
-	// OAuth mimicry injects max_tokens=128000 for normal messages requests. It is
-	// invalid for Anthropic's count_tokens endpoint and must be stripped on wire.
+func TestBuildCountTokensRequest_OAuthMimic_PreservesOmittedAndDropsExplicitMaxTokens(t *testing.T) {
+	// OAuth normalization does not inject max_tokens when omitted; if a client
+	// explicitly supplied max_tokens, normalization preserves it and count_tokens
+	// still strips it on wire.
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
@@ -1342,21 +1394,34 @@ func TestBuildCountTokensRequest_OAuthMimic_DropsInjectedMaxTokens(t *testing.T)
 		Credentials: map[string]any{"access_token": "oauth-tok"},
 		Status:      StatusActive, Schedulable: true,
 	}
-	normalized, _ := normalizeClaudeOAuthRequestBody(
+	svc := &GatewayService{cfg: &config.Config{}}
+
+	omitted, _ := normalizeClaudeOAuthRequestBody(
 		[]byte(`{"model":"claude-sonnet-4-5","messages":[]}`),
 		"claude-sonnet-4-5", claudeOAuthNormalizeOptions{},
 	)
-	require.Equal(t, int64(128000), gjson.GetBytes(normalized, "max_tokens").Int(),
-		"precondition: OAuth mimicry injects the Claude Code default")
-
-	svc := &GatewayService{cfg: &config.Config{}}
+	require.False(t, gjson.GetBytes(omitted, "max_tokens").Exists(),
+		"OAuth normalization must not inject max_tokens when omitted")
 	req, _, err := svc.buildCountTokensRequest(
-		context.Background(), c, account, normalized,
+		context.Background(), c, account, omitted,
 		"oauth-tok", "oauth", "claude-sonnet-4-5", true,
 	)
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(readUpstreamBodyForTest(t, req), "max_tokens").Exists(),
 		"count_tokens wire body must not contain max_tokens")
+
+	explicit, _ := normalizeClaudeOAuthRequestBody(
+		[]byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[]}`),
+		"claude-sonnet-4-5", claudeOAuthNormalizeOptions{},
+	)
+	require.Equal(t, int64(4096), gjson.GetBytes(explicit, "max_tokens").Int())
+	req, _, err = svc.buildCountTokensRequest(
+		context.Background(), c, account, explicit,
+		"oauth-tok", "oauth", "claude-sonnet-4-5", true,
+	)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(readUpstreamBodyForTest(t, req), "max_tokens").Exists(),
+		"count_tokens wire body must strip explicit max_tokens")
 }
 
 func TestBuildCountTokensRequest_APIKeyHaiku_PreservesContextManagementEndToEnd(t *testing.T) {

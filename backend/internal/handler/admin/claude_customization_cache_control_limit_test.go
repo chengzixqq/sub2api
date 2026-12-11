@@ -244,7 +244,7 @@ func TestOldAccountClientPreservesAlignmentFields(t *testing.T) {
 	require.Len(t, admin.updates, 1)
 	rec = claudeCustomizationRequest(t, http.MethodGet, nil, gin.Params{{Key: "id", Value: "7"}}, handler.GetClaudeCustomization)
 	require.Contains(t, gjson.Get(rec.Body.String(), "data.ignored_overrides").Raw, "context_management_missing_beta")
-	require.Equal(t, "strip", gjson.Get(rec.Body.String(), "data.effective.context_management_missing_beta").String())
+	require.Equal(t, "passthrough", gjson.Get(rec.Body.String(), "data.effective.context_management_missing_beta").String())
 }
 
 func (r *claudeCustomizationHandlerRepo) RepairClaudeCustomizationField(_ context.Context, key string) error {

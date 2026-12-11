@@ -78,10 +78,7 @@ func checkContextFilterSecondHeaderLine(t *testing.T, path, mode, scope string, 
 	require.NoError(t, err)
 	require.NoError(t, repo.Set(t.Context(), SettingKeyBetaPolicySettings, string(rules)))
 	account := fallbackNativeAccountForTest(false)
-	fields := map[string]any{}
-	if mode == "reject" {
-		fields["context_management_missing_beta"] = mode
-	}
+	fields := map[string]any{"context_management_missing_beta": mode}
 	if strict {
 		fields["beta_policy_mode"] = ClaudeBetaOfficialStrict
 		fields["unknown_beta_action"] = ClaudeUnknownBetaFilter
@@ -162,7 +159,8 @@ func checkContextFilter(t *testing.T, path, mode, scope, token, client string, f
 		header = getHeaderRaw(upstream.lastReq.Header, "anthropic-beta")
 	}
 	t.Logf("FILTER %s %d header=%q sent=%q received=%q", t.Name(), rec.Code, header, upstream.lastBody, response)
-	if mode == "reject" && field && client == "" {
+	missingBeta := client == "" || client == token
+	if mode == "reject" && field && missingBeta {
 		require.ErrorIs(t, err, ErrLocalAnthropicRejected)
 		require.Nil(t, upstream.lastReq)
 		require.Equal(t, 400, rec.Code)
@@ -174,5 +172,5 @@ func checkContextFilter(t *testing.T, path, mode, scope, token, client string, f
 	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, 200, rec.Code)
 	require.False(t, containsBetaToken(header, token))
-	require.Equal(t, field && hasContextManagementBeta(header), gjson.GetBytes(upstream.lastBody, "context_management").Exists())
+	require.Equal(t, field && !missingBeta, gjson.GetBytes(upstream.lastBody, "context_management").Exists())
 }

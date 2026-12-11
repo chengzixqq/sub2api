@@ -31,7 +31,7 @@ var legacyClaudeFields = []struct {
 var alignmentFields = []struct {
 	key, initial, official string
 }{
-	{"context_management_missing_beta", "strip", "reject"},
+	{"context_management_missing_beta", "passthrough", "reject"},
 	{"request_id_mode", "passthrough", "fill"},
 	{"cache_control_limit_mode", "trim", "reject"},
 	{"unknown_beta_header", "passthrough", "reject"},
@@ -288,7 +288,7 @@ func TestInapplicableOverrideIsIgnored(t *testing.T) {
 	a := &Account{Type: AccountTypeOAuth, Extra: map[string]any{AccountClaudeCustomizationExtraKey: map[string]any{ClaudeFieldContextManagementMissingBeta: "reject"}}}
 	p, _, err := NewSettingService(nil, nil).ResolveClaudeCustomization(t.Context(), a)
 	require.NoError(t, err)
-	require.Equal(t, "strip", p.ContextManagementMissingBeta)
+	require.Equal(t, "passthrough", p.ContextManagementMissingBeta)
 }
 
 func TestClaudeCustomizationNullUsesDefaultTTL(t *testing.T) {

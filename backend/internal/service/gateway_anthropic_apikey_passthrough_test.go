@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -993,8 +994,8 @@ func TestGatewayService_AnthropicOAuthMimic_RewritesSystemWithBillingBlock(t *te
 
 			if tt.wantMetadataUserID != "" {
 				require.Equal(t, tt.wantMetadataUserID, gjson.GetBytes(upstream.lastBody, "metadata.user_id").String())
-				require.True(t, gjson.GetBytes(upstream.lastBody, "context_management").Exists())
 			}
+			require.Equal(t, gjson.Get(tt.body, "context_management").Raw, gjson.GetBytes(upstream.lastBody, "context_management").Raw)
 		})
 	}
 }
@@ -1986,7 +1987,7 @@ func TestSonnet55RejectsUnsupportedParametersBeforeMimicry(t *testing.T) {
 }
 
 func TestSonnet55PreservesSignedHistoryAndAcceptsDefaultParameters(t *testing.T) {
-	body := []byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"signed"},{"type":"redacted_thinking","data":"encrypted"},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}],"thinking":{"type":"between_tools"},"output_config":{"effort":"high"},"tool_choice":{"type":"none"},"temperature":1,"top_p":0.99}`)
+	body := []byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"signed"},{"type":"redacted_thinking","data":"encrypted"},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}],"thinking":{"type":"between_tools"},"output_config":{"effort":"high"},"tool_choice":{"type":"none"},"top_p":0.99}`)
 	require.NoError(t, validateClaude55Request(body, "anthropic/claude-sonnet-5.5"))
 	require.JSONEq(t, string(body), string(FilterThinkingBlocks(body, "claude-sonnet-5-5")))
 	withoutThinking, _ := deleteJSONPathBytes(body, "thinking")
@@ -1994,6 +1995,43 @@ func TestSonnet55PreservesSignedHistoryAndAcceptsDefaultParameters(t *testing.T)
 	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-sonnet-5-5", claudeOAuthNormalizeOptions{})
 	require.Equal(t, "none", gjson.GetBytes(out, "tool_choice.type").String())
 	require.JSONEq(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(out, "messages").Raw)
+}
+
+func TestAnthropicPassthroughPreservesRedactedHistoryAndThinkingControls(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("managed=%v", managed), func(t *testing.T) {
+			body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":2000,"thinking":{"type":"adaptive","display":"omitted","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"output_config":{"effort":"low"},"messages":[{"role":"assistant","content":[{"type":"redacted_thinking","data":"encrypted"},{"type":"text","text":""},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"id":9007199254740993}}],"output_config":{"effort":"low"}},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`)
+			upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"type":"message","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":1}}`)),
+			}}
+			svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream, rateLimitService: &RateLimitService{}, deferredService: &DeferredService{}}
+			account := newAnthropicAPIKeyAccountForTest()
+			account.Credentials["base_url"] = "https://claude-relay.example"
+			account.Extra["anthropic_passthrough"] = !managed
+			parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			_, err = svc.Forward(c.Request.Context(), c, account, parsed)
+			require.NoError(t, err)
+			for _, field := range []string{"max_tokens", "thinking", "output_config", "messages"} {
+				require.Equal(t, gjson.GetBytes(body, field).Raw, gjson.GetBytes(upstream.lastBody, field).Raw, field)
+			}
+		})
+	}
+}
+
+func TestNativeAnthropicBetaSanitizerPreservesExplicitThinkingControls(t *testing.T) {
+	body := []byte(`{"thinking":{"type":"adaptive","display":"omitted","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"output_config":{"effort":"low"},"messages":[{"role":"assistant","content":[],"output_config":{"effort":"high"}}]}`)
+	for _, beta := range []string{"", claude.BetaContextManagement, claude.BetaThinkingBindingControls} {
+		for _, native := range []bool{false, true} {
+			out, changed := sanitizeAnthropicBodyForBetaTokensWithFallbackPolicy(body, beta, ClaudeFallbackNativePassthrough, native)
+			require.False(t, changed)
+			require.Equal(t, string(body), string(out))
+		}
+	}
 }
 
 func TestSonnet55BedrockCCCompatTransformsBeforeValidation(t *testing.T) {

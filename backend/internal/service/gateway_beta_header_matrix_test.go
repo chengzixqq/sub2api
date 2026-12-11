@@ -34,7 +34,7 @@ const (
 func TestBetaHeaderPolicyMatrix(t *testing.T) {
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
 		for _, kind := range []string{"managed", "direct", "oauth"} {
-			for oi, override := range []string{"", matrixCM, matrixCompact, matrixBoth} {
+			for oi, override := range []string{"", matrixCM, matrixCompact, matrixBoth, "interleaved-thinking-2025-05-14"} {
 				for ci, client := range [][]string{nil, {matrixCM}, {matrixCompact}, {matrixBoth}, {"interleaved-thinking-2025-05-14", matrixCompact}} {
 					for pi, policy := range []string{"default", "unknown", "strict", "official", "cm-block", "cm-filter", "compact-block", "compact-filter"} {
 						checkBetaHeaderMatrixRow(t, path, kind, override, client, policy, oi, ci, pi)
@@ -106,6 +106,9 @@ func checkBetaHeaderMatrixRow(t *testing.T, path, kind, override string, client 
 		headers = upstream.lastReq.Header["anthropic-beta"]
 	}
 	kept := gjson.GetBytes(upstream.lastBody, "context_management").Exists()
+	if upstream.lastReq != nil {
+		require.True(t, kept, "default context passthrough applies after beta filtering and header overrides")
+	}
 	var blocked *BetaBlockedError
 	blockedClient := errors.As(err, &blocked)
 	row, marshalErr := json.Marshal([]any{path, kind, oi, ci, pi, headers, kept, rec.Code, rec.Body.String(), blockedClient, repo.reads})
@@ -113,7 +116,7 @@ func checkBetaHeaderMatrixRow(t *testing.T, path, kind, override string, client 
 	t.Logf("BETAROW %s", row)
 	if kind == "managed" && ci == 4 && policy == "compact-block" {
 		require.NoError(t, err, "second-line compact cannot trigger a block")
-		require.Equal(t, override != "", kept)
+		require.True(t, kept)
 	}
 	if kind == "managed" && override != "" {
 		first := ""

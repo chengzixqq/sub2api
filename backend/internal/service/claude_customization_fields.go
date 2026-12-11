@@ -194,12 +194,13 @@ var claudeCustomizationRegistry = [...]claudeFieldBinding{
 		func(s *ClaudeCustomizationSettings) *bool { return &s.URLRedactionEnabled }, true, true),
 
 	// contextManagementMissingBeta handles context_management on native API-key exits when
-	// neither context beta is present. strip removes it before forwarding, reject returns 400.
+	// neither context beta is present. passthrough leaves validation to the upstream,
+	// strip removes the field, and reject returns a local 400.
 	// Source: https://platform.claude.com/docs/en/build-with-claude/context-editing
 	// Observed 2026-11-20: context_management: Extra inputs are not permitted
 	bindClaudeField(ClaudeFieldContextManagementMissingBeta, ClaudeFieldGroupOfficialAlignment, "medium",
 		func(s *ClaudeCustomizationSettings) *string { return &s.ContextManagementMissingBeta },
-		ClaudeAlignStrip, ClaudeAlignReject, ClaudeAlignStrip, ClaudeAlignReject).forAccountTypes(AccountTypeAPIKey),
+		ClaudeAlignPassthrough, ClaudeAlignReject, ClaudeAlignPassthrough, ClaudeAlignStrip, ClaudeAlignReject).forAccountTypes(AccountTypeAPIKey),
 
 	// requestIDMode controls missing request IDs. passthrough keeps existing IDs, fill
 	// supplies a request-id header and a matching request_id in error bodies.

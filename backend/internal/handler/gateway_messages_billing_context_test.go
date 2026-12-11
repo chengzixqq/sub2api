@@ -495,7 +495,7 @@ func TestContextManagementRejectAfterFailoverSettlesFailedRequest(t *testing.T) 
 	upstream.respond = func(id int64, body []byte) *http.Response {
 		ids = append(ids, id)
 		if id == 61 {
-			require.False(t, gjson.GetBytes(body, "context_management").Exists())
+			require.True(t, gjson.GetBytes(body, "context_management").Exists())
 			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"api_error","message":"unavailable"}}`))}
 		}
 		require.True(t, gjson.GetBytes(body, "context_management").Exists())

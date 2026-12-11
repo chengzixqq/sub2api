@@ -1885,11 +1885,13 @@ func TestOpus55ResponsesAdaptiveThinkingAndToolChoice(t *testing.T) {
 		req := &ResponsesRequest{Model: "claude-opus-5-5", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: effort}}
 		out, err := ResponsesToAnthropicRequest(req)
 		require.NoError(t, err)
+		if effort == "" {
+			require.Nil(t, out.Thinking)
+			require.Nil(t, out.OutputConfig)
+			continue
+		}
 		require.Equal(t, "adaptive", out.Thinking.Type)
 		require.Zero(t, out.Thinking.BudgetTokens)
-		if effort == "" {
-			effort = "medium"
-		}
 		require.Equal(t, effort, out.OutputConfig.Effort)
 	}
 	for _, choice := range []string{`"required"`, `{"type":"function","name":"lookup"}`} {
@@ -1900,8 +1902,8 @@ func TestOpus55ResponsesAdaptiveThinkingAndToolChoice(t *testing.T) {
 	require.ErrorContains(t, err, "reasoning effort")
 	old, err := ResponsesToAnthropicRequest(&ResponsesRequest{Model: "claude-opus-5", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: "xhigh"}})
 	require.NoError(t, err)
-	require.Equal(t, "max", old.OutputConfig.Effort)
-	require.Equal(t, "enabled", old.Thinking.Type)
+	require.Equal(t, "xhigh", old.OutputConfig.Effort)
+	require.Equal(t, "adaptive", old.Thinking.Type)
 }
 
 func TestOpus55SignedThinkingResponsesRoundTrip(t *testing.T) {
@@ -1933,15 +1935,17 @@ func TestSonnet55ResponsesThinkingAndSampling(t *testing.T) {
 		req := &ResponsesRequest{Model: "claude-sonnet-5-5", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: effort}}
 		out, err := ResponsesToAnthropicRequest(req)
 		require.NoError(t, err, effort)
+		if effort == "" {
+			require.Nil(t, out.Thinking)
+			require.Nil(t, out.OutputConfig)
+			continue
+		}
 		require.Zero(t, out.Thinking.BudgetTokens)
 		if effort == "none" {
 			require.Equal(t, "between_tools", out.Thinking.Type)
 			require.Equal(t, "low", out.OutputConfig.Effort)
 		} else {
 			require.Equal(t, "adaptive", out.Thinking.Type)
-			if effort == "" {
-				effort = "high"
-			}
 			require.Equal(t, effort, out.OutputConfig.Effort)
 		}
 	}
@@ -1960,7 +1964,7 @@ func TestSonnet55ResponsesThinkingAndSampling(t *testing.T) {
 
 	temperature, topP = 1, 0.99
 	_, err = ResponsesToAnthropicRequest(&ResponsesRequest{Model: "claude-sonnet-5-5", Input: json.RawMessage(`"hello"`), Temperature: &temperature, TopP: &topP})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "together")
 }
 
 func TestSonnet55SignedThinkingResponsesRoundTrip(t *testing.T) {
@@ -1991,15 +1995,17 @@ func TestHaiku55ResponsesThinkingAndSampling(t *testing.T) {
 		req := &ResponsesRequest{Model: "claude-haiku-5-5", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: effort}}
 		out, err := ResponsesToAnthropicRequest(req)
 		require.NoError(t, err, effort)
+		if effort == "" {
+			require.Nil(t, out.Thinking)
+			require.Nil(t, out.OutputConfig)
+			continue
+		}
 		require.Zero(t, out.Thinking.BudgetTokens)
 		if effort == "none" {
 			require.Equal(t, "disabled", out.Thinking.Type)
 			require.Equal(t, "low", out.OutputConfig.Effort)
 		} else {
 			require.Equal(t, "adaptive", out.Thinking.Type)
-			if effort == "" {
-				effort = "medium"
-			}
 			require.Equal(t, effort, out.OutputConfig.Effort)
 		}
 	}

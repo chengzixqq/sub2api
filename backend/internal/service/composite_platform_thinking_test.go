@@ -45,29 +45,54 @@ func forwardCompositeThinkingRequest(t *testing.T, publicModel, upstreamModel, c
 	return rec, upstream, err
 }
 
-// A composite route that rewrites claude-sonnet-5 to claude-opus-5-5 sends the
-// client's budget thinking upstream as adaptive thinking instead of failing
-// Opus 5.5 validation.
-func TestCompositeRewriteToOpus55SendsEnabledThinkingAsAdaptive(t *testing.T) {
+func TestCompositeRewriteToOpus55RejectsEnabledThinking(t *testing.T) {
 	rec, upstream, err := forwardCompositeThinkingRequest(t, "claude-sonnet-5", "claude-opus-5-5",
 		`{"model":"claude-sonnet-5","max_tokens":64,"stream":false,"thinking":{"type":"enabled","budget_tokens":4096},"messages":[{"role":"user","content":"hi"}]}`)
 
-	require.NoError(t, err)
-	require.NotEqual(t, http.StatusBadRequest, rec.Code)
-	require.NotNil(t, upstream.lastReq, "request must reach the upstream")
-	require.Equal(t, "claude-opus-5-5", gjson.GetBytes(upstream.lastBody, "model").String())
-	require.Equal(t, "adaptive", gjson.GetBytes(upstream.lastBody, "thinking.type").String())
-	require.False(t, gjson.GetBytes(upstream.lastBody, "thinking.budget_tokens").Exists())
+	require.ErrorContains(t, err, `"thinking.type.enabled" is not supported for this model.`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Nil(t, upstream.lastReq)
 }
 
-func TestCompositeRewriteToSonnet55SendsDisabledThinkingAsBetweenTools(t *testing.T) {
+func TestCompositeRewriteToSonnet55RejectsDisabledThinking(t *testing.T) {
 	rec, upstream, err := forwardCompositeThinkingRequest(t, "claude-sonnet-5", "claude-sonnet-5-5",
 		`{"model":"claude-sonnet-5","max_tokens":64,"stream":false,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`)
 
+	require.ErrorContains(t, err, `"thinking.type.disabled" is not supported for this model.`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Nil(t, upstream.lastReq)
+}
+
+func TestCompositeRewritePreservesExplicitThinkingConfiguration(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2"} {
+		for _, thinking := range []string{
+			``,
+			`,"thinking":{"type":"enabled","budget_tokens":512,"extension":9007199254740993}`,
+			`,"thinking":{"type":"disabled"}`,
+			`,"thinking":{"type":"adaptive","display":"omitted","block_binding":"none"}`,
+			`,"thinking":{"type":"between_tools"}`,
+		} {
+			t.Run(model+"/"+thinking, func(t *testing.T) {
+				body := `{"model":"public-claude","max_tokens":2000,"output_config":{"effort":"low","extension":9007199254740993},"messages":[{"role":"user","content":"hello"}]` + thinking + `}`
+				expected := strings.Replace(body, `"model":"public-claude"`, `"model":"`+model+`"`, 1)
+				rewritten := RewriteCompositeRequestModel([]byte(body), "model", model)
+				require.Equal(t, expected, string(rewritten))
+			})
+		}
+	}
+}
+
+func TestCompositeRewriteToSonnet55ForwardsExplicitBetweenTools(t *testing.T) {
+	rec, upstream, err := forwardCompositeThinkingRequest(t, "public-claude", "claude-sonnet-5-5",
+		`{"model":"public-claude","max_tokens":2000,"stream":false,"thinking":{"type":"between_tools"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`)
+
 	require.NoError(t, err)
-	require.NotEqual(t, http.StatusBadRequest, rec.Code)
-	require.NotNil(t, upstream.lastReq, "request must reach the upstream")
-	require.Equal(t, "between_tools", gjson.GetBytes(upstream.lastBody, "thinking.type").String())
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, "claude-sonnet-5-5", gjson.GetBytes(upstream.lastBody, "model").String())
+	require.JSONEq(t, `{"type":"between_tools"}`, gjson.GetBytes(upstream.lastBody, "thinking").Raw)
+	require.JSONEq(t, `{"effort":"low"}`, gjson.GetBytes(upstream.lastBody, "output_config").Raw)
+	require.Equal(t, int64(2000), gjson.GetBytes(upstream.lastBody, "max_tokens").Int())
 }
 
 // Without a model rewrite the client's own invalid thinking mode is still

@@ -25,7 +25,7 @@ export interface ClaudeCustomizationSettings {
   fingerprint_unification: boolean;
   metadata_passthrough: boolean;
   url_redaction_enabled: boolean;
-  context_management_missing_beta: "strip" | "reject";
+  context_management_missing_beta: "passthrough" | "strip" | "reject";
   request_id_mode: "passthrough" | "fill";
   cache_control_limit_mode: "trim" | "passthrough" | "reject";
   unknown_beta_header: "passthrough" | "reject";

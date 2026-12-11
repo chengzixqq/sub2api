@@ -200,7 +200,7 @@ const form = reactive<ClaudeCustomizationSettings>({
   thinking_signature_retry_enabled: false, thinking_tool_downgrade_retry_enabled: false,
   beta_policy_mode: 'capability_aware', unknown_beta_action: 'pass_on_native_only',
   fingerprint_unification: true, metadata_passthrough: true, url_redaction_enabled: true,
-  context_management_missing_beta: 'strip', request_id_mode: 'passthrough', cache_control_limit_mode: 'trim',
+  context_management_missing_beta: 'passthrough', request_id_mode: 'passthrough', cache_control_limit_mode: 'trim',
   unknown_beta_header: 'passthrough', models_catalog: 'synthetic', upstream_header_passthrough: 'off',
   thinking_cache_control: 'strip', bedrock_cc_context_management: 'strip',
   thinking_budget_retry_enabled: false, openai_rejected_field_retry_enabled: false,

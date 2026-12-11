@@ -40,7 +40,7 @@ func TestSettingHandler_CustomizationSchema(t *testing.T) {
 		{"fingerprint_unification", "privacy", nil, true, true, ""},
 		{"metadata_passthrough", "privacy", nil, true, false, ""},
 		{"url_redaction_enabled", "privacy", nil, true, true, ""},
-		{"context_management_missing_beta", "official_alignment", []string{"strip", "reject"}, "strip", "reject", "medium"},
+		{"context_management_missing_beta", "official_alignment", []string{"passthrough", "strip", "reject"}, "passthrough", "reject", "medium"},
 		{"request_id_mode", "official_alignment", []string{"passthrough", "fill"}, "passthrough", "fill", "low"},
 		{"cache_control_limit_mode", "official_alignment", []string{"trim", "passthrough", "reject"}, "trim", "reject", "medium"},
 		{"unknown_beta_header", "official_alignment", []string{"passthrough", "reject"}, "passthrough", "reject", "high"},

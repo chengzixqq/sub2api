@@ -119,13 +119,14 @@ func TestNormalizeClaudeOAuthRequestBody_PreservesTopLevelFieldOrder(t *testing.
 	resultStr := string(result)
 
 	require.Equal(t, claude.NormalizeModelID("claude-3-5-sonnet-latest"), modelID)
-	assertJSONTokenOrder(t, resultStr, `"alpha"`, `"model"`, `"temperature"`, `"system"`, `"messages"`, `"omega"`, `"tools"`, `"metadata"`, `"max_tokens"`)
+	assertJSONTokenOrder(t, resultStr, `"alpha"`, `"model"`, `"temperature"`, `"system"`, `"messages"`, `"tool_choice"`, `"omega"`, `"metadata"`)
 	require.Contains(t, resultStr, `"temperature":0.2`)
-	require.NotContains(t, resultStr, `"tool_choice"`)
+	require.Equal(t, `{"type":"auto"}`, gjson.GetBytes(result, "tool_choice").Raw)
 	require.Contains(t, resultStr, `"system":"`+claudeCodeSystemPrompt+`"`)
-	require.Contains(t, resultStr, `"tools":[]`)
+	require.False(t, gjson.GetBytes(result, "tools").Exists())
 	require.Contains(t, resultStr, `"metadata":{"user_id":"user-1"}`)
-	require.Contains(t, resultStr, `"max_tokens":128000`)
+	require.False(t, gjson.GetBytes(result, "max_tokens").Exists())
+	require.False(t, gjson.GetBytes(result, "context_management").Exists())
 }
 
 func TestInjectClaudeCodePrompt_PreservesFieldOrder(t *testing.T) {

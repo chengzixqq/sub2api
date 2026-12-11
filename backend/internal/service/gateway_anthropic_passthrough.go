@@ -47,7 +47,8 @@ func preserveAnthropicSignedBody(body []byte) bool {
 	messages.ForEach(func(_, message gjson.Result) bool {
 		message.Get("content").ForEach(func(_, block gjson.Result) bool {
 			typ := block.Get("type").String()
-			if (typ == "thinking" || typ == "redacted_thinking") && strings.TrimSpace(block.Get("signature").String()) != "" {
+			if (typ == "thinking" && strings.TrimSpace(block.Get("signature").String()) != "") ||
+				(typ == "redacted_thinking" && block.Get("data").String() != "") {
 				found = true
 			}
 			return !found

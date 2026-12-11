@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,38 @@ import (
 
 type antigravityCompatTokenCache struct {
 	token string
+}
+
+func TestAntigravityGeminiTargetPreservesExplicitThinkingBudget(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses"} {
+		for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"} {
+			for _, budget := range []int{50, 100, 40000, -1} {
+				t.Run(fmt.Sprintf("%s/%s/%d", protocol, model, budget), func(t *testing.T) {
+					input := `"messages":[{"role":"user","content":"hello"}],"max_tokens":50000`
+					path := "/v1/chat/completions"
+					if protocol == "responses" {
+						input = `"input":"hello","max_output_tokens":50000`
+						path = "/v1/responses"
+					}
+					body := []byte(fmt.Sprintf(`{"model":"client-alias",%s,"thinking":{"type":"enabled","budget_tokens":%d}}`, input, budget))
+					upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+					svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+					account := newAntigravityCompatAccount(AccountTypeOAuth)
+					account.Credentials["model_mapping"].(map[string]any)["client-alias"] = model
+					c, recorder := newAntigravityCompatContext(http.MethodPost, path, body)
+					var err error
+					if protocol == "chat" {
+						_, err = svc.ForwardAsChatCompletions(t.Context(), c, account, body, nil)
+					} else {
+						_, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+					}
+					require.NoError(t, err, recorder.Body.String())
+					require.Len(t, upstream.requestBodies, 1)
+					require.Equal(t, int64(budget), gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig.thinkingConfig.thinkingBudget").Int())
+				})
+			}
+		}
+	}
 }
 
 type antigravityCompatErrorReader struct {
@@ -230,7 +263,7 @@ func TestConvertAntigravityCompatResponsesToAnthropic_VersionlessCodex(t *testin
 				require.NoError(t, err)
 				var request apicompat.ResponsesRequest
 				require.NoError(t, json.Unmarshal(encoded, &request))
-				got, err := convertAntigravityCompatResponsesToAnthropic(&request, true)
+				got, err := convertAntigravityCompatResponsesToAnthropic(&request, true, nil)
 				require.NoError(t, err)
 				want := text
 				if text == identity+task {
@@ -738,19 +771,19 @@ func TestAntigravityCompatPreservesChatTokenLimit(t *testing.T) {
 			want: 13,
 		},
 		{
-			name: "max_tokens at safe ceiling is preserved",
+			name: "max_tokens at 64000 is preserved",
 			body: `{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"ok"}],"max_tokens":64000}`,
 			want: 64000,
 		},
 		{
-			name: "max_tokens above safe ceiling is clamped",
+			name: "max_tokens above 64000 is preserved",
 			body: `{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"ok"}],"max_tokens":64001}`,
-			want: 64000,
+			want: 64001,
 		},
 		{
-			name: "precedence applies before clamping",
+			name: "precedence preserves explicit large ceiling",
 			body: `{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"ok"}],"max_tokens":8,"max_completion_tokens":64001}`,
-			want: 64000,
+			want: 64001,
 		},
 	}
 
@@ -777,7 +810,7 @@ func TestAntigravityCompatPreservesChatTokenLimit(t *testing.T) {
 	}
 }
 
-func TestPreserveChatCompletionTokenLimitIgnoresAbsentAndNonPositiveValues(t *testing.T) {
+func TestPreserveChatCompletionTokenLimitRejectsNonPositiveValues(t *testing.T) {
 	tests := []struct {
 		name    string
 		request apicompat.ChatCompletionsRequest
@@ -790,13 +823,356 @@ func TestPreserveChatCompletionTokenLimitIgnoresAbsentAndNonPositiveValues(t *te
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			claudeRequest := &apicompat.AnthropicRequest{MaxTokens: 99}
-			preserveChatCompletionTokenLimit(&tt.request, claudeRequest)
+			err := preserveChatCompletionTokenLimit(&tt.request, claudeRequest)
+			if tt.name == "absent" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "tokens")
+			}
 			require.Equal(t, 99, claudeRequest.MaxTokens)
 		})
 	}
 }
 
 func antigravityCompatIntPtr(v int) *int { return &v }
+
+func TestAntigravityCompatRejectsNonPositiveTokenLimits(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses"} {
+		fields := []string{"max_output_tokens"}
+		if protocol == "chat" {
+			fields = []string{"max_tokens", "max_completion_tokens"}
+		}
+		for _, field := range fields {
+			for _, limit := range []int{0, -1} {
+				t.Run(fmt.Sprintf("%s/%s/%d", protocol, field, limit), func(t *testing.T) {
+					request := map[string]any{"model": "gemini-3.1-pro-high", field: limit}
+					if protocol == "chat" {
+						request["messages"] = []map[string]string{{"role": "user", "content": "hello"}}
+					} else {
+						request["input"] = "hello"
+					}
+					body, err := json.Marshal(request)
+					require.NoError(t, err)
+					upstream := &queuedHTTPUpstreamStub{}
+					svc := newAntigravityCompatService(config.GatewayConfig{}, upstream)
+					c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+					if protocol == "chat" {
+						_, err = svc.ForwardAsChatCompletions(t.Context(), c, newAntigravityCompatAccount(AccountTypeOAuth), body, nil)
+					} else {
+						_, err = svc.ForwardAsResponses(t.Context(), c, newAntigravityCompatAccount(AccountTypeOAuth), body, nil)
+					}
+					require.ErrorContains(t, err, field)
+					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					require.Empty(t, upstream.requestBodies)
+				})
+			}
+		}
+	}
+}
+
+func TestAntigravityCompatMappedThinkingPreservation(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses"} {
+		for _, tc := range []struct {
+			name, target, effort, thinking, outputConfig string
+			maxTokens, wantBudget                        int
+			wantThinking                                 bool
+			wantThoughts                                 bool
+			wantLevel                                    string
+			wantError                                    string
+		}{
+			{name: "xhigh alias", target: "claude-opus-5-5", effort: "xhigh", maxTokens: 1000, wantError: "output_config.effort"},
+			{name: "low alias", target: "claude-opus-5-5", effort: "low", maxTokens: 1000, wantError: "output_config.effort"},
+			{name: "explicit thinking retains separate reasoning effort", target: "claude-opus-5-5", effort: "xhigh", thinking: `{"type":"enabled","budget_tokens":321}`, maxTokens: 1000, wantError: "output_config.effort"},
+			{name: "explicit disabled cannot be silently omitted", target: "claude-opus-5-5", effort: "xhigh", thinking: `{"type":"disabled"}`, maxTokens: 1000, wantError: "thinking.type=disabled"},
+			{name: "explicit null overrides reasoning", target: "claude-opus-5-5", effort: "xhigh", thinking: `null`, outputConfig: `null`, maxTokens: 1000},
+			{name: "explicit manual retains separate reasoning effort", target: "claude-opus-4-5-20251101", effort: "high", thinking: `{"type":"enabled","budget_tokens":321}`, maxTokens: 1000, wantError: "output_config.effort"},
+			{name: "empty output config retains reasoning", target: "claude-opus-4-5-20251101", effort: "high", outputConfig: `{}`, maxTokens: 1000, wantError: "requires max_tokens greater than 1024"},
+			{name: "explicit effort overrides synthetic budget", target: "claude-opus-4-5-20251101", effort: "high", outputConfig: `{"effort":"low"}`, maxTokens: 1000, wantError: "output_config.effort"},
+			{name: "legacy effort", target: "claude-opus-4-5-20251101", effort: "high", maxTokens: 2048, wantError: "output_config.effort"},
+			{name: "native manual ceiling", target: "claude-opus-4-5-20251101", thinking: `{"type":"enabled","budget_tokens":321}`, maxTokens: 1000, wantThinking: true, wantThoughts: true, wantBudget: 321},
+			{name: "native disabled", target: "claude-opus-4-5-20251101", thinking: `{"type":"disabled"}`, maxTokens: 1000, wantError: "thinking.type=disabled"},
+			{name: "adaptive ceiling", target: "claude-opus-4-8-thinking", thinking: `{"type":"adaptive"}`, maxTokens: 1000, wantThinking: true, wantThoughts: true, wantBudget: -1},
+			{name: "large ceiling", target: "claude-opus-5-5", thinking: `{"type":"adaptive"}`, maxTokens: 128000, wantThinking: true, wantThoughts: true, wantBudget: -1},
+			{name: "empty config preserves mapped Gemini effort", target: "gemini-4-carbon", effort: "medium", outputConfig: `{}`, maxTokens: 2048, wantThinking: true, wantLevel: "medium"},
+			{name: "explicit effort overrides reasoning", target: "gemini-4-carbon", effort: "high", thinking: `{"type":"adaptive"}`, outputConfig: `{"effort":"low","extension":{"keep":true}}`, maxTokens: 1000, wantThinking: true, wantLevel: "low"},
+		} {
+			t.Run(protocol+"/"+tc.name, func(t *testing.T) {
+				request := map[string]any{"model": "client-alias"}
+				if protocol == "chat" {
+					request["messages"] = []map[string]string{{"role": "user", "content": "hello"}}
+					if tc.effort != "" {
+						request["reasoning_effort"] = tc.effort
+					}
+					request["max_completion_tokens"] = tc.maxTokens
+				} else {
+					request["input"] = "hello"
+					if tc.effort != "" {
+						request["reasoning"] = map[string]string{"effort": tc.effort}
+					}
+					request["max_output_tokens"] = tc.maxTokens
+				}
+				if tc.thinking != "" {
+					request["thinking"] = json.RawMessage(tc.thinking)
+				}
+				if tc.outputConfig != "" {
+					request["output_config"] = json.RawMessage(tc.outputConfig)
+				}
+				body, err := json.Marshal(request)
+				require.NoError(t, err)
+				upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+				svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize, MinOutputTokens: 4096}, upstream)
+				account := newAntigravityCompatAccount(AccountTypeOAuth)
+				account.Credentials["model_mapping"].(map[string]any)["client-alias"] = tc.target
+				c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+				var result *ForwardResult
+				if protocol == "chat" {
+					result, err = svc.ForwardAsChatCompletions(t.Context(), c, account, body, nil)
+				} else {
+					result, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+				}
+				if tc.wantError != "" {
+					require.Error(t, err)
+					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					require.Contains(t, recorder.Body.String(), tc.wantError)
+					require.Empty(t, upstream.requestBodies)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				require.Equal(t, "client-alias", result.Model)
+				require.Equal(t, "client-alias", gjson.GetBytes(recorder.Body.Bytes(), "model").String())
+				require.Len(t, upstream.requestBodies, 1)
+				wire := upstream.requestBodies[0]
+				require.Equal(t, tc.target, gjson.GetBytes(wire, "model").String())
+				require.Equal(t, int64(tc.maxTokens), gjson.GetBytes(wire, "request.generationConfig.maxOutputTokens").Int())
+				thinking := gjson.GetBytes(wire, "request.generationConfig.thinkingConfig")
+				require.Equal(t, tc.wantThinking, thinking.Exists())
+				if tc.wantThinking {
+					require.Equal(t, tc.wantThoughts, thinking.Get("includeThoughts").Bool())
+					require.Equal(t, int64(tc.wantBudget), thinking.Get("thinkingBudget").Int())
+					require.Equal(t, tc.wantLevel, thinking.Get("thinkingLevel").String())
+				}
+				require.Equal(t, "hello", gjson.GetBytes(wire, "request.contents.0.parts.0.text").String())
+			})
+		}
+	}
+}
+
+func TestAntigravityRejectsUnmappedThinkingControls(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses", "native"} {
+		for _, tc := range []struct {
+			name, target, controls, field string
+		}{
+			{"display", "claude-opus-5-5", `"thinking":{"type":"adaptive","display":"omitted"}`, "thinking.display"},
+			{"block binding", "claude-sonnet-5-5", `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`, "thinking.block_binding"},
+			{"between tools", "claude-sonnet-5-5", `"thinking":{"type":"between_tools"}`, "thinking.type=between_tools"},
+			{"disabled", "claude-opus-4-6-thinking", `"thinking":{"type":"disabled"}`, "thinking.type=disabled"},
+			{"unknown mode", "claude-opus-4-6-thinking", `"thinking":{"type":"future-mode"}`, "thinking.type=future-mode"},
+			{"missing mode", "claude-opus-4-6-thinking", `"thinking":{"budget_tokens":2048}`, "thinking.type"},
+			{"zero budget", "claude-opus-4-6-thinking", `"thinking":{"type":"enabled","budget_tokens":0}`, "thinking.budget_tokens"},
+			{"null budget", "claude-opus-4-6-thinking", `"thinking":{"type":"adaptive","budget_tokens":null}`, "thinking.budget_tokens"},
+			{"negative budget", "claude-opus-4-6-thinking", `"thinking":{"type":"enabled","budget_tokens":-512}`, "thinking.budget_tokens"},
+			{"effort", "claude-opus-5-5", `"output_config":{"effort":"low"}`, "output_config.effort"},
+			{"Gemini display", "gemini-4-carbon", `"thinking":{"type":"adaptive","display":"omitted"}`, "thinking.display"},
+			{"Gemini empty effort", "gemini-4-carbon", `"output_config":{"effort":""}`, "output_config.effort"},
+			{"Gemini null effort", "gemini-2.5-pro", `"output_config":{"effort":null}`, "output_config.effort"},
+			{"Gemini 2.5 unknown effort", "gemini-2.5-pro", `"output_config":{"effort":"future"}`, "output_config.effort"},
+		} {
+			t.Run(protocol+"/"+tc.name, func(t *testing.T) {
+				input := `"messages":[{"role":"user","content":"hello"}],"max_tokens":1000`
+				if protocol == "responses" {
+					input = `"input":"hello","max_output_tokens":1000`
+				}
+				body := []byte(`{"model":"client-alias",` + input + `,` + tc.controls + `}`)
+				upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+				svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+				account := newAntigravityCompatAccount(AccountTypeOAuth)
+				account.Credentials["model_mapping"].(map[string]any)["client-alias"] = tc.target
+				c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+				var err error
+				switch protocol {
+				case "chat":
+					_, err = svc.ForwardAsChatCompletions(t.Context(), c, account, body, nil)
+				case "responses":
+					_, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+				case "native":
+					_, err = svc.Forward(t.Context(), c, account, body, false)
+				}
+				require.Error(t, err)
+				require.Equal(t, http.StatusBadRequest, recorder.Code)
+				require.Equal(t, "invalid_request_error", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+				require.Contains(t, recorder.Body.String(), "Claude-to-Gemini adapter")
+				require.Contains(t, recorder.Body.String(), tc.field)
+				require.Empty(t, upstream.requestBodies)
+			})
+		}
+	}
+}
+
+func TestAntigravityNativeGeminiEffortUsesMappedModelControls(t *testing.T) {
+	for _, tc := range []struct {
+		model, effort string
+		wantBudget    string
+		wantLevel     string
+	}{
+		{model: "gemini-2.5-pro", effort: "high", wantBudget: "32768"},
+		{model: "gemini-2.5-flash", effort: "high", wantBudget: "24576"},
+		{model: "gemini-2.5-flash", effort: "none", wantBudget: "0"},
+		{model: "gemini-4-carbon", effort: "low", wantLevel: "low"},
+		{model: "gemini-4-carbon-high", effort: "future", wantLevel: "future"},
+	} {
+		t.Run(tc.model+"/"+tc.effort, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":"client-alias","max_tokens":50000,"messages":[{"role":"user","content":"hello"}],"output_config":{"effort":%q}}`, tc.effort))
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			account := newAntigravityCompatAccount(AccountTypeOAuth)
+			account.Credentials["model_mapping"].(map[string]any)["client-alias"] = tc.model
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+			_, err := svc.Forward(t.Context(), c, account, body, false)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Len(t, upstream.requestBodies, 1)
+			wire := upstream.requestBodies[0]
+			require.Equal(t, tc.model, gjson.GetBytes(wire, "model").String())
+			cfg := gjson.GetBytes(wire, "request.generationConfig.thinkingConfig")
+			require.Equal(t, tc.wantBudget, cfg.Get("thinkingBudget").Raw)
+			require.Equal(t, tc.wantLevel, cfg.Get("thinkingLevel").String())
+		})
+	}
+}
+
+func TestAntigravityNativeRejectsExplicitNonPositiveTokenLimits(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "null"} {
+		t.Run(limit, func(t *testing.T) {
+			body := []byte(`{"model":"client-alias","max_tokens":` + limit + `,"messages":[{"role":"user","content":"hello"}]}`)
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			account := newAntigravityCompatAccount(AccountTypeOAuth)
+			account.Credentials["model_mapping"].(map[string]any)["client-alias"] = "claude-opus-4-6"
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+			_, err := svc.Forward(t.Context(), c, account, body, false)
+			require.ErrorContains(t, err, "max_tokens")
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Empty(t, upstream.requestBodies)
+		})
+	}
+}
+
+func TestAntigravityBudgetRetryPreservesThinkingMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, thinking string
+		wantRetry              bool
+	}{
+		{"omitted mode", "claude-sonnet-4-6", "", false},
+		{"adaptive mode", "claude-sonnet-4-6", `,"thinking":{"type":"adaptive"}`, false},
+		{"modern manual mode", "claude-opus-5-5", `,"thinking":{"type":"enabled","budget_tokens":512}`, false},
+		{"opted-in manual mode", "claude-sonnet-4-6", `,"thinking":{"type":"enabled","budget_tokens":512}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"client-alias","max_tokens":2000,"messages":[{"role":"user","content":"hello"}]` + tc.thinking + `}`)
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+				{StatusCode: http.StatusBadRequest, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"message":"thinking.budget_tokens must be >= 1024"}}`))},
+				antigravityCompatSuccessResponse(),
+			}}
+			cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}
+			svc := newAntigravityCompatService(cfg.Gateway, upstream)
+			svc.settingService = NewSettingService(&antigravitySettingRepoStub{values: map[string]string{
+				SettingKeyClaudeCustomization: `{"preset":"custom","thinking_budget_retry_enabled":true}`,
+				SettingKeyRectifierSettings:   `{"enabled":true,"thinking_budget_enabled":true}`,
+			}}, cfg)
+			account := newAntigravityCompatAccount(AccountTypeOAuth)
+			account.Credentials["model_mapping"].(map[string]any)["client-alias"] = tc.target
+			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+			_, err := svc.Forward(t.Context(), c, account, body, false)
+			if tc.wantRetry {
+				require.NoError(t, err)
+				require.Len(t, upstream.requestBodies, 2)
+				require.Equal(t, int64(32000), gjson.GetBytes(upstream.requestBodies[1], "request.generationConfig.thinkingConfig.thinkingBudget").Int())
+				require.Equal(t, int64(64000), gjson.GetBytes(upstream.requestBodies[1], "request.generationConfig.maxOutputTokens").Int())
+			} else {
+				require.Error(t, err)
+				require.Len(t, upstream.requestBodies, 1)
+			}
+		})
+	}
+}
+
+func TestAntigravityRejectsUnrepresentableRedactedHistory(t *testing.T) {
+	block := json.RawMessage(`{"type":"redacted_thinking","data":"opaque-history"}`)
+	for _, protocol := range []string{"native", "responses"} {
+		t.Run(protocol, func(t *testing.T) {
+			request := map[string]any{"model": "client-alias"}
+			if protocol == "native" {
+				request["max_tokens"] = 1000
+				request["messages"] = []map[string]any{
+					{"role": "assistant", "content": []json.RawMessage{block}},
+					{"role": "user", "content": "continue"},
+				}
+			} else {
+				request["max_output_tokens"] = 1000
+				request["input"] = []map[string]string{
+					{"type": "reasoning", "encrypted_content": "anthropic-thinking-v1:" + base64.RawStdEncoding.EncodeToString(block)},
+					{"role": "user", "content": "continue"},
+				}
+			}
+			body, err := json.Marshal(request)
+			require.NoError(t, err)
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			account := newAntigravityCompatAccount(AccountTypeOAuth)
+			account.Credentials["model_mapping"].(map[string]any)["client-alias"] = "claude-opus-4-6"
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+			if protocol == "native" {
+				_, err = svc.Forward(t.Context(), c, account, body, false)
+			} else {
+				_, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+			}
+			require.ErrorContains(t, err, "redacted_thinking history")
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), "Claude-to-Gemini adapter")
+			require.Empty(t, upstream.requestBodies)
+		})
+	}
+}
+
+func TestAntigravityCompatMappedResponsesPreservesSignedThinking(t *testing.T) {
+	for _, text := range []string{"", "Earlier reasoning"} {
+		t.Run(text, func(t *testing.T) {
+			block, err := json.Marshal(map[string]string{"type": "thinking", "thinking": text, "signature": "opaque+/signature=="})
+			require.NoError(t, err)
+			body, err := json.Marshal(map[string]any{
+				"model": "client-alias", "max_output_tokens": 1000,
+				"input": []map[string]any{
+					{"role": "user", "content": "Earlier question"},
+					{"type": "reasoning", "encrypted_content": "anthropic-thinking-v1:" + base64.RawStdEncoding.EncodeToString(block)},
+					{"role": "assistant", "content": "Earlier answer"},
+					{"role": "user", "content": "Continue"},
+				},
+			})
+			require.NoError(t, err)
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			account := newAntigravityCompatAccount(AccountTypeOAuth)
+			account.Credentials["model_mapping"].(map[string]any)["client-alias"] = "claude-opus-5-5"
+			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+			_, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+			require.NoError(t, err)
+			require.Len(t, upstream.requestBodies, 1)
+			require.False(t, gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig.thinkingConfig").Exists())
+			var signed []gjson.Result
+			for _, content := range gjson.GetBytes(upstream.requestBodies[0], "request.contents").Array() {
+				for _, part := range content.Get("parts").Array() {
+					if part.Get("thought").Bool() {
+						signed = append(signed, part)
+					}
+				}
+			}
+			require.Len(t, signed, 1)
+			require.Equal(t, "opaque+/signature==", signed[0].Get("thoughtSignature").String())
+			require.Equal(t, text, signed[0].Get("text").String())
+		})
+	}
+}
 
 func TestAntigravityCompatRoutesByMappedModelFamily(t *testing.T) {
 	tests := []struct {
@@ -1441,7 +1817,7 @@ func TestAntigravityCompatGeminiThinkingConfig(t *testing.T) {
 
 		cfg := gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig.thinkingConfig")
 		require.True(t, cfg.Get("includeThoughts").Bool(), "thinkingConfig=%s", cfg.Raw)
-		require.False(t, cfg.Get("thinkingLevel").Exists(), "thinkingConfig=%s", cfg.Raw)
+		require.Equal(t, "low", cfg.Get("thinkingLevel").String(), "thinkingConfig=%s", cfg.Raw)
 	})
 
 	t.Run("streaming responses explicit bare model sets thinkingLevel and includeThoughts", func(t *testing.T) {

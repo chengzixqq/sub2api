@@ -207,7 +207,11 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		setHeaderRaw(req.Header, "content-type", "application/json")
 	}
 	if getHeaderRaw(req.Header, "anthropic-version") == "" {
-		setHeaderRaw(req.Header, "anthropic-version", "2023-06-01")
+		version := getHeaderRaw(clientHeaders, "anthropic-version")
+		if version == "" {
+			version = "2023-06-01"
+		}
+		setHeaderRaw(req.Header, "anthropic-version", version)
 	}
 	if tokenType == "oauth" {
 		applyClaudeOAuthHeaderDefaults(req)
@@ -977,7 +981,7 @@ func clientBetaForPolicy(c *gin.Context, account *Account) string {
 }
 
 // Direct forwarding preserves the client's header lines. An explicit rule can
-// still disable the extra compact-only body capability. Use the policy snapshot
+// filter the compact beta header. Use the policy snapshot
 // already populated at startup, without doing a settings read on this path.
 func (s *GatewayService) resolvePassthroughRequestBeta(ctx context.Context, c *gin.Context, account *Account, body []byte, customization ClaudeCustomizationSettings) ([]byte, string) {
 	beta := clientBetaForPolicy(c, account)
@@ -993,7 +997,6 @@ func (s *GatewayService) resolvePassthroughRequestBeta(ctx context.Context, c *g
 				action, _ := resolveRuleAction(rule, model)
 				if action == BetaPolicyActionBlock || action == BetaPolicyActionFilter {
 					beta = stripBetaTokens(beta, []string{claude.BetaCompact})
-					body, _ = stripAnthropicContextManagementUnlessBeta(body, beta)
 					return body, beta
 				}
 			}
@@ -1002,8 +1005,8 @@ func (s *GatewayService) resolvePassthroughRequestBeta(ctx context.Context, c *g
 	return resolveAnthropicRequestBeta(ctx, c, account, body, beta, betaPolicyResult{})
 }
 
-// Apply the account override and named context restrictions before serializing the body.
-// Without either restriction, preserve the field for validation before dispatch.
+// Resolve account overrides and beta filtering before final wire alignment.
+// ContextManagementMissingBeta owns any context_management body changes.
 func resolveAnthropicRequestBeta(ctx context.Context, c *gin.Context, account *Account, body []byte, beta string, policy betaPolicyResult) ([]byte, string) {
 	override, overridden := account.requestHeaderOverrideValue(ctx, "anthropic-beta")
 	if overridden {
@@ -1013,7 +1016,6 @@ func resolveAnthropicRequestBeta(ctx context.Context, c *gin.Context, account *A
 		return body, beta
 	}
 	if overridden {
-		body, _ = stripAnthropicContextManagementUnlessBeta(body, beta)
 		return body, beta
 	}
 	_, compactBlocked := policy.blockedTokens[claude.BetaCompact]
@@ -1025,8 +1027,7 @@ func resolveAnthropicRequestBeta(ctx context.Context, c *gin.Context, account *A
 		beta = includeClientContextBetas(beta, c)
 	}
 	drops := contextManagementBetaDrops(policy.filterSet)
-	// A filter may discard the field only when it filtered a client
-	// declaration. Otherwise missing-beta validation owns the decision.
+	// Restrict filtering to the beta declarations sent by the client.
 	drops = slices.DeleteFunc(drops, func(token string) bool {
 		if token == claude.BetaCompact {
 			return allowCompact || !containsBetaToken(clientAnthropicBetaHeader(c), token)
@@ -1035,7 +1036,6 @@ func resolveAnthropicRequestBeta(ctx context.Context, c *gin.Context, account *A
 	})
 	if len(drops) > 0 || compactBlocked {
 		beta = stripBetaTokens(beta, drops)
-		body, _ = stripAnthropicContextManagementUnlessBeta(body, beta)
 	}
 	return body, beta
 }
@@ -1081,7 +1081,7 @@ func (r *AlignmentHitRecorder) applyContextManagementMissingBeta(c *gin.Context,
 			}
 		}
 	}
-	if mode != ClaudeAlignReject {
+	if mode == ClaudeAlignStrip {
 		body, changed := deleteAnthropicBodyField(wireBody, "context_management")
 		return body, changed, nil
 	}

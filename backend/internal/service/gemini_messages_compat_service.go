@@ -664,7 +664,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	}
 	geminiReq = ensureGeminiFunctionCallThoughtSignatures(geminiReq)
 	includeThoughts := req.Stream && claudeRequestEnablesThinking(body)
-	geminiReq = applyGeminiCompatThinkingConfig(geminiReq, body, mappedModel, includeThoughts)
+	geminiReq, err = applyGeminiCompatThinkingConfig(geminiReq, body, mappedModel, includeThoughts)
+	if err != nil {
+		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	}
 	originalClaudeBody := body
 	claudePolicy := DefaultClaudeCustomizationSettings()
 	if s.settingService != nil {

@@ -85,6 +85,18 @@ func TestThirdPartyNativeContextBeta(t *testing.T) {
 							wireBeta = getHeaderRaw(relay.lastReq.Header, "anthropic-beta")
 						}
 						t.Logf("WIRE %s %q %q %d %q cooldown=%d", t.Name(), wireBeta, relay.lastBody, rec.Code, rec.Body.String(), repo.tempCalls)
+						if !count {
+							require.Len(t, relay.requests, 1)
+							require.Equal(t, beta, wireBeta)
+							require.JSONEq(t, body, string(relay.lastBody))
+						}
+						if !count && strict && !strings.Contains(beta, contextBeta) {
+							var upstreamError *UpstreamFailoverError
+							require.ErrorAs(t, err, &upstreamError)
+							require.Equal(t, http.StatusBadRequest, upstreamError.StatusCode)
+							require.Contains(t, string(upstreamError.ResponseBody), "context_management")
+							return
+						}
 						require.NoError(t, err)
 						require.Equal(t, http.StatusOK, rec.Code)
 						require.Zero(t, repo.modelCooldowns)
@@ -94,10 +106,6 @@ func TestThirdPartyNativeContextBeta(t *testing.T) {
 						if count {
 							require.Empty(t, relay.requests)
 							require.Positive(t, gjson.Get(rec.Body.String(), "input_tokens").Int())
-						} else {
-							require.Len(t, relay.requests, 1)
-							require.Equal(t, beta, wireBeta)
-							require.Equal(t, strings.Contains(beta, contextBeta), gjson.GetBytes(relay.lastBody, "context_management").Exists())
 						}
 					})
 				}

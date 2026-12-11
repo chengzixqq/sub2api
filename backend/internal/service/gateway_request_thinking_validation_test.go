@@ -138,3 +138,32 @@ func TestValidateClaude55Request_Haiku55DisabledEfforts(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateClaude55RequestSamplingDefaults(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2"} {
+		for _, tc := range []struct {
+			body    string
+			wantErr string
+		}{
+			{body: `{}`},
+			{body: `{"temperature":1}`},
+			{body: `{"top_p":0.99}`},
+			{body: `{"temperature":0.5}`, wantErr: "non-default temperature"},
+			{body: `{"top_p":0.995}`, wantErr: "non-default top_p"},
+			{body: `{"top_p":1}`, wantErr: "non-default top_p"},
+			{body: `{"top_k":1}`, wantErr: "does not support top_k"},
+			{body: `{"temperature":1,"top_p":0.99}`, wantErr: "does not allow temperature and top_p together"},
+		} {
+			t.Run(model+"/"+tc.body, func(t *testing.T) {
+				body := []byte(tc.body)
+				err := validateClaude55Request(body, model)
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
+				require.Equal(t, tc.body, string(body))
+			})
+		}
+	}
+}

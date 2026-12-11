@@ -15,10 +15,3 @@ func configuredMinOutputTokens(cfg *config.Config) int {
 func chatCompletionsToResponses(cfg *config.Config, req *apicompat.ChatCompletionsRequest) (*apicompat.ResponsesRequest, error) {
 	return apicompat.ChatCompletionsToResponsesWithMinOutputTokens(req, configuredMinOutputTokens(cfg))
 }
-
-func settingServiceConfig(settingService *SettingService) *config.Config {
-	if settingService == nil {
-		return nil
-	}
-	return settingService.cfg
-}

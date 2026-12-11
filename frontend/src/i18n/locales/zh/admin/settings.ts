@@ -1515,14 +1515,14 @@ export default {
         fields: {
           context_management_missing_beta: {
             label: '上下文管理字段缺少 beta 头时的处理',
-            hint: '客户端在请求体里带了 context_management（上下文清理或服务端压缩），但 anthropic-beta 请求头里既没有 context-management-2025-06-27，也没有 compact-2026-01-12。官方会直接返回 400。默认模式会删掉这个字段再转发，请求能成功，但上下文管理不会生效。只对 Anthropic 原生 API Key 账号生效。',
-            options: { strip: '删除字段后转发', reject: '按官方返回 400' },
+            hint: '客户端带了 context_management，但 anthropic-beta 缺少 context-management-2025-06-27 和 compact-2026-01-12 时，默认原样透传，由上游校验。可选择删除字段后转发，或在本地返回官方格式的 400。0.2.26 默认删除该字段。只对 Anthropic 原生 API Key 账号生效。',
+            options: { passthrough: '原样透传', strip: '删除字段后转发', reject: '按官方返回 400' },
             impact: [
-              '成功率：选「按官方返回 400」后，命中的请求会从成功变成 400 失败，影响多大取决于命中比例（见命中统计）。Claude Code 正常会同时带上 beta，命中的多是自写客户端或旧版 SDK。',
-              '静默影响（默认模式）：客户端以为上下文清理已经开启，实际没有执行，长会话可能之后因超出上下文而失败。',
-              '计费与上游：400 在本地返回，不请求上游、不计费。',
-              '账号健康：不切号、不冷却，Ops 记为客户端错误。',
-              '建议：确认该渠道的客户端都会带 beta 后再开启。',
+              '原样透传会将字段交给上游，上游可能因缺少 beta 头而返回 400。',
+              '删除字段后转发会使本次请求的上下文管理配置失效。',
+              '按官方返回 400 会在本地拒绝请求，阻止发往上游。',
+              '本地拒绝记录为客户端错误，无需切换账号或冷却。',
+              '命中统计记录缺少所需 beta 头的请求数量。',
             ],
           },
           request_id_mode: {
