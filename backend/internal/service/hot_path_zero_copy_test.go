@@ -313,9 +313,17 @@ func TestSanitizeBedrockCacheControlMatchesCopyingScan(t *testing.T) {
 }
 
 func TestExtractBedrockChunkDataReadsEscapedAndPlainBase64(t *testing.T) {
-	require.Equal(t, "hi", string(extractBedrockChunkData([]byte(`{"bytes":"aGk="}`))))
-	require.Equal(t, "?>?", string(extractBedrockChunkData([]byte(`{"bytes":"Pz4\/"}`))))
-	require.Nil(t, extractBedrockChunkData([]byte(`{"bytes":""}`)))
-	require.Nil(t, extractBedrockChunkData([]byte(`{"bytes":"%%%"}`)))
-	require.Nil(t, extractBedrockChunkData([]byte(`{"other":"aGk="}`)))
+	for _, tc := range []struct{ payload, want string }{
+		{`{"bytes":"eyJ0eXBlIjoicGluZyJ9"}`, `{"type":"ping"}`},
+		{`{"bytes":"eyJ0eXBlIjoicGluZyIsInRleHQiOiI\/Pj8ifQ=="}`, `{"type":"ping","text":"?>?"}`},
+	} {
+		result, err := extractBedrockChunkData([]byte(tc.payload))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, string(result))
+	}
+	for _, payload := range []string{`{"bytes":""}`, `{"bytes":"%%%"}`, `{"other":"aGk="}`} {
+		result, err := extractBedrockChunkData([]byte(payload))
+		require.Error(t, err)
+		require.Nil(t, result)
+	}
 }

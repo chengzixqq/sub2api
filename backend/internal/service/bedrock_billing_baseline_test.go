@@ -91,7 +91,7 @@ func TestBedrockCCBillingProductionBaseline(t *testing.T) {
 			c.Request.Header.Set("Anthropic-Beta", beta)
 			body := []byte(`{"model":"claude-opus-4-6","messages":[],"context_management":{"edits":[{"type":"compact_20260112"}]}}`)
 			out := svc.ApplyBedrockCCCompat(c, body, "claude-opus-4-6", &Account{Platform: PlatformAnthropic, Type: AccountTypeBedrock}, &groupID)
-			require.Equal(t, `{"model":"claude-opus-4-6","messages":[],"max_tokens":81920,"anthropic_version":"bedrock-2023-05-31"}`, string(out))
+			require.Equal(t, `{"model":"claude-opus-4-6","messages":[],"anthropic_version":"bedrock-2023-05-31"}`, string(out))
 		})
 	}
 }

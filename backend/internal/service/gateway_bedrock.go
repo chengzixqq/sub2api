@@ -85,7 +85,6 @@ func (s *GatewayService) forwardBedrock(
 	reqStream := parsed.Stream
 	body := parsed.Body.Bytes()
 
-	region := bedrockRuntimeRegion(account)
 	mappedModel, ok := ResolveBedrockModelID(account, reqModel)
 	if !ok {
 		return nil, fmt.Errorf("unsupported bedrock model: %s", reqModel)
@@ -94,58 +93,15 @@ func (s *GatewayService) forwardBedrock(
 		logger.LegacyPrintf("service.gateway", "[Bedrock] Model mapping: %s -> %s (account: %s)", reqModel, mappedModel, account.Name)
 	}
 
-	betaHeader := ""
-	if c != nil && c.Request != nil {
-		betaHeader = c.GetHeader("anthropic-beta")
-	}
-
-	// 准备请求体（注入 anthropic_version/anthropic_beta，移除 Bedrock 不支持的字段，清理 cache_control）
-	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, c, account, betaHeader, body, mappedModel)
-	if err != nil {
-		return nil, err
-	}
-
-	bedrockBody, err := PrepareBedrockRequestBodyWithTokens(body, mappedModel, betaTokens, false)
-	if err != nil {
-		return nil, fmt.Errorf("prepare bedrock request body: %w", err)
-	}
-
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
-	}
-
 	logger.LegacyPrintf("service.gateway", "[Bedrock] 命中 Bedrock 分支: account=%d name=%s model=%s->%s stream=%v",
 		account.ID, account.Name, reqModel, mappedModel, reqStream)
 
-	// 根据账号类型选择认证方式
-	var signer *BedrockSigner
-	var bedrockAPIKey string
-	if account.IsBedrockAPIKey() {
-		bedrockAPIKey = account.GetCredential("api_key")
-		if bedrockAPIKey == "" {
-			return nil, fmt.Errorf("api_key not found in bedrock credentials")
-		}
-	} else {
-		signer, err = NewBedrockSignerFromAccount(account)
-		if err != nil {
-			return nil, fmt.Errorf("create bedrock signer: %w", err)
-		}
-	}
-
-	// 执行上游请求（含重试）
 	setStreamSentModel(c, mappedModel)
-	resp, err := s.executeBedrockUpstream(ctx, c, account, bedrockBody, mappedModel, region, reqStream, signer, bedrockAPIKey, proxyURL)
+	resp, _, err := s.sendBedrockRequest(ctx, c, account, body, mappedModel, reqStream)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	// 将 Bedrock 的 x-amzn-requestid 映射到 x-request-id，
-	// 使通用错误处理函数（handleErrorResponse、handleRetryExhaustedError）能正确提取 AWS request ID。
-	if awsReqID := resp.Header.Get("x-amzn-requestid"); awsReqID != "" && resp.Header.Get("x-request-id") == "" {
-		resp.Header.Set("x-request-id", awsReqID)
-	}
 
 	// 错误/failover 处理
 	if resp.StatusCode >= 400 {
@@ -199,6 +155,50 @@ func (s *GatewayService) forwardBedrock(
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
 	}, responseErr
+}
+
+// sendBedrockRequest shares body preparation, authentication and HTTP retries
+// between native Messages and the OpenAI compatibility entry points. modelID
+// has already been resolved before any model-specific request conversion.
+func (s *GatewayService) sendBedrockRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, modelID string, stream bool) (*http.Response, []byte, error) {
+	betaHeader := ""
+	if c != nil && c.Request != nil {
+		betaHeader = c.GetHeader("anthropic-beta")
+	}
+	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, c, account, betaHeader, body, modelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	bedrockBody, err := PrepareBedrockRequestBodyWithTokens(body, modelID, betaTokens, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare bedrock request body: %w", err)
+	}
+
+	var signer *BedrockSigner
+	var apiKey string
+	if account.IsBedrockAPIKey() {
+		apiKey = account.GetCredential("api_key")
+		if apiKey == "" {
+			return nil, nil, fmt.Errorf("api_key not found in bedrock credentials")
+		}
+	} else {
+		signer, err = NewBedrockSignerFromAccount(account)
+		if err != nil {
+			return nil, nil, fmt.Errorf("create bedrock signer: %w", err)
+		}
+	}
+	proxyURL := ""
+	if account.ProxyID != nil && account.Proxy != nil {
+		proxyURL = account.Proxy.URL()
+	}
+	resp, err := s.executeBedrockUpstream(ctx, c, account, bedrockBody, modelID, bedrockRuntimeRegion(account), stream, signer, apiKey, proxyURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	if awsReqID := resp.Header.Get("x-amzn-requestid"); awsReqID != "" && resp.Header.Get("x-request-id") == "" {
+		resp.Header.Set("x-request-id", awsReqID)
+	}
+	return resp, bedrockBody, nil
 }
 
 // executeBedrockUpstream 执行 Bedrock 上游请求（含重试逻辑）

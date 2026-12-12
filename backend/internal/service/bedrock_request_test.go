@@ -1097,10 +1097,10 @@ func TestSanitizeBedrockCCFields(t *testing.T) {
 		assert.True(t, gjson.GetBytes(result, "messages").Exists())
 	})
 
-	t.Run("injects max_tokens when missing", func(t *testing.T) {
+	t.Run("preserves missing max_tokens", func(t *testing.T) {
 		body := []byte(`{"model":"claude-opus-4-6","messages":[]}`)
 		result := sanitizeBedrockCCFields(body, ClaudeAlignStrip)
-		assert.Equal(t, int64(defaultCCMaxTokens), gjson.GetBytes(result, "max_tokens").Int())
+		assert.False(t, gjson.GetBytes(result, "max_tokens").Exists())
 	})
 
 	t.Run("preserves existing max_tokens", func(t *testing.T) {
@@ -1124,7 +1124,7 @@ func TestSanitizeBedrockCCFields(t *testing.T) {
 	t.Run("no-op when fields already clean", func(t *testing.T) {
 		body := []byte(`{"model":"claude-opus-4-6","max_tokens":81920,"anthropic_version":"bedrock-2023-05-31","messages":[]}`)
 		result := sanitizeBedrockCCFields(body, ClaudeAlignStrip)
-		assert.Equal(t, int64(defaultCCMaxTokens), gjson.GetBytes(result, "max_tokens").Int())
+		assert.Equal(t, int64(81920), gjson.GetBytes(result, "max_tokens").Int())
 		assert.Equal(t, "bedrock-2023-05-31", gjson.GetBytes(result, "anthropic_version").String())
 		assert.False(t, gjson.GetBytes(result, "service_tier").Exists())
 		assert.False(t, gjson.GetBytes(result, "interface_geo").Exists())
@@ -1144,10 +1144,19 @@ func TestSanitizeBedrockCCFields(t *testing.T) {
 		assert.False(t, gjson.GetBytes(result, "service_tier").Exists())
 		assert.False(t, gjson.GetBytes(result, "interface_geo").Exists())
 		assert.False(t, gjson.GetBytes(result, "context_management").Exists())
-		assert.Equal(t, int64(defaultCCMaxTokens), gjson.GetBytes(result, "max_tokens").Int())
+		assert.False(t, gjson.GetBytes(result, "max_tokens").Exists())
 		assert.Equal(t, "bedrock-2023-05-31", gjson.GetBytes(result, "anthropic_version").String())
 		assert.Equal(t, "enabled", gjson.GetBytes(result, "thinking.type").String())
 	})
+
+	for _, value := range []string{"null", "1", "4096", "0", "-1", `"invalid"`, "false"} {
+		t.Run("preserves max_tokens="+value, func(t *testing.T) {
+			body := []byte(`{"model":"claude-opus-4-6","max_tokens":` + value + `,"service_tier":"standard","messages":[]}`)
+			result := sanitizeBedrockCCFields(body, ClaudeAlignStrip)
+			assert.True(t, gjson.GetBytes(result, "max_tokens").Exists())
+			assert.Equal(t, value, gjson.GetBytes(result, "max_tokens").Raw)
+		})
+	}
 }
 
 func TestSanitizeBedrockCCBetaTokens(t *testing.T) {

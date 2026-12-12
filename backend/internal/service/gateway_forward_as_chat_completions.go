@@ -55,18 +55,28 @@ func (s *GatewayService) ForwardAsChatCompletions(
 
 	// Resolve the final upstream model before model-specific conversion.
 	mappedModel := originalModel
-	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(originalModel)
-	}
-	if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
-		normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(originalModel))
-		if normalized != originalModel {
-			mappedModel = normalized
+	if account.IsBedrock() {
+		var ok bool
+		mappedModel, ok = ResolveBedrockModelID(account, originalModel)
+		if !ok {
+			err := fmt.Errorf("unsupported bedrock model: %s", originalModel)
+			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, err
 		}
-	} else if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
-		normalized := claude.NormalizeModelID(originalModel)
-		if normalized != originalModel {
-			mappedModel = normalized
+	} else {
+		if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
+			mappedModel = account.GetMappedModel(originalModel)
+		}
+		if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
+			normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(originalModel))
+			if normalized != originalModel {
+				mappedModel = normalized
+			}
+		} else if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
+			normalized := claude.NormalizeModelID(originalModel)
+			if normalized != originalModel {
+				mappedModel = normalized
+			}
 		}
 	}
 	setStreamSentModel(c, mappedModel)
@@ -130,47 +140,56 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	// 7. Enforce cache_control block limit
 	anthropicBody = enforceCacheControlLimit(anthropicBody)
 
-	// 8. Get access token
-	token, tokenType, err := s.GetAccessToken(ctx, account)
-	if err != nil {
-		return nil, fmt.Errorf("get access token: %w", err)
-	}
-
-	// 9. Get proxy URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
-	}
-
-	// 10. Build and send the request, recovering a concurrent token rotation once.
-	var upstreamReq *http.Request
 	var forwardedBody []byte
 	var resp *http.Response
-	for retriedRotatedToken := false; ; {
+	if account.IsBedrock() {
 		upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, reqStream)
-		upstreamReq, forwardedBody, err = s.buildUpstreamRequest(upstreamCtx, c, account, anthropicBody, token, tokenType, mappedModel, reqStream, shouldMimicClaudeCode)
+		resp, forwardedBody, err = s.sendBedrockRequest(upstreamCtx, c, account, anthropicBody, mappedModel, reqStream)
 		releaseUpstreamCtx()
 		if err != nil {
-			return nil, fmt.Errorf("build upstream request: %w", err)
+			return nil, err
 		}
-		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+	} else {
+		// 8. Get access token
+		token, tokenType, err := s.GetAccessToken(ctx, account)
 		if err != nil {
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
-			}
-			return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
-				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
-			})
+			return nil, fmt.Errorf("get access token: %w", err)
 		}
-		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken {
-			if rotatedToken := s.rotatedClaudeAccessToken(ctx, account, token); rotatedToken != "" {
-				_ = resp.Body.Close()
-				token = rotatedToken
-				retriedRotatedToken = true
-				continue
-			}
+
+		// 9. Get proxy URL
+		proxyURL := ""
+		if account.ProxyID != nil && account.Proxy != nil {
+			proxyURL = account.Proxy.URL()
 		}
-		break
+
+		// 10. Build and send the request, recovering a concurrent token rotation once.
+		var upstreamReq *http.Request
+		for retriedRotatedToken := false; ; {
+			upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, reqStream)
+			upstreamReq, forwardedBody, err = s.buildUpstreamRequest(upstreamCtx, c, account, anthropicBody, token, tokenType, mappedModel, reqStream, shouldMimicClaudeCode)
+			releaseUpstreamCtx()
+			if err != nil {
+				return nil, fmt.Errorf("build upstream request: %w", err)
+			}
+			resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+			if err != nil {
+				if resp != nil && resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+				return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
+					UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
+				})
+			}
+			if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken {
+				if rotatedToken := s.rotatedClaudeAccessToken(ctx, account, token); rotatedToken != "" {
+					_ = resp.Body.Close()
+					token = rotatedToken
+					retriedRotatedToken = true
+					continue
+				}
+			}
+			break
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -186,14 +205,23 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
 		// Apply account policies even for statuses outside the default failover list.
+		rateLimitModel := mappedModel
+		if account.IsBedrock() {
+			rateLimitModel = bedrockSchedulingModelKey(ctx, account, originalModel)
+		}
 		shouldDisable := false
 		if s.rateLimitService != nil {
-			shouldDisable = s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, mappedModel)
+			shouldDisable = s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, rateLimitModel)
 		}
 		outputStarted := c.Writer.Size() != writerSizeBeforeForward
 		failure := s.nativeMessagesFailure(c, account, resp, respBody, resp.StatusCode, "http_error", outputStarted)
 		if shouldDisable && !outputStarted {
 			failure.NextAccountAction = NextAccountRetry
+		}
+		if account.IsBedrock() && !shouldDisable && isBedrockContentFilterError(resp.StatusCode, respBody) {
+			failure.UpstreamStatusCode = resp.StatusCode
+			failure.StatusCode = http.StatusBadRequest
+			failure.NextAccountAction = NextAccountStop
 		}
 		failure.RetryableOnSameAccount = !shouldDisable && failure.ShouldRetryNextAccount() && account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode)
 		return nil, failure
@@ -201,6 +229,13 @@ func (s *GatewayService) ForwardAsChatCompletions(
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && s.rateLimitService != nil && account.IsAnthropicOAuthOrSetupToken() {
 		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
+	}
+
+	if account.IsBedrock() {
+		resp.Body = &bedrockCompatBody{ReadCloser: resp.Body, decoder: newBedrockEventStreamDecoder(resp.Body)}
+		if parsed != nil && parsed.OnUpstreamAccepted != nil {
+			parsed.OnUpstreamAccepted()
+		}
 	}
 
 	// 13. Handle normal response
@@ -294,6 +329,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
 			}
 		}
+		streamStatus.syncBedrockUsage(&usage)
 		if event.Type == "content_block_start" && event.ContentBlock != nil && finalResp != nil {
 			finalResp.Content = append(finalResp.Content, *event.ContentBlock)
 		}
@@ -416,6 +452,8 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_cc", requestID)
 	defer stream.stop()
+	var bedrockStop *apicompat.AnthropicStreamEvent
+	var bedrockStopPayload string
 
 	resultWithUsage := func() *ForwardResult {
 		return &ForwardResult{
@@ -518,12 +556,22 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		if event.Type == "message_delta" && event.Usage != nil {
 			mergeAnthropicUsage(&usage, *event.Usage, event.Type)
 		}
+		stream.syncBedrockUsage(&usage)
 		// The Responses converter can synthesize usage. Only forward it for explicit upstream usage.
 		ccState.IncludeUsage = ccState.IncludeUsage || anthropicChatStreamHasUsage(&event, payload)
+		// Bedrock can report a CRC or exception failure after message_stop.
+		// Keep content incremental and defer the terminal conversion until EOF.
+		if stream.bedrockUsage != nil && event.Type == "message_stop" {
+			bedrockStop, bedrockStopPayload = &event, payload
+			continue
+		}
 		processRestoredAnthropicEvent(c, toolNameRestorer, payload, &event, processAnthropicEvent)
 	}
 
 	failure := stream.failure()
+	if failure == nil && bedrockStop != nil {
+		processRestoredAnthropicEvent(c, toolNameRestorer, bedrockStopPayload, bedrockStop, processAnthropicEvent)
+	}
 	flushCarry := !stream.clientDisconnected && (failure == nil || c.Writer.Size() != writerSizeBeforeStream)
 	flushToolNameCarry(c, flushCarry, toolNameRestorer, processAnthropicEvent)
 	if stream.clientDisconnected {

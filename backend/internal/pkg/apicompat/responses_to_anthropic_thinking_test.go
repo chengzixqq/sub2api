@@ -62,13 +62,13 @@ func TestResponsesToAnthropicPreservesReasoningDefaults(t *testing.T) {
 				require.NoError(t, err)
 				require.Nil(t, out.Thinking)
 				require.Nil(t, out.OutputConfig)
-				require.Equal(t, 8192, out.MaxTokens)
 				wire, err := json.Marshal(out)
 				require.NoError(t, err)
 				var fields map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(wire, &fields))
 				require.NotContains(t, fields, "thinking")
 				require.NotContains(t, fields, "output_config")
+				require.NotContains(t, fields, "max_tokens")
 			}
 		})
 	}
@@ -162,9 +162,9 @@ func TestResponsesToAnthropicBoundsSyntheticManualBudget(t *testing.T) {
 			budget int
 		}{
 			{name: "default_medium", effort: "medium", budget: 4096},
-			{name: "default_high", effort: "high", budget: 8191},
-			{name: "default_xhigh", effort: "xhigh", budget: 8191},
-			{name: "default_max", effort: "max", budget: 8191},
+			{name: "default_high", effort: "high", budget: 10240},
+			{name: "default_xhigh", effort: "xhigh", budget: 32768},
+			{name: "default_max", effort: "max", budget: 32768},
 			{name: "minimum_valid", effort: "high", limit: new(1025), budget: 1024},
 			{name: "small_medium", effort: "medium", limit: new(2048), budget: 2047},
 			{name: "large_high", effort: "high", limit: new(128000), budget: 10240},
@@ -176,13 +176,11 @@ func TestResponsesToAnthropicBoundsSyntheticManualBudget(t *testing.T) {
 					MaxOutputTokens: tc.limit, Reasoning: &ResponsesReasoning{Effort: tc.effort},
 				})
 				require.NoError(t, err)
-				expectedLimit := 8192
 				if tc.limit != nil {
-					expectedLimit = *tc.limit
+					require.Equal(t, *tc.limit, out.MaxTokens)
+					require.Less(t, out.Thinking.BudgetTokens, out.MaxTokens)
 				}
-				require.Equal(t, expectedLimit, out.MaxTokens)
 				require.Equal(t, &AnthropicThinking{Type: "enabled", BudgetTokens: tc.budget}, out.Thinking)
-				require.Less(t, out.Thinking.BudgetTokens, out.MaxTokens)
 			})
 		}
 		for _, limit := range []int{1, 1000, 1024} {

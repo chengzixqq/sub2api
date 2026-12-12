@@ -29,12 +29,13 @@ var anthropicCompatDisconnectDrainInterval = 180 * time.Second
 // 继续读取上游以合并最终 usage。逐行读间隔受 gateway.stream_data_interval_timeout
 // 限制；该配置未启用时，客户端断开后以 anthropicCompatDisconnectDrainInterval 限制。
 type anthropicCompatStream struct {
-	pump        *anthropicNativeLinePump
-	body        io.Closer
-	maxLineSize int
-	jsonLimits  *sseEventLimits
-	logPrefix   string
-	requestID   string
+	pump         *anthropicNativeLinePump
+	body         io.Closer
+	maxLineSize  int
+	jsonLimits   *sseEventLimits
+	logPrefix    string
+	requestID    string
+	bedrockUsage *bedrockStreamUsage
 	// clientGone 是请求 ctx 的 Done，客户端断开后为 nil。
 	clientGone <-chan struct{}
 
@@ -101,6 +102,9 @@ func newAnthropicCompatStream(cfg *config.Config, c *gin.Context, resp *http.Res
 		jsonLimits:  newSSEEventLimits(cfg, maxLineSize),
 		logPrefix:   logPrefix,
 		requestID:   requestID,
+	}
+	if _, ok := resp.Body.(*bedrockCompatBody); ok {
+		stream.bedrockUsage = &bedrockStreamUsage{}
 	}
 	if c.Request != nil {
 		stream.clientGone = c.Request.Context().Done()
@@ -270,6 +274,9 @@ func (st *anthropicCompatStream) nextPayload() (string, bool) {
 
 func (st *anthropicCompatStream) framePayload(frame openAICompatSSEFrame) string {
 	payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)
+	if st.bedrockUsage != nil {
+		payload = string(st.bedrockUsage.observe([]byte(payload)))
+	}
 	if strings.TrimSpace(gjson.Get(payload, "type").String()) == "" && gjson.Get(payload, "error").IsObject() {
 		payload = openAICompatPayloadWithEventType(payload, "error")
 	}
@@ -286,8 +293,16 @@ func (s *GatewayService) observeAnthropicCompatError(st *anthropicCompatStream, 
 		return false
 	}
 	st.observe(&apicompat.AnthropicStreamEvent{Type: "error"}, payload)
+	// Bedrock snapshots exclude nested error.usage, so merge it last.
+	st.syncBedrockUsage(usage)
 	s.mergeNativeMessagesErrorUsage(payload, usage)
 	return true
+}
+
+func (st *anthropicCompatStream) syncBedrockUsage(usage *ClaudeUsage) {
+	if st.bedrockUsage != nil {
+		*usage = st.bedrockUsage.snapshot()
+	}
 }
 
 // observe 记录决定收尾方式的上游事件。收到上游 error 事件时关闭上游 body，
@@ -299,7 +314,7 @@ func (st *anthropicCompatStream) observe(event *apicompat.AnthropicStreamEvent, 
 	case "message_stop":
 		st.sawTerminal = true
 	case "message_delta":
-		if event.Delta != nil && event.Delta.StopReason != "" {
+		if st.bedrockUsage == nil && event.Delta != nil && event.Delta.StopReason != "" {
 			st.sawTerminal = true
 		}
 	case "error":
@@ -338,7 +353,7 @@ func (e *UpstreamFailoverError) PassthroughStreamHadErrorEvent() bool {
 // failure describes a failed upstream response while the client is connected.
 // EOF after message_start requires a terminal event.
 func (st *anthropicCompatStream) failure() *anthropicCompatStreamFailure {
-	if st.clientDisconnected || st.sawTerminal {
+	if st.clientDisconnected || st.sawTerminal && (st.bedrockUsage == nil || errors.Is(st.readErr, io.EOF)) {
 		return nil
 	}
 	switch {
@@ -367,7 +382,7 @@ func (st *anthropicCompatStream) failure() *anthropicCompatStreamFailure {
 			errType: "stream_read_error",
 			message: "upstream stream disconnected: " + sanitizeStreamError(st.readErr),
 		}
-	case st.sawMessageStart:
+	case st.sawMessageStart || st.bedrockUsage != nil:
 		return &anthropicCompatStreamFailure{
 			err:     errors.New("stream usage incomplete: missing terminal event"),
 			errType: "stream_incomplete",

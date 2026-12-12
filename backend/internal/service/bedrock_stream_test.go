@@ -19,25 +19,28 @@ func TestExtractBedrockChunkData(t *testing.T) {
 		b64 := base64.StdEncoding.EncodeToString([]byte(original))
 		payload := []byte(`{"bytes":"` + b64 + `"}`)
 
-		result := extractBedrockChunkData(payload)
+		result, err := extractBedrockChunkData(payload)
+		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.JSONEq(t, original, string(result))
 	})
 
-	t.Run("empty bytes field", func(t *testing.T) {
-		result := extractBedrockChunkData([]byte(`{"bytes":""}`))
-		assert.Nil(t, result)
-	})
-
-	t.Run("no bytes field", func(t *testing.T) {
-		result := extractBedrockChunkData([]byte(`{"other":"value"}`))
-		assert.Nil(t, result)
-	})
-
-	t.Run("invalid base64", func(t *testing.T) {
-		result := extractBedrockChunkData([]byte(`{"bytes":"not-valid-base64!!!"}`))
-		assert.Nil(t, result)
-	})
+	for _, tc := range []struct{ name, payload string }{
+		{"empty bytes field", `{"bytes":""}`},
+		{"no bytes field", `{"other":"value"}`},
+		{"null bytes field", `{"bytes":null}`},
+		{"numeric bytes field", `{"bytes":12}`},
+		{"invalid base64", `{"bytes":"not-valid-base64!!!"}`},
+		{"invalid payload JSON", `{"bytes":"e30="`},
+		{"invalid event JSON", `{"bytes":"ew=="}`},
+		{"non-object event", `{"bytes":"bnVsbA=="}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := extractBedrockChunkData([]byte(tc.payload))
+			require.ErrorContains(t, err, "bedrock stream chunk")
+			assert.Nil(t, result)
+		})
+	}
 }
 
 func TestTransformBedrockInvocationMetrics(t *testing.T) {

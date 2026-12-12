@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -47,14 +48,9 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 	}
 
 	usage := &ClaudeUsage{}
-	var totals bedrockInvocationUsage
-	// Reconcile every exit, including an interrupted stream with observed usage.
-	var native *ClaudeUsage
+	var streamUsage bedrockStreamUsage
 	defer func() {
-		if native != nil && native.HasCompactionUsage() {
-			*usage = *native
-		}
-		totals.reconcile(usage)
+		*usage = streamUsage.snapshot()
 	}()
 	var firstTokenMs *int
 	clientDisconnected := false
@@ -91,6 +87,9 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 		defer close(events)
 		for {
 			payload, err := decoder.Decode()
+			if err == nil {
+				payload, err = extractBedrockChunkData(payload)
+			}
 			if err != nil {
 				if err == io.EOF {
 					return
@@ -144,11 +143,7 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("bedrock stream read error: %w", ev.err)
 			}
 
-			// payload 是 JSON，提取 chunk.bytes（base64 编码的 Claude SSE 事件数据）
-			sseData := extractBedrockChunkData(ev.payload)
-			if sseData == nil {
-				continue
-			}
+			sseData := ev.payload
 
 			if firstTokenMs == nil {
 				ms := int(time.Since(startTime).Milliseconds())
@@ -157,8 +152,7 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 
 			// 转换 Bedrock 特有的 amazon-bedrock-invocationMetrics 为标准 Anthropic usage 格式
 			// 同时移除该字段避免透传给客户端
-			raw := sseData
-			sseData, metrics := transformBedrockInvocationMetrics(raw)
+			sseData = streamUsage.observe(sseData)
 			meter.observeAnthropic(sseData)
 			if name := firstValidTrimmedGJSONString(sseData, "message.model", "model"); name != "" {
 				meter.observeModel(normalizeObservedUpstreamResponseModel(name))
@@ -166,24 +160,6 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 			markClaudeContentDelivery(c, openAIWSPayloadStringView(sseData))
 			event := gjson.ParseBytes(sseData)
 			eventType := event.Get("type").String()
-			// Only synthesized message_delta counters can contaminate the
-			// scalar message usage. From that frame on, keep the native snapshot
-			// for compaction and the production wire-derived snapshot otherwise.
-			if native == nil && eventType == "message_delta" && metrics.IsObject() && !gjson.GetBytes(raw, "usage").Exists() {
-				snapshot := *usage
-				native = &snapshot
-			}
-			if native != nil {
-				parseSSEUsagePassthrough(string(raw), native)
-			}
-			accumulateBedrockStreamUsage(sseData, raw, metrics, eventType, usage)
-			totals.observe(metrics)
-			if eventType == "message_stop" {
-				stopUsage := gjson.GetBytes(raw, "usage")
-				totals.stopInput = max(totals.stopInput, int(stopUsage.Get("input_tokens").Int()))
-				totals.stopOutput = max(totals.stopOutput, int(stopUsage.Get("output_tokens").Int()))
-			}
-
 			// 写入标准 SSE 格式
 			if !clientDisconnected {
 				beforeWrite()
@@ -220,17 +196,91 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 
 // extractBedrockChunkData 从 Bedrock EventStream payload 中提取 Claude SSE 事件数据
 // Bedrock payload 格式：{"bytes":"<base64-encoded-json>"}
-func extractBedrockChunkData(payload []byte) []byte {
+func extractBedrockChunkData(payload []byte) ([]byte, error) {
+	if !gjson.ValidBytes(payload) {
+		return nil, errors.New("bedrock stream chunk: invalid payload JSON")
+	}
 	// 零拷贝读取：b64 只在本函数内解码，解码结果写入新 buffer。
-	b64 := parseRawJSONView(payload).Get("bytes").String()
-	if b64 == "" {
-		return nil
+	b64 := parseRawJSONView(payload).Get("bytes")
+	if b64.Type != gjson.String || b64.Str == "" {
+		return nil, errors.New("bedrock stream chunk: bytes must be a non-empty base64 string")
 	}
-	decoded, err := base64.StdEncoding.DecodeString(b64)
+	decoded, err := base64.StdEncoding.DecodeString(b64.Str)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("bedrock stream chunk: invalid base64 bytes: %w", err)
 	}
-	return decoded
+	if !gjson.ValidBytes(decoded) || !parseRawJSONView(decoded).IsObject() {
+		return nil, errors.New("bedrock stream chunk: invalid event JSON object")
+	}
+	return decoded, nil
+}
+
+// bedrockCompatBody decodes binary AWS frames for the existing compatibility
+// line pump. Closing it releases the original upstream response body.
+type bedrockCompatBody struct {
+	io.ReadCloser
+	decoder *bedrockEventStreamDecoder
+	pending []byte
+}
+
+func (b *bedrockCompatBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(b.pending) == 0 {
+		payload, err := b.decoder.Decode()
+		if err != nil {
+			return 0, err
+		}
+		data, err := extractBedrockChunkData(payload)
+		if err != nil {
+			return 0, err
+		}
+		b.pending = append([]byte("data: "), bytes.ReplaceAll(data, []byte("\n"), []byte("\ndata: "))...)
+		b.pending = append(b.pending, '\n', '\n')
+	}
+	n := copy(p, b.pending)
+	b.pending = b.pending[n:]
+	return n, nil
+}
+
+// bedrockStreamUsage retains native counters and invocation totals separately.
+// Both the native and compatibility streams reconcile the same billing usage.
+type bedrockStreamUsage struct {
+	usage  ClaudeUsage
+	native *ClaudeUsage
+	totals bedrockInvocationUsage
+}
+
+func (u *bedrockStreamUsage) observe(raw []byte) []byte {
+	wire, metrics := transformBedrockInvocationMetrics(raw)
+	eventType := gjson.GetBytes(wire, "type").String()
+	// Synthesized delta counters can include compaction. Keep the native
+	// message snapshot so settlement adds compaction exactly once.
+	if u.native == nil && eventType == "message_delta" && metrics.IsObject() && !gjson.GetBytes(raw, "usage").Exists() {
+		snapshot := u.usage
+		u.native = &snapshot
+	}
+	if u.native != nil {
+		parseSSEUsagePassthrough(string(raw), u.native)
+	}
+	accumulateBedrockStreamUsage(wire, raw, metrics, eventType, &u.usage)
+	u.totals.observe(metrics)
+	if eventType == "message_stop" {
+		stopUsage := gjson.GetBytes(raw, "usage")
+		u.totals.stopInput = max(u.totals.stopInput, int(stopUsage.Get("input_tokens").Int()))
+		u.totals.stopOutput = max(u.totals.stopOutput, int(stopUsage.Get("output_tokens").Int()))
+	}
+	return wire
+}
+
+func (u *bedrockStreamUsage) snapshot() ClaudeUsage {
+	usage := u.usage
+	if u.native != nil && u.native.HasCompactionUsage() {
+		usage = *u.native
+	}
+	u.totals.reconcile(&usage)
+	return usage
 }
 
 // transformBedrockInvocationMetrics 将 Bedrock 特有的 amazon-bedrock-invocationMetrics

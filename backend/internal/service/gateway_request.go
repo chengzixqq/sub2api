@@ -823,16 +823,12 @@ func validateClaude55Request(body []byte, model string) error {
 func responsesToAnthropicWithNativeThinking(req *apicompat.ResponsesRequest, original []byte) (*apicompat.AnthropicRequest, error) {
 	model := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.Model)), "models/")
 	if strings.HasPrefix(model, "gemini-") {
-		// Gemini thinking and output limits are applied by its own adapter.
-		// A Claude intermediate request must not synthesize either control.
+		// Gemini thinking is applied by its own adapter.
 		conversionRequest := *req
 		conversionRequest.Reasoning = nil
 		out, err := apicompat.ResponsesToAnthropicRequest(&conversionRequest)
 		if err != nil {
 			return nil, err
-		}
-		if req.MaxOutputTokens == nil {
-			out.MaxTokens = 0
 		}
 		if req.Reasoning != nil && req.Reasoning.Effort != "" {
 			out.OutputConfig = &apicompat.AnthropicOutputConfig{Effort: req.Reasoning.Effort}

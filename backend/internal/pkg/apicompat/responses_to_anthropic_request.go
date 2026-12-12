@@ -59,11 +59,6 @@ func ResponsesToAnthropicRequestWithOptions(req *ResponsesRequest, options Respo
 		}
 		out.MaxTokens = *req.MaxOutputTokens
 	}
-	if out.MaxTokens == 0 {
-		// Anthropic requires max_tokens; default to a sensible value.
-		out.MaxTokens = 8192
-	}
-
 	// Convert tools
 	if len(req.Tools) > 0 {
 		out.Tools = convertResponsesToAnthropicTools(req.Tools)
@@ -169,12 +164,16 @@ func ResponsesToAnthropicRequestWithOptions(req *ResponsesRequest, options Respo
 	out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
 	// Enable thinking for non-low efforts
 	if slices.Contains([]string{"medium", "high", "max"}, effort) && !options.SkipThinkingSynthesis {
-		if out.MaxTokens <= 1024 {
-			return nil, fmt.Errorf("%s reasoning effort %q requires max_tokens greater than 1024 for manual thinking", req.Model, req.Reasoning.Effort)
+		budget := defaultThinkingBudget(effort)
+		if req.MaxOutputTokens != nil {
+			if out.MaxTokens <= 1024 {
+				return nil, fmt.Errorf("%s reasoning effort %q requires max_tokens greater than 1024 for manual thinking", req.Model, req.Reasoning.Effort)
+			}
+			budget = min(budget, out.MaxTokens-1)
 		}
 		out.Thinking = &AnthropicThinking{
 			Type:         "enabled",
-			BudgetTokens: min(defaultThinkingBudget(effort), out.MaxTokens-1),
+			BudgetTokens: budget,
 		}
 	}
 

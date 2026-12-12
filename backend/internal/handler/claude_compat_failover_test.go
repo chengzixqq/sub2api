@@ -420,6 +420,56 @@ func TestClaudeCompatFailoverPreservesDefaultResponse(t *testing.T) {
 	}
 }
 
+func TestBedrockCompatHandlersRequestErrors(t *testing.T) {
+	for _, route := range []string{"chat/completions", "responses"} {
+		for _, stream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name, message string
+				status        int
+			}{
+				{"validation", "bad input?key=test-key", http.StatusBadRequest},
+				{"content_filter", "Input is blocked by content filtering policy?key=test-key", http.StatusServiceUnavailable},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", route, stream, tc.name), func(t *testing.T) {
+					recorder := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(recorder)
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+route, nil)
+					setOpsSelectedAccount(c, 77, service.PlatformAnthropic)
+					cfg := &config.Config{}
+					upstream := &claudeRuleWireUpstream{status: tc.status, body: fmt.Sprintf(`{"message":%q}`, tc.message), json: true}
+					rateLimits := service.NewRateLimitService(&claudeRuleWireAccountRepo{}, nil, cfg, nil, nil)
+					gateway := service.NewGatewayService(nil, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, rateLimits, nil, nil, upstream, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+					account := &service.Account{ID: 77, Platform: service.PlatformAnthropic, Type: service.AccountTypeBedrock, Credentials: map[string]any{
+						"auth_mode": "apikey", "api_key": "bedrock-key", "aws_region": "us-east-1",
+					}}
+					body := []byte(fmt.Sprintf(`{"model":"claude-sonnet-4-5","stream":%t,"messages":[{"role":"user","content":"hello"}],"input":"hello"}`, stream))
+					var err error
+					if route == "chat/completions" {
+						_, err = gateway.ForwardAsChatCompletions(c.Request.Context(), c, account, body, nil)
+					} else {
+						_, err = gateway.ForwardAsResponses(c.Request.Context(), c, account, body, nil)
+					}
+					var failure *service.UpstreamFailoverError
+					require.ErrorAs(t, err, &failure)
+					require.False(t, failure.ShouldRetryNextAccount())
+					require.Equal(t, tc.status, failure.ObservedStatusCode())
+					require.Empty(t, recorder.Body.String())
+					typeField := "type"
+					if route == "chat/completions" {
+						(&GatewayHandler{}).handleCCFailoverExhausted(c, failure, false)
+					} else {
+						typeField = "code"
+						(&GatewayHandler{}).handleResponsesFailoverExhausted(c, failure, false)
+					}
+					require.Equal(t, http.StatusBadRequest, recorder.Code)
+					require.JSONEq(t, fmt.Sprintf(`{"error":{%q:"server_error","message":%q}}`, typeField, strings.ReplaceAll(tc.message, "test-key", "***")), recorder.Body.String())
+					require.Equal(t, []int64{account.ID}, upstream.accountIDs)
+				})
+			}
+		}
+	}
+}
+
 func TestClaudeCompatRuleMatchesOnlyClassified429(t *testing.T) {
 	const marker = "upstream keyword"
 	const custom = "custom rate limit"
